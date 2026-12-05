@@ -91,11 +91,11 @@ interface ManifestBreakpoints {
   api?: { bp2: number; bp3: number };  // stamped API indices, Anthropic only
 }
 
+// What compaction shortened or hid in this request (request message indices).
+// Swaps are memory.swap records.
 interface ManifestRemoved {
-  swap?: { range: [number, number]; observationGeneration: number };
-  microcompacted: Array<{ index: number; action: 'trimmed' | 'cleared' | 'bookended'; savedTokens: number }>;
-  failsafe?: { range: [number, number] };
-  insertionCap: Array<{ index: number; savedTokens: number }>;
+  microcompacted: Array<{ index: number; action: 'full' | 'bookend' | 'placeholder' | 'clear'; savedTokens: number }>;
+  failsafe?: { noteIndex: number; hiddenCount: number };  // older messages hidden behind a note
 }
 ```
 
@@ -118,9 +118,7 @@ All scoped to the loop that owns the memory manager.
 
 | Kind | Data |
 |---|---|
-| `compaction.microcompact` | `actions[], savedTokens, cacheCold` |
-| `compaction.failsafe` | `range, reason` |
-| `compaction.overflow_drop` | `range, ratio` |
+| `compaction.overflow_drop` | `droppedMessages`. The provider rejected a request as too long and the source shrank. Trimming and the failsafe are per request, in the manifest's `removed` |
 
 ### Duplex
 

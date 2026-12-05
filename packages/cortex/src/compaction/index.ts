@@ -76,6 +76,18 @@ const OVERFLOW_TARGET_RATIO = 0.8;
 const NO_INJECTIONS: ReadonlySet<AgentMessage> = new Set();
 
 /** Options for one transform pass (see CompactionManager.applyInTransformContext). */
+/**
+ * What one transform pass shortened or hid in the request's view, by
+ * message object so a caller can place it in the final request: tool
+ * results microcompaction trimmed, and the span the failsafe hid behind a
+ * note. Swaps are reported by the memory events, not here.
+ */
+export interface CompactionPassReport {
+  trimmed: Array<{ message: AgentMessage; action: string; savedTokens: number }>;
+  cacheCold: boolean;
+  hidden?: { count: number; note: AgentMessage };
+}
+
 export interface TransformPassOptions {
   /** Overrides the configured nonBlocking posture for this pass. */
   allowBlocking?: boolean;
@@ -200,6 +212,9 @@ export class CompactionManager {
    * measured count is available.
    */
   private lastOverheadTokens = 0;
+  /** What the last transform pass removed or shortened in the view, for observability. */
+  private passReport: CompactionPassReport | null = null;
+  private readonly overflowHandlers: Array<(info: { droppedMessages: number }) => void> = [];
 
   /** Logger for compaction diagnostics. */
   private logger: CortexLogger = NOOP_LOGGER;
@@ -525,6 +540,7 @@ export class CompactionManager {
     const allowBlocking = options?.allowBlocking ?? !(this.config.nonBlocking ?? false);
     const isStale = options?.isStale;
 
+    this.passReport = null;
     let history = getHistory(context);
     if (history.length === 0) {
       return context;
@@ -581,6 +597,14 @@ export class CompactionManager {
       history, this._contextWindow, postObsTotal, { cacheCold: this.shouldTrimHistory(postObsTotal) },
     );
     if (trimmedHistory !== history) {
+      const trimmed: CompactionPassReport['trimmed'] = [];
+      for (const [index, action] of this.microcompaction.lastAppliedActions) {
+        const before = history[index];
+        const after = trimmedHistory[index];
+        if (!before || !after || before === after) continue;
+        trimmed.push({ message: after, action: action.kind, savedTokens: historyTokens([before]) - historyTokens([after]) });
+      }
+      this.passReport = { trimmed, cacheCold: true };
       context = setHistory(context, trimmedHistory);
       history = trimmedHistory;
     }
@@ -600,6 +624,11 @@ export class CompactionManager {
           shown: truncated.length - 1,
           of: history.length,
         });
+        this.passReport = {
+          trimmed: this.passReport?.trimmed ?? [],
+          cacheCold: this.passReport?.cacheCold ?? false,
+          hidden: { count: history.length - (truncated.length - 1), note: truncated[0]! },
+        };
         history = truncated;
       }
     }
@@ -620,6 +649,18 @@ export class CompactionManager {
    * @param getHistory - Get current conversation history
    * @param setHistory - Replace conversation history
    */
+  /** The report of the last transform pass, once (null when it changed nothing). */
+  takePassReport(): CompactionPassReport | null {
+    const report = this.passReport;
+    this.passReport = null;
+    return report;
+  }
+
+  /** Observe reactive overflow drops (after a provider rejected a request as too long). */
+  onOverflowDrop(handler: (info: { droppedMessages: number }) => void): void {
+    this.overflowHandlers.push(handler);
+  }
+
   handleOverflowError(
     getHistory: () => AgentMessage[],
     setHistory: (history: AgentMessage[]) => void,
@@ -637,6 +678,13 @@ export class CompactionManager {
     );
     if (rewritten) {
       setHistory(rewritten);
+      for (const handler of this.overflowHandlers) {
+        try {
+          handler({ droppedMessages: history.length - rewritten.length });
+        } catch (err) {
+          this.logger.warn('[Compaction] overflow handler threw', { error: err instanceof Error ? err.message : String(err) });
+        }
+      }
       this.microcompaction.resetCache();
       this.invalidateContextTokenCount();
     }

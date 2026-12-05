@@ -11,6 +11,7 @@
  * aligned with the recorded `llm.request` messages.
  */
 
+import type { CompactionPassReport } from '../compaction/index.js';
 import type { AgentMessage } from '../context-manager.js';
 import { messageTokens } from '../compaction/message-tokens.js';
 import type { ManifestSegment, RecordDataMap, SegmentKind } from '../inspector/protocol/records.js';
@@ -38,6 +39,8 @@ export interface ManifestInput {
   injections: InjectionLayout | null;
   breakpoints: { slotEnd: number; boundary: number; api?: { bp2: number; bp3: number } };
   preTransformCount: number;
+  /** What compaction shortened or hid in this request's view. */
+  compaction: CompactionPassReport | null;
 }
 
 interface RawSegment {
@@ -113,7 +116,7 @@ export function buildManifest(input: ManifestInput): ManifestDraft {
       boundary: at(input.breakpoints.boundary),
       ...(input.breakpoints.api ? { api: input.breakpoints.api } : {}),
     },
-    removed: { microcompacted: [], insertionCap: [] },
+    removed: removedFrom(messages, input.compaction, llmIndexBefore),
     messageCount: kept,
     preTransformCount: input.preTransformCount,
   };
@@ -123,4 +126,23 @@ function findInjectionStart(messages: readonly AgentMessage[], layout: Injection
   const first = layout?.messages[0];
   if (!first) return -1;
   return messages.indexOf(first);
+}
+
+/** Place the pass report's messages in the request, by identity. */
+function removedFrom(
+  messages: readonly AgentMessage[],
+  report: CompactionPassReport | null,
+  llmIndexBefore: readonly number[],
+): ManifestDraft['removed'] {
+  const removed: ManifestDraft['removed'] = { microcompacted: [] };
+  if (!report) return removed;
+  for (const { message, action, savedTokens } of report.trimmed) {
+    const index = messages.indexOf(message);
+    if (index !== -1) removed.microcompacted.push({ index: llmIndexBefore[index]!, action, savedTokens });
+  }
+  if (report.hidden) {
+    const noteIndex = messages.indexOf(report.hidden.note);
+    if (noteIndex !== -1) removed.failsafe = { noteIndex: llmIndexBefore[noteIndex]!, hiddenCount: report.hidden.count };
+  }
+  return removed;
 }

@@ -105,11 +105,15 @@ export interface ManifestBreakpoints {
   api?: { bp2: number; bp3: number };
 }
 
+/**
+ * What compaction shortened or hid in this request. Indices are request
+ * message indices. Swaps are `memory.swap` records, not listed here.
+ */
 export interface ManifestRemoved {
-  swap?: { range: [number, number]; observationGeneration: number };
+  /** Tool results microcompaction trimmed; `action` is 'full', 'bookend', 'placeholder' or 'clear'. */
   microcompacted: Array<{ index: number; action: string; savedTokens: number }>;
-  failsafe?: { range: [number, number] };
-  insertionCap: Array<{ index: number; savedTokens: number }>;
+  /** The failsafe hid `hiddenCount` older messages behind the note at `noteIndex`. */
+  failsafe?: { noteIndex: number; hiddenCount: number };
 }
 
 export interface MemoryThresholds {
@@ -282,13 +286,8 @@ export interface RecordDataMap {
   'memory.gap': { droppedMessages: number; from: number | null; to: number | null; reason: string; note: string };
 
   // Compaction
-  'compaction.microcompact': {
-    actions: Array<{ index: number; action: string; savedTokens: number }>;
-    savedTokens: number;
-    cacheCold?: boolean;
-  };
-  'compaction.failsafe': { range: [number, number]; reason: string };
-  'compaction.overflow_drop': { droppedMessages: number; ratio?: number };
+  /** Trimming and the failsafe are per request: see `context.manifest` `removed`. */
+  'compaction.overflow_drop': { droppedMessages: number };
 
   // Duplex
   'duplex.log_entry': SessionLogEntryData;

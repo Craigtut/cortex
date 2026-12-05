@@ -108,7 +108,7 @@ interface InspectScope {
 | Context | `ContextPipeline.transform()` after step 3 | `context.manifest` |
 | Loop | `agent-loop/inspector-bridge.ts`, wired at loop assembly: the loop's `EventBridge` (`onAll`, skipping events a child forwarded), `TurnRunner.runStarted`/`runEnded` and retry lists, `errorHandlers` | `loop.*`, `tool.*`, `retry.*`, `error.classified` |
 | Memory | the same bridge: `MemoryTrace` (`observational/trace.ts`, one span per observer or reflector call on every path: background buffer, in-band catch-up, async and sync reflection), `onObservation` (swap), `onReflection`, the memory error, recovered and gap events. `memory.state` follows each change and is the loop's `memory` snapshot | `memory.*` |
-| Compaction | `CompactionManager.applyLayers`, insertion cap, `truncateView`, overflow drop | `compaction.*` |
+| Compaction | `CompactionManager.takePassReport()` (tool results microcompaction trimmed, the span the failsafe hid), read by the pipeline into the manifest's `removed`; `onOverflowDrop` through the loop bridge | `context.manifest` `removed`, `compaction.overflow_drop` |
 | Duplex | `facade/inspector-registration.ts`: `subscribeLog` and the `duplex` snapshot (log replay plus router state); the `DeliveryScheduler` trace port, wired in `duplex/session-parts.ts` | `duplex.log_entry`, `duplex.delivery_decision` |
 | Safety | the Bash tool's `onSafetyCheck` and `onSandboxDenial` hooks, wired in loop assembly; `runSafetyChecks` names the blocking layer | `safety.bash`, `safety.sandbox` |
 | Permissions | `createBeforeToolCall` in `agent-loop/permissions.ts` (via `PermissionHost.recordPermission`) and the `PendingAskRegistry` lifecycle callback | `permission.*` |

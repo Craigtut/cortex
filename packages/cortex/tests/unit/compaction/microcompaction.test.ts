@@ -595,6 +595,19 @@ describe('MicrocompactionEngine', () => {
       expect(trimmed).toContain('tokens trimmed');
     });
 
+    it('exposes the actions it applied, and none after an apply that changed nothing', async () => {
+      const history: AgentMessage[] = [
+        makeToolCall('Read'),
+        makeToolResult(makeContentOfTokens(20_000), 'Read'),
+        makeAssistantMsg(makeContentOfTokens(30_000)),
+        makeAssistantMsg('recent'),
+      ];
+      await engine.apply(history, 200_000, 100_000, { cacheCold: true });
+      expect([...engine.lastAppliedActions.keys()]).toEqual([1]);
+      await engine.apply(history, 200_000, 100_000, { cacheCold: false });
+      expect(engine.lastAppliedActions.size).toBe(0);
+    });
+
     it('defaults cacheCold to true when no options provided', async () => {
       const longContent = makeContentOfTokens(20_000);
       const history: AgentMessage[] = [

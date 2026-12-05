@@ -208,6 +208,11 @@ export function wireInspectorBridge(ports: InspectorBridgePorts): () => void {
     if (event.outcome === 'ok') emitMemoryState();
   }));
 
+  ports.compaction().onOverflowDrop(({ droppedMessages }) => {
+    if (!inspectorProbe.active) return;
+    emit('compaction.overflow_drop', { droppedMessages });
+  });
+
   memory().onObservation((event) => {
     if (!inspectorProbe.active) return;
     emit('memory.swap', {

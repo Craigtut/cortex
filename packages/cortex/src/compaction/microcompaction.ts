@@ -427,6 +427,8 @@ export class MicrocompactionEngine {
   private cachedState: TrimState | null = null;
   /** The history the cached state was computed for, message by message. */
   private cachedFor: readonly AgentMessage[] = [];
+  /** The actions the last apply() applied, by history index (none when it returned history as is). */
+  private lastApplied: ReadonlyMap<number, TrimAction> = new Map();
 
   constructor(config: Partial<MicrocompactionConfig> = {}) {
     this.config = { ...MICROCOMPACTION_DEFAULTS, ...config };
@@ -612,12 +614,18 @@ export class MicrocompactionEngine {
    * @param options.cacheCold - Whether the prompt cache has expired (or is unused)
    * @returns Potentially trimmed conversation history
    */
+  /** The actions the last {@link apply} applied, keyed by history index. */
+  get lastAppliedActions(): ReadonlyMap<number, TrimAction> {
+    return this.lastApplied;
+  }
+
   async apply(
     history: AgentMessage[],
     contextWindow: number,
     currentTokens: number,
     options: { cacheCold: boolean } = { cacheCold: true },
   ): Promise<AgentMessage[]> {
+    this.lastApplied = new Map();
     if (contextWindow <= 0 || history.length === 0) {
       return history;
     }
@@ -653,6 +661,7 @@ export class MicrocompactionEngine {
       return history;
     }
 
+    this.lastApplied = this.cachedState.actions;
     const result: AgentMessage[] = [];
     for (let i = 0; i < history.length; i++) {
       const action = this.cachedState.actions.get(i);

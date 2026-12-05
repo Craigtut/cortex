@@ -327,6 +327,7 @@ export class ContextPipeline {
           ...(indices ? { api: { bp2: indices.bp2ApiIndex, bp3: indices.bp3ApiIndex } } : {}),
         },
         preTransformCount,
+        compaction: this.ports.compaction().takePassReport(),
       });
     }
 

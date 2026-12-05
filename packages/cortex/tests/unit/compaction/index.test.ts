@@ -394,6 +394,10 @@ describe('CompactionManager', () => {
 
       expect(result.messages.length).toBeLessThan(slots.length + history.length);
       expect(source).toEqual(history);
+      const report = manager.takePassReport();
+      expect(report?.hidden?.note).toBe(result.messages[2]);
+      expect(report!.hidden!.count).toBe(slots.length + history.length - result.messages.length + 1);
+      expect(manager.takePassReport()).toBeNull();
     });
 
     it('activates on the current transformed-context estimate when the measured count is stale', async () => {
@@ -431,6 +435,8 @@ describe('CompactionManager', () => {
       const history = Array.from({ length: 20 }, (_, i) =>
         (i % 2 ? makeAssistantMsg('a'.repeat(30_000)) : makeUserMsg('u'.repeat(30_000))));
       let replacedHistory: AgentMessage[] | null = null;
+      const drops: Array<{ droppedMessages: number }> = [];
+      manager.onOverflowDrop((info) => drops.push(info));
 
       manager.handleOverflowError(
         () => history,
@@ -439,6 +445,7 @@ describe('CompactionManager', () => {
 
       expect(replacedHistory).not.toBeNull();
       expect(replacedHistory!.length).toBeLessThan(history.length);
+      expect(drops).toEqual([{ droppedMessages: history.length - replacedHistory!.length }]);
       expect(manager.memory.getState().observations).toContain('GAP:');
     });
 
