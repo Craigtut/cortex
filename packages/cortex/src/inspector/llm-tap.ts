@@ -67,6 +67,7 @@ export function tapModelRequest<S extends TapStream, O extends TapOptions>(
   };
   const startedAt = Date.now();
 
+  if (scope?.manifest) probe.emit('context.manifest', recordScope, { callId, ...scope.manifest });
   probe.emit('llm.request', recordScope, (blob) => {
     const messages = Array.isArray(context.messages) ? context.messages : [];
     const tools = Array.isArray(context.tools) ? context.tools : [];
@@ -86,7 +87,6 @@ export function tapModelRequest<S extends TapStream, O extends TapOptions>(
       messages: messages.map(blob),
       tools: toolRefs,
       ...(toolRefs.length > 0 ? { toolsHash: blob(toolRefs) } : {}),
-      ...(scope?.manifestSeq !== undefined ? { manifestSeq: scope.manifestSeq } : {}),
     };
   });
 

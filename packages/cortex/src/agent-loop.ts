@@ -308,7 +308,7 @@ export class AgentLoop implements
       },
       finalizer: parts.finalizer,
       cacheBreakpointIndices: () => parts.pipeline.cacheBreakpointIndices,
-      inspectScope: () => parts.inspection.scope('turn'),
+      inspectScope: () => parts.inspection.scope('turn', parts.pipeline.takeManifest()),
     };
   }
 

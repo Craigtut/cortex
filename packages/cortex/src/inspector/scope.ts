@@ -4,7 +4,7 @@
  * stream function and DirectCompletions) pass this explicitly (decision D11).
  */
 
-import type { CallPurpose } from './protocol/records.js';
+import type { CallPurpose, RecordDataMap } from './protocol/records.js';
 
 export interface InspectScope {
   agentId: string | null;
@@ -13,6 +13,6 @@ export interface InspectScope {
   purpose: CallPurpose;
   /** The tool call this request serves (Bash classifier, WebFetch summary). */
   parentToolCallId?: string;
-  /** Seq of the composition manifest the request was built from (agentic turns). */
-  manifestSeq?: number;
+  /** The composition of the request, for agentic turns. */
+  manifest?: Omit<RecordDataMap['context.manifest'], 'callId'>;
 }

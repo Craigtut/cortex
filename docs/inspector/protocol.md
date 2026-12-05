@@ -64,7 +64,7 @@ Fields listed are the important ones. Exact types are in the protocol module.
 
 | Kind | Data |
 |---|---|
-| `llm.request` | `callId, purpose, parentToolCallId?, provider, api, modelId, thinkingLevel?, cacheRetention?, system (BlobRef), messages (BlobRef[]), tools (BlobRef[]), manifestSeq?` |
+| `llm.request` | `callId, purpose, parentToolCallId?, provider, api, modelId, thinkingLevel?, cacheRetention?, system (BlobRef), messages (BlobRef[]), tools (BlobRef[]), toolsHash?` |
 | `llm.payload` | `callId, payload (BlobRef)`: the provider-native request after Cortex's `onPayload` |
 | `llm.response_headers` | `callId, status, headers (redacted)` |
 | `llm.first_token` | `callId, msSinceRequest` |
@@ -74,7 +74,7 @@ Fields listed are the important ones. Exact types are in the protocol module.
 
 | Kind | Data |
 |---|---|
-| `context.manifest` | `callId?, segments[], breakpoints, removed, toolsHash, systemHash, preTransformCount` |
+| `context.manifest` | `callId, segments[], breakpoints, removed, messageCount, preTransformCount`. Emitted just before its `llm.request`. Ranges index that request's `messages` (after pi's `convertToLlm`), so segment `range` slices the recorded message list directly |
 
 ```ts
 interface ManifestSegment {

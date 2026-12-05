@@ -30,6 +30,8 @@ import { isSystemMessage, spliceHistory } from '../system-transcript.js';
 import { charsForTokens, estimateTokens } from '../token-estimator.js';
 import type { CortexLogger } from '../types.js';
 import { ABORTED, raceAbort, raceTimeout } from './run-control.js';
+import { inspectorProbe } from '../inspector/probe.js';
+import { buildManifest, type InjectionLayout, type ManifestDraft } from './manifest.js';
 import type { LoopGate } from './run-control.js';
 
 /** Options for {@link AgentLoop.digestIdle}. */
@@ -139,14 +141,14 @@ export interface ContextPipelinePorts {
     thinkingLevel?: unknown;
   };
   setAgentMessages(messages: AgentMessage[]): void;
-  slots: Pick<ContextManager, 'historyStart' | 'setSlot'>;
+  slots: Pick<ContextManager, 'historyStart' | 'setSlot' | 'slots'>;
   compaction(): CompactionManager;
   /**
    * View injections for the next call: `stable` content (ephemeral context,
    * loaded skills) holds within a turn and may sit inside the cached
    * prefix; `volatile` content (background task state) churns every tick.
    */
-  injections(): { stable: string[]; volatile: string[] };
+  injections(): { stable: string[]; volatile: string[]; stableLabels?: string[]; volatileLabels?: string[] };
   /** Where old history ends and the current tick's messages begin. */
   boundary(): number;
   setBoundary(boundary: number): void;
@@ -175,6 +177,10 @@ export class ContextPipeline {
   // Computed in the hook, read by pi's onPayload: the API message indices
   // for the BP2 and BP3 cache_control breakpoints.
   private breakpointIndices: CacheBreakpointIndices | null = null;
+  /** The last view's injections, for the inspector's manifest. */
+  private lastInjections: InjectionLayout | null = null;
+  /** The manifest of the request the last transform pass built (inspector only). */
+  private pendingManifest: ManifestDraft | null = null;
 
   constructor(private readonly ports: ContextPipelinePorts) {
     this.headline = new HeadlineFeed(ports.logger);
@@ -205,8 +211,21 @@ export class ContextPipeline {
     };
   }
 
+  /**
+   * The manifest of the request about to be sent, once. pi runs
+   * transformContext immediately before each request, so the latest pass
+   * always describes it.
+   */
+  takeManifest(): ManifestDraft | undefined {
+    const manifest = this.pendingManifest;
+    this.pendingManifest = null;
+    return manifest ?? undefined;
+  }
+
   private async transform(context: AgentContext, historyStart: number): Promise<AgentContext> {
+    this.pendingManifest = null;
     const sourceMessages = context.messages;
+    const preTransformCount = sourceMessages.length;
     const passGeneration = this.digestionGeneration;
     const passIsStale = (): boolean => passGeneration !== this.digestionGeneration;
 
@@ -289,10 +308,27 @@ export class ContextPipeline {
     // Step 3: BP3 covers old history plus the stable injections; volatile
     // injections sit after it, outside the cached prefix.
     const stableInjectionCount = this.ports.injections().stable.length;
+    const stableBoundary = this.ports.boundary() + stableInjectionCount;
     this.breakpointIndices = computeCacheBreakpointIndices(result.messages, {
       slotEnd: historyStart,
-      boundary: this.ports.boundary() + stableInjectionCount,
+      boundary: stableBoundary,
     });
+
+    if (inspectorProbe.active) {
+      const indices = this.breakpointIndices;
+      this.pendingManifest = buildManifest({
+        messages: result.messages,
+        historyStart,
+        slotNames: this.ports.slots.slots,
+        injections: this.lastInjections,
+        breakpoints: {
+          slotEnd: historyStart,
+          boundary: stableBoundary,
+          ...(indices ? { api: { bp2: indices.bp2ApiIndex, bp3: indices.bp3ApiIndex } } : {}),
+        },
+        preTransformCount,
+      });
+    }
 
     return result;
   }
@@ -339,7 +375,7 @@ export class ContextPipeline {
     let result = context;
     // Ordered by stability so BP3 can sit after the stable ones. Volatile
     // content is still built here so estimation and compaction see it.
-    const { stable, volatile } = this.ports.injections();
+    const { stable, volatile, stableLabels, volatileLabels } = this.ports.injections();
     const headline = this.headline.build();
     const injections: AgentMessage[] = [...stable, ...volatile, ...(headline ? [headline] : [])]
       .map((content) => ({ role: 'user' as const, content, timestamp: Date.now() }));
@@ -358,9 +394,16 @@ export class ContextPipeline {
     // System messages are declarations, not turns: an empty one is valid.
     const messages = result.messages.map((message) =>
       isSystemMessage(message) ? message : withPlaceholderContent(message));
+    const injected = messages.slice(insertIdx, insertIdx + injections.length);
+    this.lastInjections = {
+      messages: injected,
+      stableLabels: stable.map((_, i) => stableLabels?.[i] ?? 'injection'),
+      volatileLabels: volatile.map((_, i) => volatileLabels?.[i] ?? 'injection'),
+      headline: headline !== null && headline !== undefined,
+    };
     return {
       context: { ...result, messages },
-      injections: new Set(messages.slice(insertIdx, insertIdx + injections.length)),
+      injections: new Set(injected),
     };
   }
 

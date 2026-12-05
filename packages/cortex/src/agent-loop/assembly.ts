@@ -413,14 +413,26 @@ export function assembleLoop(params: {
     compaction: () => compactionManager,
     injections: () => {
       const stable: string[] = [];
+      const stableLabels: string[] = [];
       const ephemeral = contextManager.getEphemeral();
-      if (ephemeral) stable.push(ephemeral);
+      if (ephemeral) {
+        stable.push(ephemeral);
+        stableLabels.push('ephemeral');
+      }
       const skillText = skills.renderInjection();
-      if (skillText) stable.push(skillText);
+      if (skillText) {
+        stable.push(skillText);
+        stableLabels.push('skills');
+      }
       // Background task state gives the agent visibility into running
       // sub-agents and background bash processes.
       const backgroundState = backgroundTaskState(subAgentManager, tools);
-      return { stable, volatile: backgroundState ? [backgroundState] : [] };
+      return {
+        stable,
+        volatile: backgroundState ? [backgroundState] : [],
+        stableLabels,
+        volatileLabels: backgroundState ? ['background_tasks'] : [],
+      };
     },
     boundary: () => runner.boundary,
     setBoundary: (boundary) => {

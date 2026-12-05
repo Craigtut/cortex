@@ -79,6 +79,67 @@ describe('LLM tap', () => {
     expect(response.data).toMatchObject({ stopReason: 'stop', usage: { input: 100, output: 1 } });
   });
 
+  it('records the composition manifest of an agentic request, aligned with its messages', async () => {
+    const hub = await attachedHub();
+    const server = ollamaServer();
+    const model = await new ProviderManager().createOllamaModel({ modelId: 'test', fetch: server.fetch });
+    const loop = await AgentLoop.create({ model, ...loopOptions, slots: ['notes'] });
+    cleanup.push(() => loop.destroy());
+    loop.getContextManager().setSlot('notes', 'NOTES-SLOT-CONTENT');
+    await loop.prompt('first turn');
+    await attach(hub);
+    loop.getContextManager().setEphemeral('EPHEMERAL-CONTENT');
+    await loop.prompt('SECOND-PROMPT');
+    await hub.waitFor(() => hub.records().some((r) => r.kind === 'llm.response'));
+
+    const request = hub.records().find((r) => r.kind === 'llm.request')!;
+    const { callId, messages } = request.data as { callId: string; messages: string[] };
+    const manifest = hub.records().find((r) => r.kind === 'context.manifest')!;
+    const data = manifest.data as {
+      callId: string;
+      messageCount: number;
+      segments: Array<{ kind: string; name?: string; range: [number, number]; estTokens: number }>;
+    };
+    expect(data.callId).toBe(callId);
+    expect(data.messageCount).toBe(messages.length);
+
+    // Contiguous, complete coverage of the request.
+    let cursor = 0;
+    for (const seg of data.segments) {
+      expect(seg.range[0]).toBe(cursor);
+      cursor = seg.range[1];
+    }
+    expect(cursor).toBe(messages.length);
+
+    const textAt = (kind: string, name?: string): string => {
+      const seg = data.segments.find((s) => s.kind === kind && (name === undefined || s.name === name))!;
+      expect(seg, `${kind}:${name}`).toBeDefined();
+      return messages.slice(seg.range[0], seg.range[1]).map((ref) => hub.blobs.get(ref)!).join('');
+    };
+    expect(data.segments[0]!.kind).toBe('system');
+    expect(textAt('slot', 'notes')).toContain('NOTES-SLOT-CONTENT');
+    expect(textAt('history')).toContain('first turn');
+    expect(textAt('stable_injection', 'ephemeral')).toContain('EPHEMERAL-CONTENT');
+    expect(textAt('tick')).toContain('SECOND-PROMPT');
+    expect(textAt('tick')).not.toContain('first turn');
+    for (const seg of data.segments) expect(seg.estTokens).toBeGreaterThanOrEqual(0);
+  });
+
+  it('builds no manifest while detached', async () => {
+    const hub = await attachedHub();
+    const server = ollamaServer();
+    const model = await new ProviderManager().createOllamaModel({ modelId: 'test', fetch: server.fetch });
+    const loop = await AgentLoop.create({ model, ...loopOptions });
+    cleanup.push(() => loop.destroy());
+    const pipeline = (loop as unknown as { parts: { pipeline: { takeManifest(): unknown } } }).parts.pipeline;
+    await loop.prompt('one');
+    expect(pipeline.takeManifest()).toBeUndefined();
+    // Positive precondition: attached, the same pipeline builds one per request (consumed by the tap).
+    await attach(hub);
+    await loop.prompt('two');
+    await hub.waitFor(() => hub.records().some((r) => r.kind === 'context.manifest'));
+  });
+
   it('attributes direct and utility completions by purpose', async () => {
     const hub = await attachedHub();
     const server = ollamaServer();

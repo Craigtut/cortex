@@ -200,8 +200,6 @@ export interface RecordDataMap {
     tools: BlobRef[];
     /** Hash of the whole tool list, for cache fingerprints. */
     toolsHash?: BlobRef;
-    /** Seq of the `context.manifest` this request was built from, for agentic turns. */
-    manifestSeq?: number;
   };
   'llm.payload': { callId: string; payload: BlobRef };
   'llm.response_headers': { callId: string; status: number; headers: Record<string, string> };
@@ -216,7 +214,9 @@ export interface RecordDataMap {
   };
 
   // Context
+  /** The composition of an agentic request; `callId` links it to its `llm.request`. */
   'context.manifest': {
+    callId: string;
     segments: ManifestSegment[];
     breakpoints: ManifestBreakpoints;
     removed: ManifestRemoved;

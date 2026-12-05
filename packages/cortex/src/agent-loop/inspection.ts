@@ -13,6 +13,7 @@ import { inspectorProbe, type AgentHandle } from '../inspector/probe.js';
 import type { InspectScope } from '../inspector/scope.js';
 import type { CallPurpose, LoopRole } from '../inspector/protocol/records.js';
 import type { InspectorConfig } from '../types.js';
+import type { ManifestDraft } from './manifest.js';
 
 export interface LoopInspectionPorts {
   loopPath: string;
@@ -54,14 +55,14 @@ export class LoopInspection {
   }
 
   /** The scope for a model call made by this loop. */
-  scope(purpose: CallPurpose, manifestSeq?: number): InspectScope {
+  scope(purpose: CallPurpose, manifest?: ManifestDraft): InspectScope {
     const runId = this.ports.currentRunId();
     return {
       agentId: this.handle()?.agentId ?? null,
       loopPath: this.ports.loopPath,
       ...(runId ? { runId } : {}),
       purpose,
-      ...(manifestSeq !== undefined ? { manifestSeq } : {}),
+      ...(manifest ? { manifest } : {}),
     };
   }
 
