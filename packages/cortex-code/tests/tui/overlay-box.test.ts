@@ -123,3 +123,31 @@ describe('overlay focus survives a multi-step flow (real pi-tui focus-restore)',
     expect(selected).toBeNull();
   });
 });
+
+describe('OverlayBox mouse routing', () => {
+  function mouse(type: 'click' | 'wheel', x: number, y: number) {
+    return { type, button: 'left' as const, x, y, screenX: x, screenY: y, width: 40, height: 10,
+      shift: false, alt: false, ctrl: false, ...(type === 'wheel' ? { wheelDelta: 1 } : {}) };
+  }
+
+  it('forwards a click inside the box to the active child in its own coordinates', () => {
+    const box = new OverlayBox(new Container(), 'Settings');
+    const seen: Array<{ x: number; y: number; width: number }> = [];
+    box.setActiveChild({ render: () => [], invalidate: () => {}, handleMouse: (e) => { seen.push(e); return { handled: true }; } });
+
+    expect(box.handleMouse(mouse('click', 5, 3))).toEqual({ handled: true });
+    expect(seen).toEqual([expect.objectContaining({ x: 3, y: 1, width: 36 })]);
+  });
+
+  it('does not forward a click on the border', () => {
+    const box = new OverlayBox(new Container(), 'Settings');
+    const seen: unknown[] = [];
+    box.setActiveChild({ render: () => [], invalidate: () => {}, handleMouse: (e) => { seen.push(e); return { handled: true }; } });
+
+    // Positive precondition: an inside click does reach the child.
+    box.handleMouse(mouse('click', 2, 2));
+    expect(seen).toHaveLength(1);
+    expect(box.handleMouse(mouse('click', 0, 0))).toBeUndefined();
+    expect(seen).toHaveLength(1);
+  });
+});

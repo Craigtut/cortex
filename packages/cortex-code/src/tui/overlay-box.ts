@@ -1,9 +1,18 @@
-import { type Component, type Focusable, visibleWidth } from '@earendil-works/pi-tui';
+import {
+  type Component,
+  type Focusable,
+  type TuiMouseEvent,
+  type TuiMouseEventResult,
+  visibleWidth,
+} from '@earendil-works/pi-tui';
 import chalk from 'chalk';
 import { palette } from './theme.js';
 
 const OVERLAY_BG = chalk.bgHex(palette.panelBg);
 const BORDER_COLOR = chalk.hex(palette.accentDeep);
+/** Where render() places the inner content: border + padding, border + blank row. */
+const INNER_OFFSET_X = 2;
+const INNER_OFFSET_Y = 2;
 
 /**
  * Wraps content lines with a box-drawing border and dark background.
@@ -43,6 +52,25 @@ export class OverlayBox implements Component, Focusable {
     // so absent an active child, input is dropped.
     const target = this.activeChild ?? this.innerComponent;
     target.handleInput?.(data);
+  }
+
+  /**
+   * Forward pointer events to the active child in its own coordinates, so a
+   * list inside the box can be clicked and wheel-scrolled in fullscreen.
+   * The inner content starts after the left border and padding (2 columns)
+   * and the top border and blank row (2 rows). Inline mode sends no mouse
+   * events, so this is never reached there.
+   */
+  handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+    const target = this.activeChild ?? this.innerComponent;
+    if (!target.handleMouse) return undefined;
+    const innerWidth = Math.max(event.width - 4, 10);
+    const innerHeight = Math.max(event.height - 4, 0);
+    const x = event.x - INNER_OFFSET_X;
+    const y = event.y - INNER_OFFSET_Y;
+    const inside = x >= 0 && x < innerWidth && y >= 0 && y < innerHeight;
+    if (!inside && event.type !== 'wheel') return undefined;
+    return target.handleMouse({ ...event, x, y, width: innerWidth, height: innerHeight });
   }
 
   invalidate(): void {

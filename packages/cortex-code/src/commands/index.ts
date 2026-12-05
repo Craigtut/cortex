@@ -17,6 +17,7 @@ import { updateCommand } from './update.js';
 import { mcpReloadCommand } from './mcp-reload.js';
 import { sandboxCommand } from './sandbox.js';
 import { statusCommand } from './status.js';
+import { settingsCommand } from './settings.js';
 
 /**
  * The part of the session slash commands reach. Picked from Session itself
@@ -29,6 +30,7 @@ export type CommandSession = Pick<Session,
   | 'getApp'
   | 'getCredentialStore'
   | 'getCwd'
+  | 'getDisplayPreferences'
   | 'getEffectiveEffort'
   | 'getModelId'
   | 'getNetworkGrantInfo'
@@ -117,4 +119,5 @@ export function registerBuiltinCommands(): void {
   registerCommand(updateCommand);
   registerCommand(mcpReloadCommand);
   registerCommand(sandboxCommand);
+  registerCommand(settingsCommand);
 }
