@@ -40,6 +40,7 @@ import { resolveDisplaySettings, type DisplayMode } from './config/display-setti
 import { UserConfigStore } from './config/user-config-store.js';
 import { DisplayPreferences } from './session/display-preferences.js';
 import { GeneralPreferences, resolveGeneralSettings } from './session/general-preferences.js';
+import { CredentialHealth } from './session/credential-health.js';
 import { CredentialStore } from './config/credentials.js';
 import { FreezeDiagnostics } from './diagnostics/freeze.js';
 import { discoverProjectContext } from './discovery/context.js';
@@ -154,6 +155,7 @@ export class Session {
   private readonly stream = new AssistantStream(() => this.app);
   private readonly display: DisplayPreferences;
   private readonly general: GeneralPreferences;
+  private readonly credentialHealth: CredentialHealth;
 
   constructor(options: SessionOptions) {
     this.config = options.config;
@@ -178,6 +180,11 @@ export class Session {
       initial: resolveDisplaySettings(options.config.display, options.displayMode),
       getApp,
       store: userConfig,
+    });
+    this.credentialHealth = new CredentialHealth({
+      providerManager: options.providerManager,
+      getProvider: () => this.models.provider,
+      getApp,
     });
     this.general = new GeneralPreferences({
       initial: resolveGeneralSettings(options.config),
@@ -354,6 +361,10 @@ export class Session {
     // Wire events
     this.wireEvents();
 
+    // Tell the user now, not on their first message, if the login is dead.
+    // Background: a refresh may go to the network, and startup does not wait.
+    this.credentialHealth.start();
+
     // Connect MCP servers (with trust-on-first-use for project-local configs)
     await this.trust.connectMcpServers();
 
@@ -452,6 +463,7 @@ export class Session {
       }
     }
 
+    this.credentialHealth.onUserPrompt();
     await this.turns.submit(text);
   }
 
@@ -493,6 +505,7 @@ export class Session {
       activity: this.activity,
       transcriptWriter: this.transcriptWriter,
       freezeDiagnostics: this.freezeDiagnostics,
+      credentials: this.credentialHealth,
     });
   }
 
@@ -617,6 +630,7 @@ export class Session {
 
     // Reset the terminal title before tearing down the TUI.
     this.titleManager?.dispose();
+    this.credentialHealth.dispose();
 
     await this.activity.recordDone({ code: 0, signal: null, reason: 'normal_shutdown' });
     await this.activity.flush();
@@ -718,5 +732,9 @@ export class Session {
   setUtilityModel(modelId: string): Promise<void> { return this.models.setUtilityModel(modelId); }
   resetUtilityModel(): Promise<void> { return this.models.resetUtilityModel(); }
   switchModel(modelId: string): Promise<void> { return this.models.switchModel(modelId); }
-  switchProvider(provider: string, modelId: string): Promise<void> { return this.models.switchProvider(provider, modelId); }
+  /** Switch provider (and /login, which always ends here), then check the new login. */
+  async switchProvider(provider: string, modelId: string): Promise<void> {
+    await this.models.switchProvider(provider, modelId);
+    void this.credentialHealth.check();
+  }
 }

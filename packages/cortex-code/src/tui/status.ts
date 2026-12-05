@@ -2,6 +2,15 @@ import { type Component, type TUI, visibleWidth, truncateToWidth } from '@earend
 import chalk from 'chalk';
 import { colors } from './theme.js';
 
+/**
+ * Trouble with the active provider's login, shown in place of (or after)
+ * the model: an expired or missing login replaces it, because the model is
+ * not usable; one ending soon is noted after it with a countdown.
+ */
+export type CredentialAlert =
+  | { kind: 'expired' | 'missing'; provider: string }
+  | { kind: 'expiring'; provider: string; expiresAt: number };
+
 export interface StatusBarState {
   mode: string;
   /** Number of modes the agent can run as. The mode badge is hidden while <= 1. */
@@ -45,6 +54,8 @@ export interface StatusBarState {
   sandboxRung: string;
   /** How completely the OS enforces the rung. Ignored while rung is 'off'. */
   sandboxEnforcement: 'enforced' | 'partial' | 'none';
+  /** Login trouble for the active provider, or null when there is none to show. */
+  credentialAlert: CredentialAlert | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -127,6 +138,7 @@ export class StatusBar implements Component {
     resolutionDegraded: false,
     sandboxRung: '',
     sandboxEnforcement: 'none',
+    credentialAlert: null,
   };
 
   private hintText: string | null = null;
@@ -198,6 +210,8 @@ export class StatusBar implements Component {
     const mark = s.resolutionDegraded && this.hintText === null
       ? colors.muted(` ${RESOLUTION_MARK}`)
       : '';
+    const fullModel = this.modelSegment(modelStr, mark, true);
+    const shortModel = this.modelSegment(s.model, mark, false);
     const tokenStr = this.formatTokens(s.contextTokenCount, s.contextTokenLimit);
     const branchStr = s.gitBranch;
     const memStr = this.buildMemSegment();
@@ -210,17 +224,17 @@ export class StatusBar implements Component {
     // worth the width once the terminal is squeezed.
     const layouts = [
       // Full: mode [duplex] [YOLO] [effort] [sandbox] | provider/model    tokens  mem Xk ●    branch
-      () => this.layoutFull(modeBadge, duplexBadge, yoloBadge, effortBadge, sandboxBadge, modelStr, tokenStr, memStr, branchStr, width, mark),
+      () => this.layoutFull(modeBadge, duplexBadge, yoloBadge, effortBadge, sandboxBadge, fullModel, tokenStr, memStr, branchStr, width),
       // No provider: mode [duplex] [YOLO] [effort] [sandbox] | model    tokens  mem Xk ●    branch
-      () => this.layoutFull(modeBadge, duplexBadge, yoloBadge, effortBadge, sandboxBadge, s.model, tokenStr, memStr, branchStr, width, mark),
+      () => this.layoutFull(modeBadge, duplexBadge, yoloBadge, effortBadge, sandboxBadge, shortModel, tokenStr, memStr, branchStr, width),
       // No effort or duplex badge: mode [YOLO] [sandbox] | model    tokens  mem Xk ●    branch
-      () => this.layoutFull(modeBadge, '', yoloBadge, '', sandboxBadge, s.model, tokenStr, memStr, branchStr, width, mark),
+      () => this.layoutFull(modeBadge, '', yoloBadge, '', sandboxBadge, shortModel, tokenStr, memStr, branchStr, width),
       // No branch: mode [YOLO] [sandbox] | model    tokens  mem Xk ●
-      () => this.layoutFull(modeBadge, '', yoloBadge, '', sandboxBadge, s.model, tokenStr, memStr, '', width, mark),
+      () => this.layoutFull(modeBadge, '', yoloBadge, '', sandboxBadge, shortModel, tokenStr, memStr, '', width),
       // No mem: mode [YOLO] [sandbox] | model    tokens
-      () => this.layoutFull(modeBadge, '', yoloBadge, '', sandboxBadge, s.model, tokenStr, '', '', width, mark),
+      () => this.layoutFull(modeBadge, '', yoloBadge, '', sandboxBadge, shortModel, tokenStr, '', '', width),
       // No sandbox: mode [YOLO] | model    tokens
-      () => this.layoutFull(modeBadge, '', yoloBadge, '', '', s.model, tokenStr, '', '', width, mark),
+      () => this.layoutFull(modeBadge, '', yoloBadge, '', '', shortModel, tokenStr, '', '', width),
       // Minimal: mode    tokens
       () => this.layoutMinimal(modeBadge, tokenStr, width),
     ];
@@ -244,13 +258,12 @@ export class StatusBar implements Component {
     yoloBadge: string,
     effortBadge: string,
     sandboxBadge: string,
-    modelStr: string,
+    /** Pre-colored model segment ({@link modelSegment}). */
+    modelSegment: string,
     tokenStr: string,
     memStr: string,
     branchStr: string,
     width: number,
-    /** Pre-colored resolution marker, or '' when there is nothing to note. */
-    mark: string,
   ): string | null {
     const flags: string[] = [];
     if (modeBadge) flags.push(colors.bold(colors.primary(modeBadge)));
@@ -261,9 +274,7 @@ export class StatusBar implements Component {
     if (sandboxBadge) flags.push(sandboxBadge); // pre-colored (state-dependent)
     const flagStr = flags.join('  ');
 
-    const left = (flagStr ? flagStr + colors.muted(' | ') : '')
-      + colors.white(modelStr)
-      + mark;
+    const left = (flagStr ? flagStr + colors.muted(' | ') : '') + modelSegment;
 
     const right = this.colorizeTokens(tokenStr)
       + (memStr ? colors.muted('  ') + memStr : '')
@@ -277,6 +288,20 @@ export class StatusBar implements Component {
 
     const gap = width - leftWidth - rightWidth;
     return left + ' '.repeat(gap) + right;
+  }
+
+  /**
+   * The model text with its marks, or the login alert that replaces it. A
+   * temporary hint still wins: it is about to clear, and the alert stays.
+   */
+  private modelSegment(modelText: string, mark: string, withProvider: boolean): string {
+    const alert = this.state.credentialAlert;
+    if (!alert || this.hintText !== null) return colors.white(modelText) + mark;
+    if (alert.kind === 'expiring') {
+      return colors.white(modelText) + mark + colors.accent(` · login expires ${shortExpiresIn(alert.expiresAt - Date.now())}`);
+    }
+    const what = alert.kind === 'expired' ? 'login expired' : 'not connected';
+    return colors.error(withProvider ? `${alert.provider} ${what}` : what) + colors.muted(' · ') + colors.accent('/login');
   }
 
   private layoutMinimal(modeBadge: string, tokenStr: string, width: number): string | null {
@@ -395,4 +420,12 @@ export class StatusBar implements Component {
     if (ratio >= 0.5) return colors.accent(tokenStr);
     return colors.success(tokenStr);
   }
+}
+
+/** "in 5h", "in 40m", "now". */
+function shortExpiresIn(ms: number): string {
+  const minutes = Math.floor(ms / 60_000);
+  if (minutes < 1) return 'now';
+  if (minutes < 60) return `in ${minutes}m`;
+  return `in ${Math.floor(minutes / 60)}h`;
 }

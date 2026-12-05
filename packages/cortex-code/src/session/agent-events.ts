@@ -31,6 +31,7 @@ import type { TranscriptManager } from '../tui/transcript.js';
 import type { AssistantStream } from './assistant-stream.js';
 import type { LoopRouting } from './loop-routing.js';
 import type { RetryStatusLine } from './retry-status.js';
+import type { CredentialHealth } from './credential-health.js';
 import type { SessionStatusView } from './status-view.js';
 import type { SubAgentActivity } from './sub-agent-activity.js';
 import {
@@ -59,6 +60,7 @@ export interface AgentEventPorts extends ToolRowPorts, ActivityRecordPorts {
   status: Pick<SessionStatusView, 'refreshContextUsage' | 'refreshObservationalMemory'>;
   checkpoints: Pick<SessionCheckpoints, 'record' | 'crashCheckpoint'>;
   turns: Pick<TurnRunner, 'markErrorHandled'>;
+  credentials: Pick<CredentialHealth, 'reportRejected'>;
   activity: ActivityRecordPorts['activity'] & Pick<FileSessionActivityReporter, 'recordError' | 'recordWorking'>;
   transcriptWriter: ActivityRecordPorts['transcriptWriter'] &
     Pick<TranscriptWriter, 'addAssistantMessage' | 'addError' | 'addCompaction' | 'addSubAgent'>;
@@ -166,11 +168,10 @@ export function wireAgentEvents(agent: CortexAgent, app: AgentEventApp, ports: A
       case 'authentication':
         // The OAuth mechanics ("Failed to refresh token") are jargon and
         // already in the durable transcript; the user just needs the fix.
+        // CredentialHealth shows it: the footer, and one notification per
+        // prompt however many calls (the turn, the title) hit the dead login.
         ports.retry.clear();
-        app.transcript.addNotification('Authentication expired', '', {
-          severity: 'error',
-          action: 'run /login to reconnect',
-        });
+        ports.credentials.reportRejected();
         break;
       case 'billing':
         // Retrying cannot help until the account is topped up. The

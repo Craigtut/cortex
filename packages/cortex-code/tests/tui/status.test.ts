@@ -58,3 +58,34 @@ describe('StatusBar sandbox indicator', () => {
     expect(line).toContain('sandbox: workspace');
   });
 });
+
+describe('StatusBar login alerts', () => {
+  it('replaces the model with an expired login and the fix', () => {
+    const line = renderStatus({ credentialAlert: { kind: 'expired', provider: 'anthropic' } });
+    expect(line).toContain('anthropic login expired · /login');
+    expect(line).not.toContain('claude-fable-5');
+  });
+
+  it('says a provider with no credential is not connected', () => {
+    expect(renderStatus({ credentialAlert: { kind: 'missing', provider: 'anthropic' } }))
+      .toContain('anthropic not connected · /login');
+  });
+
+  it('keeps the model and counts down a login that ends soon', () => {
+    const line = renderStatus({
+      credentialAlert: { kind: 'expiring', provider: 'anthropic', expiresAt: Date.now() + 5 * 3_600_000 + 60_000 },
+    });
+    expect(line).toContain('anthropic/claude-fable-5 · login expires in 5h');
+  });
+
+  it('keeps a compact alert on a narrow terminal that drops the provider', () => {
+    // Precondition: at this width the footer uses a layout without the provider.
+    expect(renderStatus({ credentialAlert: null }, 50)).not.toContain('anthropic/');
+    const line = renderStatus({ credentialAlert: { kind: 'expired', provider: 'anthropic' } }, 50);
+    expect(line).toContain('login expired · /login');
+  });
+
+  it('shows the model plainly without an alert', () => {
+    expect(renderStatus({ credentialAlert: null })).toContain('anthropic/claude-fable-5');
+  });
+});
