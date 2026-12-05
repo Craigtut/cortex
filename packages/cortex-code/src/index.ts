@@ -160,6 +160,7 @@ async function main(): Promise<void> {
       cwd,
       yoloMode: args.yolo,
       duplex: args.duplex,
+      displayMode: args.display,
       initialEffort,
       initialUtilityModelId,
       resumeSessionId,

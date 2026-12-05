@@ -6,6 +6,8 @@
  * be exercised by launching the CLI.
  */
 
+import type { DisplayMode } from './config/display-settings.js';
+
 export interface CliArgs {
   resume: string | true | undefined;
   model: string | undefined;
@@ -17,6 +19,11 @@ export interface CliArgs {
    * key decide, while an explicit flag overrides it in either direction.
    */
   duplex: boolean | undefined;
+  /**
+   * `--fullscreen` or `--inline` for this session only, or undefined when
+   * neither was passed, which leaves it to the `display.mode` config key.
+   */
+  display: DisplayMode | undefined;
 }
 
 export function parseArgs(argv: string[], version: string): CliArgs {
@@ -26,6 +33,7 @@ export function parseArgs(argv: string[], version: string): CliArgs {
     yolo: false,
     updateCheck: true,
     duplex: undefined,
+    display: undefined,
   };
 
   for (let i = 2; i < argv.length; i++) {
@@ -47,6 +55,12 @@ export function parseArgs(argv: string[], version: string): CliArgs {
         break;
       case '--no-duplex':
         args.duplex = false;
+        break;
+      case '--fullscreen':
+        args.display = 'fullscreen';
+        break;
+      case '--inline':
+        args.display = 'inline';
         break;
       case '--no-update-check':
         args.updateCheck = false;
@@ -84,6 +98,8 @@ Usage:
   cortex --yolo                             Start in YOLO mode
   cortex --duplex                           Run the talker/reasoner duplex agent
   cortex --no-duplex                        Force the single-loop agent (default)
+  cortex --fullscreen                       Use the fullscreen display for this session (default)
+  cortex --inline                           Use the inline display (terminal scrollback) for this session
   cortex --no-update-check                  Skip the startup check for newer versions
   cortex --help                             Show this help
   cortex --version                          Show version

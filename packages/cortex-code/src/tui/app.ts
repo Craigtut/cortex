@@ -1,21 +1,22 @@
 import {
-  TuiMainScreen,
-  type TUI,
   ProcessTerminal,
   Container,
   Spacer,
+  type Terminal,
+  type TUI,
 } from '@earendil-works/pi-tui';
 import { CustomEditor, type CustomEditorCallbacks } from './editor.js';
 import { StatusBar, type StatusBarState } from './status.js';
 import { TranscriptManager } from './transcript.js';
-import { PermissionPromptComponent, type PermissionResult } from './permissions.js';
+import { PermissionPromptComponent, type InlinePromptComponent, type PermissionResult } from './permissions.js';
 import { NetworkPromptComponent } from './network-prompt.js';
 import { StatusSpinner } from './spinner.js';
 import { editorTheme } from './theme.js';
+import { TuiHost, type ApplyDisplayResult } from './screen/tui-host.js';
+import type { DisplayMode, DisplaySettings } from '../config/display-settings.js';
 import type { FreezeDiagnostics } from '../diagnostics/freeze.js';
 import type { NetworkAccessRequest } from '@animus-labs/cortex';
 import type { NetworkPromptChoice } from '../permissions/network.js';
-import { log } from '../logger.js';
 
 export interface AppCallbacks {
   /** Called when user submits a message or slash command. */
@@ -26,50 +27,56 @@ export interface AppCallbacks {
   onExit: () => void;
 }
 
+export interface AppOptions {
+  /** Display settings the session starts with. /settings changes them live. */
+  display: DisplaySettings;
+  diagnostics?: FreezeDiagnostics | undefined;
+  /** The terminal to draw on. Defaults to the process's own; tests pass a fake. */
+  terminal?: Terminal;
+}
+
 /**
- * Top-level TUI application.
- * Flat vertical stack: banner -> chat -> status -> editor -> footer.
- * Terminal native scrollback handles overflow.
+ * Top-level TUI application: builds the chat's components once and hands
+ * them to TuiHost, which places them for the current display mode.
+ *
+ * Regions, top to bottom: transcript, activity, status spinner, prompt,
+ * editor, footer. Inline mode stacks them in the terminal's scrollback;
+ * fullscreen scrolls the transcript and pins the rest beneath it.
  */
 export class App {
+  /** Follows the live screen across display-mode switches. */
   readonly tui: TUI;
-  readonly terminal: ProcessTerminal;
+  readonly terminal: Terminal;
   readonly chatContainer: Container;
   readonly activityContainer: Container;
   readonly statusContainer: Container;
+  readonly promptContainer: Container;
   readonly editor: CustomEditor;
   readonly statusBar: StatusBar;
   readonly transcript: TranscriptManager;
 
+  private readonly host: TuiHost;
   private statusIndicator: StatusSpinner | null = null;
   private statusSpacer: Spacer | null = null;
-  private pendingRenderTraceReasons: string[] = [];
   private stopped = false;
-  private readonly cwd: string;
   private readonly diagnostics: FreezeDiagnostics | undefined;
+  private readonly cwd: string;
 
-  constructor(callbacks: AppCallbacks, cwd: string, diagnostics?: FreezeDiagnostics) {
+  constructor(callbacks: AppCallbacks, cwd: string, options: AppOptions) {
     this.cwd = cwd;
-    this.diagnostics = diagnostics;
-    this.terminal = new ProcessTerminal();
-    this.tui = new TuiMainScreen(this.terminal);
+    this.diagnostics = options.diagnostics;
+    this.terminal = options.terminal ?? new ProcessTerminal();
+    this.host = new TuiHost({
+      terminal: this.terminal,
+      settings: options.display,
+      diagnostics: options.diagnostics,
+    });
+    this.tui = this.host.tui;
 
-    // Suppress cursor positioning globally. pi-tui's positionHardwareCursor()
-    // moves the terminal cursor to the focused editor on every render cycle
-    // (including 80ms Loader spinner ticks). This forces the terminal viewport
-    // to the bottom, preventing scrolling. Since we don't use the hardware
-    // cursor (showHardwareCursor defaults to false), we replace the method
-    // with a no-op. The editor's visual cursor (fake cursor via styling)
-    // still works because it's rendered as part of the component output.
-    (this.tui as unknown as Record<string, unknown>)['positionHardwareCursor'] = () => {
-      this.terminal.hideCursor();
-    };
-    this.patchRenderScheduler();
-
-    // Build component tree
     this.chatContainer = new Container();
     this.activityContainer = new Container();
     this.statusContainer = new Container();
+    this.promptContainer = new Container();
     this.statusBar = new StatusBar();
 
     const editorCallbacks: CustomEditorCallbacks = {
@@ -83,20 +90,19 @@ export class App {
     };
     this.editor = new CustomEditor(this.tui, editorTheme, editorCallbacks, cwd);
 
-    // Assemble layout: flat vertical stack, terminal native scrollback
-    this.tui.addChild(this.chatContainer);         // Messages, tool calls, prompts
-    this.tui.addChild(this.activityContainer);     // Compact "N subagents running" indicator
-    this.tui.addChild(this.statusContainer);        // Loading spinner
-    this.tui.addChild(this.editor);                 // User input (has its own border)
-    this.tui.addChild(this.statusBar);              // Footer
+    this.host.mount({
+      transcript: this.chatContainer,
+      activity: this.activityContainer,
+      status: this.statusContainer,
+      prompt: this.promptContainer,
+      editor: this.editor,
+      footer: this.statusBar,
+    });
 
     // Wire TUI to status bar for pulse animation
     this.statusBar.setTui(this.tui);
-
-    // Set focus to editor
     this.tui.setFocus(this.editor);
 
-    // Create transcript manager
     this.transcript = new TranscriptManager(
       this.chatContainer,
       this.tui,
@@ -108,23 +114,47 @@ export class App {
   /** Start the TUI event loop. */
   start(): void {
     this.diagnostics?.start();
-    this.tui.start();
+    this.host.start();
   }
 
   /**
    * Stop the TUI and clean up. Idempotent: safe to call from a signal handler,
    * an uncaughtException/unhandledRejection handler, and the normal shutdown
-   * path without double-tearing-down. tui.stop() is what restores the terminal
-   * out of raw mode (on every platform), so this must run on any exit path.
+   * path without double-tearing-down. Stopping the screen is what restores the
+   * terminal out of raw mode (on every platform), so this must run on any exit
+   * path. The screen stops before the transcript is cleared: fullscreen prints
+   * the transcript to the main screen as it exits.
    */
   stop(): void {
     if (this.stopped) return;
     this.stopped = true;
-    this.transcript.clear();
     this.hideStatusSpinner();
     this.statusBar.destroy();
     this.diagnostics?.stop();
-    this.tui.stop();
+    this.host.stop();
+    this.transcript.clear();
+  }
+
+  get displayMode(): DisplayMode {
+    return this.host.mode;
+  }
+
+  getDisplaySettings(): DisplaySettings {
+    return this.host.getSettings();
+  }
+
+  /** Apply display settings live. Switching modes is refused while a dialog is open. */
+  applyDisplaySettings(settings: DisplaySettings): ApplyDisplayResult {
+    const result = this.host.apply(settings);
+    if (result.applied) this.focusEditor();
+    return result;
+  }
+
+  /** Clear the transcript (e.g. /clear). */
+  clearTranscript(): void {
+    this.transcript.clear();
+    this.host.onTranscriptReplaced();
+    this.tui.requestRender();
   }
 
   /** Update the footer status bar. */
@@ -176,14 +206,12 @@ export class App {
       const finish = (result: PermissionResult) => {
         if (settled) return;
         settled = true;
-        this.transcript.removePermissionPrompt(prompt);
-        this.editor.activePermissionPrompt = null;
+        this.hidePrompt(prompt);
         resolve(result);
       };
 
       prompt = new PermissionPromptComponent(toolName, toolArgs, this.cwd, finish);
-      this.transcript.addPermissionPrompt(prompt);
-      this.editor.activePermissionPrompt = prompt;
+      this.showPrompt(prompt);
 
       // An external process (e.g. a companion app) can answer the request
       // out-of-band. The first of the inline prompt or the external decision
@@ -207,14 +235,12 @@ export class App {
       const finish = (choice: NetworkPromptChoice) => {
         if (settled) return;
         settled = true;
-        this.transcript.removePermissionPrompt(prompt);
-        this.editor.activePermissionPrompt = null;
+        this.hidePrompt(prompt);
         resolve(choice);
       };
 
       prompt = new NetworkPromptComponent(req, finish);
-      this.transcript.addPermissionPrompt(prompt);
-      this.editor.activePermissionPrompt = prompt;
+      this.showPrompt(prompt);
 
       // An out-of-band decision (companion app) can answer first. It carries
       // no scope, so an external allow is applied to this request only.
@@ -239,10 +265,7 @@ export class App {
 
   /** Trace the next coalesced render for targeted freeze diagnostics. */
   traceNextRender(reason: string): void {
-    if (this.pendingRenderTraceReasons.length >= 10) {
-      this.pendingRenderTraceReasons.shift();
-    }
-    this.pendingRenderTraceReasons.push(reason);
+    this.host.traceNextRender(reason);
   }
 
   // ---------------------------------------------------------------------------
@@ -260,118 +283,24 @@ export class App {
   }
 
   /**
-   * pi-tui schedules renders with process.nextTick(), which can starve stdin
-   * under heavy repaint load. Yield with setImmediate() instead so Ctrl+C and
-   * other input still get a chance to run between renders.
+   * Show an inline prompt in the prompt region, just above the editor. It
+   * takes the editor's keystrokes until it settles. In fullscreen the region
+   * is pinned, so the prompt is visible even while the transcript is scrolled.
    */
-  private patchRenderScheduler(): void {
-    const tui = this.tui as unknown as Record<string, unknown>;
-    const doRender = tui['doRender'];
-    if (typeof doRender !== 'function') {
-      // Loud, because the failure is invisible otherwise: rendering keeps
-      // working through pi's own scheduler and only the yield behaviour,
-      // freeze diagnostics and redraw recovery quietly disappear.
-      log.warn('[TUI] pi-tui has no doRender; render scheduler patch not installed');
-      return;
-    }
-
-    const scheduleRender = (force = false): void => {
-      this.diagnostics?.recordRenderRequested(force);
-      if (force) {
-        tui['previousLines'] = [];
-        tui['previousWidth'] = -1;
-        tui['previousHeight'] = -1;
-        tui['cursorRow'] = 0;
-        tui['hardwareCursorRow'] = 0;
-        tui['maxLinesRendered'] = 0;
-        tui['previousViewportTop'] = 0;
-      }
-
-      if (tui['renderRequested']) return;
-      tui['renderRequested'] = true;
-
-      setImmediate(() => {
-        const startedAt = Date.now();
-        const traceReasons = this.pendingRenderTraceReasons.splice(0);
-        tui['renderRequested'] = false;
-        if (tui['stopped']) return;
-        if (traceReasons.length > 0) {
-          log.debug('[TUI] render start', {
-            reasons: traceReasons,
-            force,
-            childCount: this.chatContainer.children.length,
-          });
-        }
-        try {
-          (doRender as () => void).call(this.tui);
-          const durationMs = Date.now() - startedAt;
-          this.diagnostics?.recordRenderCompleted(durationMs);
-          if (traceReasons.length > 0) {
-            log.debug('[TUI] render end', {
-              reasons: traceReasons,
-              force,
-              durationMs,
-            });
-          }
-        } catch (error) {
-          log.error('[TUI] render failed', {
-            ...this.buildRenderErrorData(error, tui),
-            reasons: traceReasons,
-          });
-
-          try {
-            this.resetRenderState(tui);
-            (doRender as () => void).call(this.tui);
-            const durationMs = Date.now() - startedAt;
-            this.diagnostics?.recordRenderCompleted(durationMs);
-            log.warn('[TUI] render recovered via forced redraw');
-          } catch (retryError) {
-            log.error('[TUI] forced redraw failed', {
-              ...this.buildRenderErrorData(retryError, tui),
-              reasons: traceReasons,
-            });
-          }
-        }
-      });
-    };
-
-    tui['requestRender'] = scheduleRender;
-
-    // pi-tui 0.84 split the latency-sensitive keystroke path onto its own
-    // entry point (tui.js: handleInput -> requestImmediateRender), so patching
-    // only requestRender silently stops covering typing: the setImmediate
-    // yield this patch exists to provide reverts to pi's process.nextTick,
-    // freeze diagnostics stop counting those frames, and the forced-redraw
-    // recovery no longer wraps them. Route both names at the same scheduler.
-    if (typeof tui['requestImmediateRender'] === 'function') {
-      tui['requestImmediateRender'] = scheduleRender;
-    }
+  private showPrompt(prompt: InlinePromptComponent): void {
+    this.transcript.closeActiveToolGroups();
+    this.promptContainer.addChild(prompt);
+    this.editor.activePermissionPrompt = prompt;
+    this.diagnostics?.recordTranscriptMutation('permission_prompt_added');
+    this.tui.requestRender();
   }
 
-  private resetRenderState(tui: Record<string, unknown>): void {
-    tui['previousLines'] = [];
-    tui['previousWidth'] = -1;
-    tui['previousHeight'] = -1;
-    tui['cursorRow'] = 0;
-    tui['hardwareCursorRow'] = 0;
-    tui['maxLinesRendered'] = 0;
-    tui['previousViewportTop'] = 0;
-  }
-
-  private buildRenderErrorData(
-    error: unknown,
-    tui: Record<string, unknown>,
-  ): Record<string, unknown> {
-    return {
-      message: error instanceof Error ? error.message : String(error),
-      stack: error instanceof Error ? error.stack : undefined,
-      terminalColumns: this.terminal.columns,
-      terminalRows: this.terminal.rows,
-      previousLines: Array.isArray(tui['previousLines']) ? tui['previousLines'].length : undefined,
-      previousWidth: tui['previousWidth'],
-      previousHeight: tui['previousHeight'],
-      maxLinesRendered: tui['maxLinesRendered'],
-      previousViewportTop: tui['previousViewportTop'],
-    };
+  private hidePrompt(prompt: InlinePromptComponent): void {
+    this.promptContainer.removeChild(prompt);
+    if (this.editor.activePermissionPrompt === prompt) {
+      this.editor.activePermissionPrompt = null;
+    }
+    this.diagnostics?.recordTranscriptMutation('permission_prompt_removed');
+    this.tui.requestRender();
   }
 }

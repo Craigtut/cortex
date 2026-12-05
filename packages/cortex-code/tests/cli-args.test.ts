@@ -40,3 +40,14 @@ describe('parseArgs', () => {
     expect(exitCodeOf(['--yolo', '--no-update-check']).code).toBeUndefined();
   });
 });
+
+describe('parseArgs display flags', () => {
+  it('leaves the display mode to config when no flag is passed', () => {
+    expect(parseArgs(['node', 'cortex'], '0.0.0-test').display).toBeUndefined();
+  });
+
+  it('reads --fullscreen and --inline', () => {
+    expect(parseArgs(['node', 'cortex', '--fullscreen'], '0.0.0-test').display).toBe('fullscreen');
+    expect(parseArgs(['node', 'cortex', '--inline'], '0.0.0-test').display).toBe('inline');
+  });
+});

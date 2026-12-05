@@ -15,7 +15,7 @@ export interface PermissionResult {
 /**
  * Structural contract for inline prompts that capture editor input while
  * active (tool permission, network access). The editor routes keystrokes to
- * whichever prompt is active; the transcript hosts it inline.
+ * whichever prompt is active; the App hosts it in the prompt region.
  */
 export interface InlinePromptComponent extends Component {
   handleInput(data: string): void;
@@ -25,7 +25,7 @@ type PermissionCallback = (result: PermissionResult) => void;
 
 /**
  * Inline permission prompt component.
- * Renders in chatContainer. Input is routed here from the CustomEditor
+ * Renders in the prompt region above the editor. Input is routed here from the CustomEditor
  * when this prompt is active.
  */
 export class PermissionPromptComponent implements Component {

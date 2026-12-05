@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module';
 import chalk from 'chalk';
 import type { MarkdownTheme } from '@earendil-works/pi-tui';
-import type { SelectListTheme } from '@earendil-works/pi-tui';
+import type { SelectListTheme, SettingsListTheme } from '@earendil-works/pi-tui';
 import { colors as brand } from '@animus-labs/brand';
 
 const require = createRequire(import.meta.url);
@@ -259,4 +259,23 @@ export const selectListTheme: SelectListTheme = {
 export const editorTheme = {
   borderColor: (s: string) => chalk.hex(palette.accentDeep)(s),
   selectList: selectListTheme,
+};
+
+/** Styles for what only the fullscreen screen draws: search, scrollbar, jump-to-latest. */
+export const fullscreenTheme = {
+  searchMatch: (s: string) => chalk.underline.bgHex(palette.accentDeep)(s),
+  searchCurrentMatch: (s: string) => chalk.bold.bgHex(palette.accent).hex(palette.ink)(s),
+  searchNavigationButton: (s: string, hovered: boolean) =>
+    hovered ? chalk.underline.hex(palette.accent)(s) : chalk.hex(palette.accent)(s),
+  scrollToEnd: (label: string) => chalk.bgHex(palette.panelBg).hex(palette.accent)(label),
+  scrollbarTrack: (s: string) => chalk.hex(palette.borderMuted)(s),
+  scrollbarThumb: (s: string) => chalk.hex(palette.accent)(s),
+};
+
+export const settingsListTheme: SettingsListTheme = {
+  label: (s, selected) => (selected ? chalk.hex(palette.accent)(s) : s),
+  value: (s, selected) => (selected ? chalk.bold.hex(palette.accent)(s) : chalk.hex(palette.muted)(s)),
+  description: (s) => chalk.hex(palette.muted)(s),
+  cursor: chalk.hex(palette.accent)('› '),
+  hint: (s) => chalk.hex(palette.muted)(s),
 };

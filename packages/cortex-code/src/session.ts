@@ -36,6 +36,9 @@ import {
 import { FileSessionActivityReporter } from './activity/session-activity.js';
 import { getCommand, registerBuiltinCommands } from './commands/index.js';
 import { resolveAgentMode, type CortexCodeConfig } from './config/config.js';
+import { resolveDisplaySettings, type DisplayMode } from './config/display-settings.js';
+import { UserConfigStore } from './config/user-config-store.js';
+import { DisplayPreferences } from './session/display-preferences.js';
 import { CredentialStore } from './config/credentials.js';
 import { FreezeDiagnostics } from './diagnostics/freeze.js';
 import { discoverProjectContext } from './discovery/context.js';
@@ -83,6 +86,11 @@ export interface SessionOptions {
    * Undefined hands the decision to the `agentMode` config key.
    */
   duplex?: boolean | undefined;
+  /**
+   * The `--fullscreen` / `--inline` flag, or undefined when neither was
+   * passed. Undefined hands the decision to the `display.mode` config key.
+   */
+  displayMode?: DisplayMode | undefined;
   initialEffort: ThinkingLevel;
   initialUtilityModelId?: string | undefined;
   resumeSessionId: string | undefined;
@@ -143,6 +151,7 @@ export class Session {
   private readonly retry = new RetryStatusLine(() => this.app);
   private readonly subAgents = new SubAgentActivity(() => this.app);
   private readonly stream = new AssistantStream(() => this.app);
+  private readonly display: DisplayPreferences;
 
   constructor(options: SessionOptions) {
     this.config = options.config;
@@ -161,6 +170,12 @@ export class Session {
     const getAgent = () => this.agent;
     const getApp = () => this.app;
     const settingsPath = workspaceSettingsPath(options.cwd);
+
+    this.display = new DisplayPreferences({
+      initial: resolveDisplaySettings(options.config.display, options.displayMode),
+      getApp,
+      store: new UserConfigStore(),
+    });
 
     this.freezeDiagnostics = new FreezeDiagnostics(this.config.diagnostics?.freeze);
     this.activity = new FileSessionActivityReporter(this.sessionId, this.cwd, {
@@ -284,7 +299,10 @@ export class Session {
       onAbort: () => this.abort(),
       onExit: () => this.shutdown(),
     };
-    this.app = new App(callbacks, this.cwd, this.freezeDiagnostics);
+    this.app = new App(callbacks, this.cwd, {
+      display: this.display.get(),
+      diagnostics: this.freezeDiagnostics,
+    });
 
     // Initialize the OS sandbox (on by default at the Workspace rung) before the
     // agent so its Bash tool spawns are contained. Warn-and-continue if the host
@@ -648,6 +666,7 @@ export class Session {
 
   getAgent(): CortexAgent | null { return this.agent; }
   getApp(): App | null { return this.app; }
+  getDisplayPreferences(): DisplayPreferences { return this.display; }
 
   /** What the assembly resolved to where it differs from the config. Read live. */
   getResolutionReport(): ResolutionNote[] { return this.status.resolutionReport(); }
