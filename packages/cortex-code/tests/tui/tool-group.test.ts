@@ -151,3 +151,24 @@ describe('ToolGroupComponent', () => {
     expect(joined).toContain('file.txt');
   });
 });
+
+describe('ToolGroupComponent mouse', () => {
+  const click = { type: 'click', button: 'left', x: 0, y: 0, screenX: 0, screenY: 0, width: 80, height: 2,
+    shift: false, alt: false, ctrl: false } as const;
+
+  it('expands and collapses on a left click, like Ctrl+E', () => {
+    const group = new ToolGroupComponent('exploration');
+    expect(group.isExpanded).toBe(false);
+    expect(group.handleMouse(click)).toEqual({ handled: true, render: true });
+    expect(group.isExpanded).toBe(true);
+    group.handleMouse(click);
+    expect(group.isExpanded).toBe(false);
+  });
+
+  it('ignores other buttons and non-click events', () => {
+    const group = new ToolGroupComponent('exploration');
+    expect(group.handleMouse({ ...click, button: 'right' })).toBeUndefined();
+    expect(group.handleMouse({ ...click, type: 'press' })).toBeUndefined();
+    expect(group.isExpanded).toBe(false);
+  });
+});

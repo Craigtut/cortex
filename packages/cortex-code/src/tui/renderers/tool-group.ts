@@ -9,7 +9,13 @@
  *   expand (ctrl+e) reveals the per-file diffs.
  */
 
-import { type Component, truncateToWidth, visibleWidth } from '@earendil-works/pi-tui';
+import {
+  type Component,
+  type TuiMouseEvent,
+  type TuiMouseEventResult,
+  truncateToWidth,
+  visibleWidth,
+} from '@earendil-works/pi-tui';
 import chalk from 'chalk';
 import type { DiffHunk, EditDetails, WriteDetails } from '@animus-labs/cortex';
 import { getToolTheme, type ToolTheme } from '../theme.js';
@@ -278,6 +284,13 @@ export class ToolGroupComponent implements Component {
   }
 
   dispose(): void {}
+
+  /** Fullscreen: a left click on the row expands or collapses it, like Ctrl+E. */
+  handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+    if (event.type !== 'click' || event.button !== 'left') return undefined;
+    this.toggleExpand();
+    return { handled: true, render: true };
+  }
 
   invalidate(): void {}
 

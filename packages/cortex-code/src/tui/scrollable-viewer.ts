@@ -1,4 +1,12 @@
-import { type Component, type Focusable, visibleWidth, truncateToWidth, matchesKey } from '@earendil-works/pi-tui';
+import {
+  type Component,
+  type Focusable,
+  type TuiMouseEvent,
+  type TuiMouseEventResult,
+  visibleWidth,
+  truncateToWidth,
+  matchesKey,
+} from '@earendil-works/pi-tui';
 import chalk from 'chalk';
 import { palette } from './theme.js';
 
@@ -54,6 +62,14 @@ export class ScrollableViewer implements Component, Focusable {
     } else if (matchesKey(data, 'end')) {
       this.scrollOffset = this.maxScroll(viewportHeight);
     }
+  }
+
+  /** Fullscreen: the mouse wheel scrolls the viewer like the arrow keys. */
+  handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+    if (event.type !== 'wheel' || !event.wheelDelta) return undefined;
+    const viewportHeight = this.getViewportHeight();
+    this.scrollOffset = Math.max(0, Math.min(this.maxScroll(viewportHeight), this.scrollOffset + event.wheelDelta));
+    return { handled: true, render: true };
   }
 
   invalidate(): void {

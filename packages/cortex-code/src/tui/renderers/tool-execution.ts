@@ -7,7 +7,7 @@
  * Handles per-tool expand/collapse state and animated spinner during execution.
  */
 
-import type { Component, TUI } from '@earendil-works/pi-tui';
+import type { Component, TUI, TuiMouseEvent, TuiMouseEventResult } from '@earendil-works/pi-tui';
 import { estimateTokens, TOOL_RESULT_WORKING_TAGS_REMINDER } from '@animus-labs/cortex';
 import { ActivityLine } from './activity-line.js';
 import { getRenderer } from './registry.js';
@@ -130,6 +130,13 @@ export class ToolExecutionComponent implements Component {
 
   invalidate(): void {
     this.box.invalidate();
+  }
+
+  /** Fullscreen: a left click on the row expands or collapses it, like Ctrl+E. */
+  handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+    if (event.type !== 'click' || event.button !== 'left') return undefined;
+    this.toggleExpand();
+    return { handled: true, render: true };
   }
 
   render(width: number): string[] {
