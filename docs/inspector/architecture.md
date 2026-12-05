@@ -10,7 +10,7 @@ How the probe captures data inside Cortex, how it reaches the hub, and how the h
 
 | Module | Owns |
 |---|---|
-| `probe.ts` | The process-wide singleton: state machine, the `active` gate, agent registry, typed emit functions per domain |
+| `probe.ts` | The process-wide singleton: state machine, the `active` gate, agent registry, and `emit(kind, scope, build)`, typed per record kind. A builder function receives `blob()` so content and its record travel together |
 | `scope.ts` | `InspectScope` and `CallPurpose` types; scope helpers |
 | `recorder.ts` | Envelope stamping (seq, time), blob hashing and per-connection dedupe, redaction, fan-out to sinks |
 | `connection.ts` | Dialing, backoff, HMAC handshake, the send buffer, gap records, command dispatch |
@@ -163,7 +163,7 @@ Hashing every message on every request would cost O(context) per call. The recor
 
 The connection keeps a set of blob hashes the hub has acknowledged in this session. A blob is sent once, ahead of the first record that refers to it. The hub stores blobs across sessions, but each new connection starts with an empty set. A `blobs.have` exchange after `enable` lets the hub skip ones it already holds.
 
-Sending uses a bounded queue, 8 MB by default. When the socket's `bufferedAmount` plus the queue exceeds the cap:
+Sending uses a bounded queue, 8 MB by default. When the socket's `writableLength` plus the queue exceeds the cap:
 
 - Records are dropped. Blobs needed by records still queued are kept.
 - The drop is counted and a `stream.gap { dropped, fromSeq, toSeq }` record is emitted when space returns.
@@ -180,8 +180,9 @@ The directory is `0700`. Writes are buffered and append-only, flushed on an inte
 
 ## Transport
 
-- **App to hub:** WebSocket to `ws://127.0.0.1:<port>/app`. Node 24's global `WebSocket` client, so no dependency is added to Cortex. Default port 9737. Overridden by `~/.cortex/inspector/config.json` `{ port }`, which the hub writes when started with `--port`.
-- **Framing:** one JSON message per WebSocket text frame. Records are batched: `records` carries an array, flushed every 50 ms or at 256 KB.
+- **App to hub:** an HTTP request to `http://127.0.0.1:<port>/app` with `Upgrade: cortex-inspector`. The hub answers `101 Switching Protocols`, and both sides then speak newline-delimited JSON on the raw socket. Built on `node:http`, so no dependency is added to Cortex. Default port 9737. Overridden by `~/.cortex/inspector/config.json` `{ port }`, which the hub writes when started with `--port`.
+- **Why not WebSocket:** Node's built-in WebSocket client can't be `unref()`ed, so an idle hub connection would keep a consumer process from exiting on its own. The raw upgraded socket is unref'd. It also needs no framing code, and browsers can't open a custom upgrade, so web pages can't reach `/app` at all.
+- **Framing:** one JSON message per line. Outbound lines are queued and written every 50 ms or at 256 KB.
 - **Handshake:** the HMAC exchange in security.md, then `hello`.
 - **Commands (hub to app):** `enable`, `disable`, `snapshot { domains? }`, `blobs.have`. Each command has an `id`. The app answers with `command.result { id, ok, error? }`.
 
@@ -212,7 +213,7 @@ The directory is `0700`. Writes are buffered and append-only, flushed on an inte
 | `mcp/` | MCP tool definitions over the query layer, using `@modelcontextprotocol/sdk` |
 | `selection/` | The UI's current selection, for `get_selection` |
 
-The WebSocket server uses the `ws` package (a hub dependency only). Writes are batched into transactions.
+The `/app` upgrade is handled directly on `node:http`. The UI's `/live` feed is a WebSocket served with the `ws` package (a hub dependency only). Writes are batched into transactions.
 
 ### Store schema (sketch)
 

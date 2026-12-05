@@ -44,6 +44,11 @@
       "source": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./inspector": {
+      "source": "./src/inspector/index.ts",
+      "types": "./dist/inspector/index.d.ts",
+      "import": "./dist/inspector/index.js"
     }
   },
   "scripts": {

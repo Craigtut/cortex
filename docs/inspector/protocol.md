@@ -164,7 +164,7 @@ Domains: `topology`, `context` (per loop), `memory` (per loop), `duplex`, `subag
 
 ## Wire messages
 
-All messages are JSON text frames with a `t` field.
+All messages are single-line JSON objects with a `t` field, one per line, on the upgraded `/app` socket.
 
 **App to hub:**
 

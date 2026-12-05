@@ -22,7 +22,7 @@ Generic LLM tracers (Langfuse, Phoenix, OpenTelemetry GenAI) model calls and spa
 ```
  Cortex app (any consumer)                         cortex-inspector (hub)
 ┌─────────────────────────────────┐   dials out  ┌──────────────────────────────┐
-│ instrumentation points          │ ───────────▶ │ ws://127.0.0.1:9737          │
+│ instrumentation points          │ ───────────▶ │ 127.0.0.1:9737 /app          │
 │   │ (inert until attached)      │  HMAC auth   │ ingest ─▶ SQLite store       │
 │   ▼                             │ ◀─────────── │ analysis (cache, memory)     │
 │ probe ─ recorder ─ connection   │ enable,      │ HTTP API + live feed ─▶ web  │

@@ -18,7 +18,7 @@ Record envelope, every record kind, wire messages, the version constant, the can
 
 ### B. Probe core
 
-- State machine, the `active` gate, agent registry, typed emit functions.
+- State machine, the `active` gate, agent registry, typed `emit`.
 - Recorder: envelope stamping, blob hashing with the WeakMap cache, redaction.
 - Connection: dialing and backoff, key file read, HMAC handshake, `hello`, the bounded send queue, gap records, command dispatch.
 - Disk sink.

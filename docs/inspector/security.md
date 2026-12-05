@@ -50,7 +50,7 @@ Consumers can also turn the probe off entirely with `inspector: { enabled: false
 
 - The hub binds `127.0.0.1` only, never `0.0.0.0`.
 - Every HTTP and WebSocket request must carry a `Host` header of `127.0.0.1:<port>` or `localhost:<port>`. This defeats DNS rebinding.
-- WebSocket upgrades for the UI must carry an `Origin` matching the hub's own origin. App connections use a separate path (`/app`) that requires the HMAC handshake instead.
+- WebSocket upgrades for the UI (`/live`) must carry an `Origin` matching the hub's own origin. App connections use `/app` with a custom `Upgrade: cortex-inspector` that browsers can't send, and require the HMAC handshake.
 - When `cortex-inspector` starts, it opens the browser at `http://127.0.0.1:9737/#token=<one-time>`. The UI exchanges the token for an `HttpOnly`, `SameSite=Strict` session cookie, and the token is then spent. Other tabs and sessions get the URL from `cortex-inspector open`, which mints a fresh token.
 - API responses carry no CORS headers, and the hub rejects requests carrying a foreign `Origin`.
 

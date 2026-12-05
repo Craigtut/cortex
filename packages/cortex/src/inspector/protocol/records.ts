@@ -1,0 +1,361 @@
+/**
+ * Inspector record types: the contract between the probe and the hub.
+ *
+ * Every shape here is plain JSON (epoch ms, never Date) and self-contained,
+ * so the hub and the web app can import these types without pulling in pi or
+ * the rest of Cortex. Reference: docs/inspector/protocol.md.
+ */
+
+/** Content-addressed blob id: base64url of the first 128 bits of SHA-256 over canonical JSON. */
+export type BlobRef = string;
+
+/** Why an LLM call happened. */
+export type CallPurpose =
+  | 'turn'
+  | 'observer'
+  | 'reflector'
+  | 'webfetch'
+  | 'bash_classifier'
+  | 'utility'
+  | 'structured'
+  | 'direct'
+  | 'key_validation'
+  | 'other';
+
+export type LoopRole = 'talker' | 'reasoner' | 'main' | 'subagent' | 'lookup';
+
+export interface RecordScope {
+  /** Null for process-level records and calls made outside any agent. */
+  agentId: string | null;
+  loopPath?: string;
+  runId?: string;
+}
+
+export interface RecordEnvelope<K extends RecordKind = RecordKind> {
+  v: number;
+  /** Per process, monotonic, never reused. */
+  seq: number;
+  /** Epoch ms. */
+  ts: number;
+  /** Monotonic nanoseconds since the probe started, for ordering within a millisecond. */
+  hr: number;
+  kind: K;
+  scope: RecordScope;
+  data: RecordDataMap[K];
+}
+
+/** Any envelope, discriminated by `kind`. */
+export type AnyRecord = { [K in RecordKind]: RecordEnvelope<K> }[RecordKind];
+
+// ---------------------------------------------------------------------------
+// Shared shapes
+// ---------------------------------------------------------------------------
+
+export interface UsageData {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  cacheWrite1h?: number;
+  reasoning?: number;
+  costUsd?: number;
+}
+
+export interface AgentInfo {
+  agentId: string;
+  label: string;
+  mode: 'duplex' | 'passthrough' | 'standalone';
+}
+
+export interface LoopInfo {
+  agentId: string;
+  loopPath: string;
+  role: LoopRole;
+  modelId?: string;
+  provider?: string;
+  contextWindow?: number;
+  parentLoopPath?: string;
+}
+
+export type SegmentKind =
+  | 'system'
+  | 'slot'
+  | 'observations'
+  | 'history'
+  | 'stable_injection'
+  | 'volatile_injection'
+  | 'headline'
+  | 'tick';
+
+export interface ManifestSegment {
+  kind: SegmentKind;
+  /** Slot name, or injection label ('ephemeral', 'skill:<name>', 'background_tasks'). */
+  name?: string;
+  /** Half-open range into the message array handed to pi. */
+  range: [start: number, end: number];
+  estTokens: number;
+}
+
+export interface ManifestBreakpoints {
+  /** End of the fixed prefix (system head and slots): the BP2 region. */
+  slotEnd: number;
+  /** End of the stable prefix (old history plus stable injections): the BP3 region. */
+  boundary: number;
+  /** Stamped API message indices, when the provider takes explicit breakpoints. */
+  api?: { bp2: number; bp3: number };
+}
+
+export interface ManifestRemoved {
+  swap?: { range: [number, number]; observationGeneration: number };
+  microcompacted: Array<{ index: number; action: string; savedTokens: number }>;
+  failsafe?: { range: [number, number] };
+  insertionCap: Array<{ index: number; savedTokens: number }>;
+}
+
+export interface MemoryThresholds {
+  activation: number;
+  reflection: number;
+  reflectionBufferActivation: number;
+  /** The buffer interval in tokens as currently computed. */
+  bufferInterval?: number;
+}
+
+export interface MemoryChunkInfo {
+  endIndex?: number;
+  tokensObserved: number;
+  createdAt: number;
+}
+
+export type MemoryTrigger = 'buffer' | 'activation' | 'idle' | 'compact-now' | 'observe-now' | 'emergency';
+
+export interface SessionLogEntryData {
+  seq: number;
+  type: string;
+  timestamp: number;
+  loopPath: string;
+  /** Inline when short; otherwise `contentRef`. */
+  content?: string;
+  contentRef?: BlobRef;
+  causedBy?: number;
+  wake?: string;
+  data?: Record<string, unknown>;
+}
+
+export type SnapshotDomain =
+  | 'topology'
+  | 'context'
+  | 'memory'
+  | 'duplex'
+  | 'subagents'
+  | 'queues'
+  | 'mcp'
+  | 'skills'
+  | 'budget'
+  | 'usage'
+  | 'resolution';
+
+// ---------------------------------------------------------------------------
+// Record data by kind
+// ---------------------------------------------------------------------------
+
+export interface RecordDataMap {
+  // Process and topology
+  'agent.registered': AgentInfo & { cortexVersion: string };
+  'agent.disposed': { agentId: string };
+  'loop.created': LoopInfo;
+  'loop.disposed': { agentId: string; loopPath: string };
+  'probe.state': { state: 'attached' | 'detached' | 'recording' };
+  'probe.error': { site: string; message: string };
+  'stream.gap': { dropped: number; fromSeq: number; toSeq: number; reason: 'backpressure' | 'disk_cap' };
+
+  // Loop and tools
+  'loop.run_start': { runId: string; attempt: number; causeTags?: string[] };
+  'loop.run_end': { runId: string; outcome: 'ok' | 'error' | 'aborted'; error?: string };
+  'loop.turn_start': { turnIndex?: number };
+  'loop.turn_end': { turnIndex?: number; callId?: string; stopReason?: string };
+  'tool.call_start': { toolCallId: string; toolName: string; args: BlobRef; callId?: string };
+  'tool.call_update': { toolCallId: string; partial?: BlobRef };
+  'tool.call_end': { toolCallId: string; toolName: string; result: BlobRef; isError: boolean; durationMs?: number };
+  'tool.persisted': {
+    toolCallId?: string;
+    toolName: string;
+    mode: 'persisted' | 'bookended' | 'persist_failed';
+    originalSize: number;
+    keptSize: number;
+  };
+  'tool.deferred_loaded': { toolNames: string[]; toolsHash: BlobRef };
+
+  // LLM calls
+  'llm.request': {
+    callId: string;
+    purpose: CallPurpose;
+    parentToolCallId?: string;
+    provider: string;
+    api: string;
+    modelId: string;
+    thinkingLevel?: string;
+    cacheRetention?: string;
+    system?: BlobRef;
+    messages: BlobRef[];
+    tools: BlobRef[];
+    /** Hash of the whole tool list, for cache fingerprints. */
+    toolsHash?: BlobRef;
+    /** Seq of the `context.manifest` this request was built from, for agentic turns. */
+    manifestSeq?: number;
+  };
+  'llm.payload': { callId: string; payload: BlobRef };
+  'llm.response_headers': { callId: string; status: number; headers: Record<string, string> };
+  'llm.first_token': { callId: string; msSinceRequest: number };
+  'llm.response': {
+    callId: string;
+    message?: BlobRef;
+    stopReason: string;
+    errorMessage?: string;
+    usage?: UsageData;
+    durationMs: number;
+  };
+
+  // Context
+  'context.manifest': {
+    segments: ManifestSegment[];
+    breakpoints: ManifestBreakpoints;
+    removed: ManifestRemoved;
+    systemHash?: BlobRef;
+    toolsHash?: BlobRef;
+    messageCount: number;
+    preTransformCount: number;
+  };
+
+  // Observational memory
+  'memory.state': {
+    observations: BlobRef;
+    observationTokens: number;
+    generation: number;
+    bufferedChunks: MemoryChunkInfo[];
+    bufferWatermark?: number;
+    observedPrefix?: number;
+    thresholds: MemoryThresholds;
+    utilization?: number;
+  };
+  'memory.observer_start': { runId: string; trigger: MemoryTrigger; inputRange?: [number, number]; inputTokens?: number };
+  'memory.observer_end': {
+    runId: string;
+    outcome: 'ok' | 'error' | 'cancelled' | 'stale';
+    callId?: string;
+    chunk?: MemoryChunkInfo & { observations: BlobRef };
+    durationMs: number;
+    error?: string;
+  };
+  'memory.reflector_start': { runId: string; trigger: MemoryTrigger; inputTokens?: number; generation: number };
+  'memory.reflector_end': {
+    runId: string;
+    outcome: 'ok' | 'error' | 'cancelled' | 'stale';
+    callId?: string;
+    previous?: BlobRef;
+    next?: BlobRef;
+    tokensBefore?: number;
+    tokensAfter?: number;
+    durationMs: number;
+    error?: string;
+  };
+  'memory.activation': { chunksActivated: number; rangeObserved?: [number, number]; sync: boolean };
+  'memory.swap': {
+    trigger: MemoryTrigger;
+    removedCount: number;
+    observedCount: number;
+    tokensBefore: number;
+    tokensAfter: number;
+    utilization: number;
+    sync: boolean;
+  };
+  'memory.reflection': { previous: BlobRef; next: BlobRef; generation: number; compressionLevel?: number };
+  'memory.error': {
+    operation: 'observe' | 'reflect';
+    trigger: MemoryTrigger;
+    message: string;
+    attempts: number;
+    consecutiveFailures: number;
+    outcome: string;
+  };
+  'memory.recovered': { failures: number; degradedForMs: number };
+  'memory.gap': { droppedMessages: number; from: number | null; to: number | null; reason: string; note: string };
+
+  // Compaction
+  'compaction.microcompact': {
+    actions: Array<{ index: number; action: string; savedTokens: number }>;
+    savedTokens: number;
+    cacheCold?: boolean;
+  };
+  'compaction.failsafe': { range: [number, number]; reason: string };
+  'compaction.overflow_drop': { droppedMessages: number; ratio?: number };
+
+  // Duplex
+  'duplex.log_entry': SessionLogEntryData;
+  'duplex.headline': { callId?: string; text: BlobRef; tokens: number };
+  'duplex.dispatch': {
+    directiveSeq?: number;
+    kind: 'spawn' | 'steer' | 'cancel' | 'lookup' | 'answer';
+    composed: BlobRef;
+    flushedDeltas: number;
+  };
+  'duplex.delivery_decision': {
+    logSeq?: number;
+    wake: string;
+    decision: 'delivered' | 'held' | 'degraded' | 'absorbed' | 'dropped';
+    reason?: string;
+  };
+  'duplex.router_state': {
+    interruptTokens?: number;
+    pendingDeliveries: number;
+    dispatchesThisTurn?: number;
+    dispatchesThisExchange?: number;
+  };
+
+  // Safety and permissions
+  'safety.bash': {
+    toolCallId?: string;
+    command: string;
+    decision: 'allow' | 'block' | 'ask';
+    layer?: string;
+    reason?: string;
+    classifierCallId?: string;
+  };
+  'safety.sandbox': { toolCallId?: string; kind: string; detail: string };
+  'permission.decision': {
+    toolCallId?: string;
+    toolName: string;
+    decision: 'allow' | 'deny';
+    decidedBy: 'config' | 'hook' | 'user' | 'broker' | 'auto' | 'sandbox';
+    mode?: string;
+    reason?: string;
+    waitMs?: number;
+  };
+  'permission.ask': {
+    askId: string;
+    kind: string;
+    toolCallId?: string;
+    state: 'opened' | 'voiced' | 'answered' | 'timed_out' | 'dropped';
+  };
+
+  // Sub-agents, errors, budget, MCP, skills, logs
+  'subagent.spawned': { taskId: string; loopPath: string; tier?: string; modelId?: string };
+  'subagent.completed': { taskId: string; loopPath: string; result?: BlobRef };
+  'subagent.failed': { taskId: string; loopPath: string; error: string };
+  'subagent.dead_lettered': { taskId: string; reason?: string };
+  'error.classified': { category: string; message: string; retryable?: boolean; callId?: string };
+  'retry.scheduled': { attempt: number; delayMs: number; category?: string };
+  'retry.succeeded': { attempt: number };
+  'retry.exhausted': { attempts: number; category?: string };
+  'budget.state': { tokensUsed: number; costUsed: number; limits: Record<string, number | undefined> };
+  'budget.breach': { reason: string };
+  'mcp.connection': { server: string; state: 'connecting' | 'connected' | 'failed' | 'closed'; error?: string };
+  'mcp.tools_changed': { server: string; toolNames: string[] };
+  'skill.loaded': { name: string; tokens?: number };
+  'skill.unloaded': { name: string };
+  'log.line': { level: 'debug' | 'info' | 'warn' | 'error'; message: string; data?: unknown };
+
+  // Snapshots
+  'state.snapshot': { reason: 'attach' | 'command'; domain: SnapshotDomain; data: unknown };
+}
+
+export type RecordKind = keyof RecordDataMap;
