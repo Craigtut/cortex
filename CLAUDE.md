@@ -158,6 +158,7 @@ Detailed documentation lives in `/docs/cortex/`. Use `/doc-explorer <topic>` to 
 - **Compaction**: `docs/cortex/observational-memory-architecture.md` (observational memory), `docs/cortex/compaction-strategy.md` (the layers: memory, microcompaction, failsafe)
 - **Duplex (planned)**: `docs/cortex/duplex/` (talker/reasoner restructure: design decisions, architecture, migration plan)
 - **Inspector**: `docs/inspector/` (attachable debugger: in-process probe, protocol, hub with web UI and MCP; product design, architecture, security, build plan)
+- **Evals (designed)**: `docs/evals/README.md` (benchmarking against other harnesses and A/B-testing Cortex changes with Harbor), `docs/cortex/session-stream.md` (the serializable agent record), `docs/cortex-code/exec-mode.md` (`cortex exec`, headless Cortex Code)
 - **Tool Result Persistence**: `docs/cortex/tool-result-persistence.md` (proactive bookend + persist for oversized tool results)
 - **Skills**: `docs/cortex/skill-system.md` (progressive disclosure, SKILL.md format, registry)
 - **Providers**: `docs/cortex/provider-manager.md` (discovery, OAuth, model resolution)

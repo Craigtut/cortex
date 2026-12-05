@@ -1,0 +1,120 @@
+# Evaluating the harness
+
+How we tell whether Cortex is getting better: against other harnesses, and against its own earlier versions.
+
+> **STATUS: STRATEGY AGREED, NOTHING BUILT.** Researched and agreed with Craig 2026-12-05. Current scope is the prerequisite only: [`cortex exec`](../cortex-code/exec-mode.md) and the [session stream](../cortex/session-stream.md). Everything under [Later](#later) is recorded so the approach isn't lost, not planned work.
+
+## The gap
+
+Unit tests prove the code does what we wrote. They can't tell us whether what we wrote makes the agent better at its job. Two questions have no answer today:
+
+1. **Benchmarking:** where does our agent land on the public benchmarks that other harnesses (Claude Code, Codex, OpenHands and the rest) have already published results for, and at what cost and speed?
+2. **Ablation and regression:** when we change a component (a new memory system, a prompt rewrite, duplex vs passthrough), is the agent better or worse than before?
+
+They need different setups, and trying to make one tool answer both is what made earlier attempts feel heavy.
+
+A third, smaller thing already exists and stays as it is: `packages/cortex/tests/eval` runs component checks against a real provider (request shape after a swap, cache hits, judge-scored output). It answers "does this mechanism work" in seconds, not "is the agent better" in hours.
+
+## What we benchmark: Cortex Code
+
+A benchmark measures a complete agent: model, prompt, tools and loop. Cortex alone isn't one, by design, since the consumer supplies the identity and the tools. Cortex Code is our reference consumer, so:
+
+- **Against other harnesses**, Cortex Code is the entrant. We run it on the same public benchmarks and compare against their published results.
+- **For Cortex changes**, Cortex Code is the test vehicle. Pin its version and config, swap only the Cortex component, compare. Its interactive layers don't affect the comparison, because they're constant across both arms and exec mode drops the TUI anyway.
+
+## The runner: Harbor
+
+[Harbor](https://github.com/harbor-framework/harbor) comes from the Terminal-Bench team and is the standard runner for agent benchmarks. We chose it because:
+
+- **It's how published results are produced.** Harbor is Terminal-Bench's official harness, so a Cortex Code run under the same conditions lands on the same scale as the harnesses already on its leaderboard. It also ships adapters for Claude Code, Codex CLI and others, if we ever need a head-to-head run on a model nobody has published for.
+- **One task format covers both questions.** A task is a directory: `instruction.md`, `task.toml`, an `environment/` Dockerfile, and `tests/test.sh`, which writes a reward to `/logs/verifier/reward.txt`. Public datasets and our private tasks share it.
+- **Multi-step tasks** (added April 2026) run several instructions in sequence against one environment, each with its own verifier. Harbor's docs name memory and continual-learning testing as a target use, which matters for the later ablation work.
+- **It scales when we need it.** Local Docker by default. `--env daytona` (or Modal and others) runs trials in parallel in the cloud. Results land in `jobs/`, and `harbor view jobs` shows trajectories side by side.
+
+Rejected:
+
+- **The SWE-bench harness:** it only produces Python-repo patches, and the public split is contaminated.
+- **Inspect AI:** capable, but results there aren't on the scale the public leaderboards use.
+- **A runner of our own:** that's exactly the burden we're avoiding.
+
+### The Cortex Code adapter
+
+Harbor runs CLI agents as installed agents: a Python subclass of `BaseInstalledAgent` ([docs](https://docs.harborframework.com/agents/custom-agents)).
+
+| Hook | Does |
+|---|---|
+| `install()` | Installs Node 24 and a packed Cortex Code tarball. Can be baked into an image, since `--ak skip_install=true` skips it |
+| `configure()` | Runs every trial. Writes `~/.cortex/credentials.json` and `~/.cortex/config.json` (no env-var auth, same as the product) |
+| `run()` | `cortex exec --json --yolo --sandbox off "<instruction>"`, stdout teed into the agent log directory. The container is the isolation boundary, so the OS sandbox is redundant inside it |
+| `populate_context_post_run()` | Reads `exec.completed` for status, tokens, cost and turns |
+
+For multi-step tasks the adapter keeps `sessionId` from `exec.started` and runs each later step with `--resume <id>`, so memory carries across steps as it does for a user.
+
+Converting our stream to Harbor's ATIF `trajectory.json` (for its trajectory viewer) is optional and comes later.
+
+### Two records per trial
+
+| Record | Source | Answers |
+|---|---|---|
+| The exec stream | `cortex exec --json` | What happened, the outcome, and what it cost. Always on, small |
+| An Inspector recording | `CORTEX_INSPECT=record` with `CORTEX_INSPECT_DIR=/logs/agent/inspector` | Why. Every LLM call's exact context, cache breaks, the full memory lifecycle. Large, and imported into the [Inspector](../inspector/README.md) hub for viewing |
+
+The stream is what we score and aggregate. The recording is what we open when a trial fails and we need to see what the model actually saw. That matters most for memory work: "task 37 failed under memory v2" becomes a question you can answer by looking at the swap that dropped the constraint.
+
+Cortex Code must never set `inspector: { enabled: false }` in exec mode, or it overrides the environment switch.
+
+## First run: Terminal-Bench
+
+Terminal-Bench 2.x (89 tasks in 2.1) with Cortex Code on a model the leaderboard already has entries for. Match the published run conditions (dataset version, trial count, timeouts) so the number sits on the same scale as the listed harnesses. Record the result with its full configuration (see Reading the results).
+
+This needs only `cortex exec` and the Harbor adapter. No live runs of other harnesses.
+
+## Reading the results
+
+- **Noise is large.** With 89 pass/fail tasks, one run's standard error is about 5 points at a 50% pass rate. A 3-point gap means nothing. Run several trials, and compare per task (paired) rather than headline averages.
+- **Harness effects are real.** Same model (Opus 4.5) on SWE-bench Pro: 45.9% under a standardized scaffold, 55.4% under Claude Code ([source](https://arxiv.org/html/2605.23950v1)). Matching Claude Code is a meaningful bar, not a formality.
+- **Report cost and wall time next to pass rate.** Harnesses often differ more on cost and runtime than on quality ([BankerToolBench](https://arxiv.org/pdf/2604.11304)). Memory systems trade tokens for success, so the observer and reflector spend in `settled.usage.utility` belongs in every memory comparison.
+- **Pin everything and record it with the job:** model id, effort, Cortex Code version, agent mode, context limit. `session.opened` and `exec.started` carry most of this, so it's in every trial's log. A comparison months later then compares like with like.
+
+## Build order
+
+1. Shared agent setup extracted from `Session.start()`.
+2. The session stream in Cortex.
+3. `cortex exec`.
+
+That's the current scope. After it, when we choose to:
+
+4. `evals/` at the repo root: the Harbor adapter, a run script, and the job configs. Outside `packages/` because it targets the Cortex Code CLI and isn't published.
+5. The first Terminal-Bench run.
+
+## Later
+
+Approaches worth keeping for when we do ablation work. None of this is planned yet.
+
+### Memory pressure: the same benchmark, squeezed
+
+Terminal-Bench tasks are short. Most never reach compaction, so swapping memory systems barely moves the score. Re-run it with `contextWindowLimit` set low (around 30k tokens) so every task runs through observational memory. The gap between the normal and squeezed runs is what memory costs in task success, and it's the number a better memory system should shrink.
+
+### Memory quality: private multi-step tasks
+
+A small suite we write, 20–40 tasks to start. Step 1 sets a constraint in conversation ("never touch `legacy/`", "this repo uses tabs", "the key lives in `vault`, not `.env`"). Later steps do unrelated work long enough to force swaps. A verifier then checks the constraint held.
+
+The constraint has to live only in the conversation. A 2026 study ([Benchmarks Are Surprisingly Compaction-Friendly](https://arxiv.org/pdf/2610.31778)) found existing benchmarks forgive bad compaction, because progress lives on disk where the agent can rediscover it. On ProgramBench, the first summary alone dropped about a third of the task's anti-cheating rules. Constraints with no trace in the filesystem separate a good memory system from a lucky one.
+
+Grow the suite from real failures: when a session loses something a user cared about, turn it into a task.
+
+Public long-horizon suites to look at before writing everything ourselves: [CompactionBench](https://microsoft.com/en-us/research/publication/benchmarking-long-horizon-agent-context-compaction-with-compactionbench) (Microsoft, repeated compaction across multi-turn coding sessions) and [LoCoEval](https://arxiv.org/html/2603.06358v1) (64K–256K-token repository conversations). Neither had a known Harbor adapter when this was written.
+
+### Duplex vs passthrough
+
+The same tasks in both modes. Pass rate and cost per task, plus `firstReplyMs` from the session stream, which is the latency duplex exists to improve. Duplex has never been tested against a live provider, so this is also its first real-world run.
+
+## Sources
+
+- [Harbor](https://github.com/harbor-framework/harbor), [custom agents](https://docs.harborframework.com/agents/custom-agents), [multi-step tasks](https://docs.harborframework.com/tasks/multi-step)
+- [Stop Comparing LLM Agents Without Disclosing the Harness](https://arxiv.org/html/2605.23950v1)
+- [Harness-Bench](https://arxiv.org/pdf/2605.27922)
+- [BankerToolBench](https://arxiv.org/pdf/2604.11304)
+- [Benchmarks Are Surprisingly Compaction-Friendly](https://arxiv.org/pdf/2610.31778)
+- [CompactionBench](https://microsoft.com/en-us/research/publication/benchmarking-long-horizon-agent-context-compaction-with-compactionbench)
+- [LoCoEval](https://arxiv.org/html/2603.06358v1)

@@ -13,6 +13,7 @@ Architecture and implementation references:
 - [Product Vision](./product-vision.md)
 - [Cortex Architecture](./cortex-architecture.md)
 - [CortexAgent Facade](./cortex-agent.md): the composite facade over AgentLoop, and the delegation table a migration reads
+- [Session Stream](./session-stream.md) (designed, not built): a stable, serializable record of what an agent said and did, for headless consumers and evals
 - [Context Manager](./context-manager.md)
 - [System Prompt](./system-prompt.md)
 - [Working Tags](./working-tags.md)
