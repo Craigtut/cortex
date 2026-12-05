@@ -121,7 +121,7 @@ Tool calls from every loop are included, the talker's control tools too. A codin
 
 **`memory.reflection`**: the reflector condensed a loop's observations. `{ loopPath, generation, compressionLevel, charsBefore, charsAfter }`. `ReflectionEvent` carries the observation text before and after, not token counts, so the stream reports lengths rather than estimating tokens.
 
-**`memory.error`**, **`memory.recovered`**, **`memory.gap`**: `{ loopPath, info }` with the existing `MemoryErrorInfo`, `MemoryRecoveredInfo` and `MemoryGapInfo`.
+**`memory.error`**, **`memory.recovered`**, **`memory.gap`**: `{ loopPath, info }` with the existing `MemoryErrorInfo`, `MemoryRecoveredInfo` and `MemoryGapInfo`, made plain data: the error becomes `{ name, message }` and the gap's `from` and `to` become epoch ms (or null).
 
 **`reasoning`** (only with `includeReasoning`): `{ loopPath, source ('working' \| 'thinking'), text }`, once per turn that had any. `working` is working-tag content from `AgentTextOutput.working`. `thinking` is provider thinking text from the turn's message.
 

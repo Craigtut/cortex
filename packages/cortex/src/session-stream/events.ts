@@ -17,6 +17,17 @@ import type {
   ObservationEvent,
 } from '../compaction/observational/types.js';
 
+/** MemoryErrorInfo with its Error reduced to what survives JSON. */
+export interface StreamMemoryErrorInfo extends Omit<MemoryErrorInfo, 'error'> {
+  error: { name: string; message: string };
+}
+
+/** MemoryGapInfo with its Dates as epoch ms. */
+export interface StreamMemoryGapInfo extends Omit<MemoryGapInfo, 'from' | 'to'> {
+  from: number | null;
+  to: number | null;
+}
+
 export const SESSION_STREAM_VERSION = 1;
 
 interface EventBase<T extends string> {
@@ -103,7 +114,7 @@ export interface MemoryReflectionEvent extends EventBase<'memory.reflection'> {
 
 export interface MemoryErrorEvent extends EventBase<'memory.error'> {
   loopPath: string;
-  info: MemoryErrorInfo;
+  info: StreamMemoryErrorInfo;
 }
 
 export interface MemoryRecoveredEvent extends EventBase<'memory.recovered'> {
@@ -113,7 +124,7 @@ export interface MemoryRecoveredEvent extends EventBase<'memory.recovered'> {
 
 export interface MemoryGapEvent extends EventBase<'memory.gap'> {
   loopPath: string;
-  info: MemoryGapInfo;
+  info: StreamMemoryGapInfo;
 }
 
 export interface ReasoningEvent extends EventBase<'reasoning'> {

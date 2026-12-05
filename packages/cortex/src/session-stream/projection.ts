@@ -3,11 +3,30 @@
  * identity, capped tool text, reasoning text, and usage spans.
  */
 
+import type { MemoryErrorInfo, MemoryGapInfo } from '../compaction/observational/types.js';
 import type { CortexEvent } from '../event-bridge.js';
 import type { CortexAgentUsageBreakdown } from '../facade/persisted-state.js';
 import { diffSessionUsage, zeroSessionUsage } from '../session-usage.js';
 import type { SessionUsage, ToolContentDetails } from '../types.js';
-import type { ReasoningEvent, SettledUsage, UsageTotals, UtilityTotals } from './events.js';
+import type {
+  ReasoningEvent,
+  SettledUsage,
+  StreamMemoryErrorInfo,
+  StreamMemoryGapInfo,
+  UsageTotals,
+  UtilityTotals,
+} from './events.js';
+
+/** A memory failure as plain data: an Error serializes to `{}`. */
+export function memoryErrorInfo(info: MemoryErrorInfo): StreamMemoryErrorInfo {
+  const { error, ...rest } = info;
+  return { ...rest, error: { name: error.name, message: error.message } };
+}
+
+/** A memory gap as plain data, its Dates as epoch ms. */
+export function memoryGapInfo(info: MemoryGapInfo): StreamMemoryGapInfo {
+  return { ...info, from: info.from?.getTime() ?? null, to: info.to?.getTime() ?? null };
+}
 
 /**
  * The loop an event came from. A duplex facade's merged bridge labels every

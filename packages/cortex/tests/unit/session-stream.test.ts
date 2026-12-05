@@ -165,6 +165,46 @@ describe('session stream: passthrough', () => {
     expect(events).toHaveLength(seen);
   });
 
+  it('carries memory failures and gaps as plain JSON', async () => {
+    const h = createPassthroughScenario();
+    const stream = createSessionStream(h.facade);
+    const { events, listener } = collect();
+    stream.subscribe(listener);
+
+    const bridge = h.facade.getEventBridge();
+    bridge.emitMemory({
+      kind: 'error',
+      info: {
+        operation: 'observe',
+        trigger: 'buffer',
+        error: new Error('observer timed out'),
+        attempts: 3,
+        consecutiveFailures: 1,
+        outcome: 'retry-later',
+      },
+    });
+    bridge.emitMemory({
+      kind: 'gap',
+      info: {
+        droppedMessages: 4,
+        from: new Date(1_000),
+        to: null,
+        reason: 'context overflow',
+        note: 'four messages were not observed',
+      },
+    });
+
+    // What a JSONL reader gets back is what was emitted.
+    const roundTripped = JSON.parse(JSON.stringify(events)) as SessionStreamEvent[];
+    const error = ofType(roundTripped, 'memory.error')[0]!;
+    expect(error.info.error).toEqual({ name: 'Error', message: 'observer timed out' });
+    expect(error.loopPath).toBe(h.facade.getResidentLoops()[0]!.loopPath);
+    const gap = ofType(roundTripped, 'memory.gap')[0]!;
+    expect(gap.info.from).toBe(1_000);
+    expect(gap.info.to).toBeNull();
+    expect(gap.info.droppedMessages).toBe(4);
+  });
+
   it('replays the log from a seq for a reader that reconnects', async () => {
     const h = createPassthroughScenario();
     await h.facade.prompt('earlier');

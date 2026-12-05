@@ -20,7 +20,15 @@ import {
   type SessionStreamEvent,
   type UnstampedEvent,
 } from './events.js';
-import { capArgs, capText, eventLoopPath, toolResultText, turnReasoning } from './projection.js';
+import {
+  capArgs,
+  capText,
+  eventLoopPath,
+  memoryErrorInfo,
+  memoryGapInfo,
+  toolResultText,
+  turnReasoning,
+} from './projection.js';
 import { SpanTracker } from './span-tracker.js';
 
 export interface SessionStreamOptions {
@@ -235,13 +243,13 @@ export class SessionStream {
     const loopPath = eventLoopPath(event, this.workLoopPath);
     switch (payload.kind) {
       case 'error':
-        this.publish({ type: 'memory.error', loopPath, info: payload.info });
+        this.publish({ type: 'memory.error', loopPath, info: memoryErrorInfo(payload.info) });
         break;
       case 'recovered':
         this.publish({ type: 'memory.recovered', loopPath, info: payload.info });
         break;
       case 'gap':
-        this.publish({ type: 'memory.gap', loopPath, info: payload.info });
+        this.publish({ type: 'memory.gap', loopPath, info: memoryGapInfo(payload.info) });
         break;
       default:
         break;
