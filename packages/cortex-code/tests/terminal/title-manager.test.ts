@@ -320,3 +320,58 @@ describe('TitleManager.dispose', () => {
     expect(complete).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('TitleManager.setMode', () => {
+  const complete = () => vi.fn(async (_ctx: TitleCompletionContext) => 'Refactor auth');
+
+  it('turning the title off hands the tab back and stops generation', async () => {
+    const setTitle = vi.fn();
+    const gen = complete();
+    const mgr = new TitleManager({ mode: 'dynamic', cwd: '/home/u/proj', setTitle, complete: gen });
+    mgr.recordUserPrompt('refactor auth');
+    await flush();
+    expect(mgr.getCurrentTitle()).toBe('Refactor auth');
+
+    mgr.setMode('off');
+    expect(setTitle).toHaveBeenLastCalledWith('proj');
+    expect(mgr.getCurrentTitle()).toBeNull();
+    mgr.onUserTurnComplete();
+    mgr.onUserTurnComplete();
+    mgr.onUserTurnComplete();
+    await flush();
+    expect(gen).toHaveBeenCalledTimes(1);
+  });
+
+  it('static names the tab after the folder right away', () => {
+    const setTitle = vi.fn();
+    const mgr = new TitleManager({ mode: 'off', cwd: '/home/u/proj', setTitle, complete: complete() });
+    mgr.setMode('static');
+    expect(setTitle).toHaveBeenCalledWith('proj');
+    expect(mgr.getMode()).toBe('static');
+  });
+
+  it('switching to dynamic mid-session names the tab from prompts already seen', async () => {
+    const setTitle = vi.fn();
+    const gen = complete();
+    const mgr = new TitleManager({ mode: 'dynamic', cwd: '/home/u/proj', setTitle, complete: gen });
+    mgr.recordUserPrompt('refactor auth');
+    await flush();
+    mgr.setMode('static');
+    mgr.setMode('dynamic');
+    await flush();
+    expect(gen).toHaveBeenCalledTimes(2);
+    expect(setTitle).toHaveBeenLastCalledWith('Refactor auth');
+  });
+
+  it('a generation in flight when the mode changes does not apply its title', async () => {
+    const setTitle = vi.fn();
+    const pending = deferred<string | null>();
+    const mgr = new TitleManager({ mode: 'dynamic', cwd: '/home/u/proj', setTitle, complete: () => pending.promise });
+    mgr.recordUserPrompt('refactor auth');
+    mgr.setMode('off');
+    pending.resolve('Refactor auth');
+    await flush();
+    expect(setTitle).not.toHaveBeenCalledWith('Refactor auth');
+  });
+});
+

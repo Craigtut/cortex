@@ -106,7 +106,7 @@ function truncatePrompt(text: string): string {
 }
 
 export class TitleManager {
-  private readonly mode: TerminalTitleMode;
+  private mode: TerminalTitleMode;
   private readonly cwd: string;
   private readonly setTitleFn: (title: string) => void;
   private readonly completeFn: (context: TitleCompletionContext) => Promise<string | null>;
@@ -212,6 +212,38 @@ export class TitleManager {
     } catch {
       // Best-effort; never throw during shutdown.
     }
+  }
+
+  /**
+   * Change the mode mid-session (from /settings). Any in-flight generation is
+   * neutralized. Turning the title off hands the tab back the way exit does;
+   * static names it after the cwd now; dynamic names it from the prompts seen
+   * so far, or starts from the cwd until the next prompt.
+   */
+  setMode(mode: TerminalTitleMode): void {
+    if (this.disposed || mode === this.mode) return;
+    this.mode = mode;
+    this.epoch += 1;
+    this.dirty = false;
+    this.turnsSinceGen = 0;
+    if (mode === 'dynamic' && this.firstPrompt !== null) {
+      void this.regenerate();
+      return;
+    }
+    this.currentTitle = null;
+    if (mode === 'static') {
+      this.applyTitle(sanitizeTitle(path.basename(this.cwd)));
+      return;
+    }
+    try {
+      this.setTitleFn(sanitizeTitle(path.basename(this.cwd)));
+    } catch (err) {
+      this.onError?.(err);
+    }
+  }
+
+  getMode(): TerminalTitleMode {
+    return this.mode;
   }
 
   /** The title currently applied, for tests and diagnostics. */

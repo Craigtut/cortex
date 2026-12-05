@@ -279,3 +279,10 @@ export const settingsListTheme: SettingsListTheme = {
   cursor: chalk.hex(palette.accent)('› '),
   hint: (s) => chalk.hex(palette.muted)(s),
 };
+
+export const settingsPanelTheme = {
+  list: settingsListTheme,
+  activeTab: (label: string) => chalk.bold.underline.hex(palette.accent)(label),
+  inactiveTab: (label: string) => chalk.hex(palette.muted)(label),
+  separator: (text: string) => chalk.hex(palette.borderMuted)(text),
+};

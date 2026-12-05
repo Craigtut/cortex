@@ -96,6 +96,24 @@ export interface CortexCodeDiagnosticsConfig {
 export const GLOBAL_CONFIG_PATH = join(homedir(), '.cortex', 'config.json');
 const PROJECT_CONFIG_NAME = '.cortex/config.json';
 
+/**
+ * Keys read from the global config only. A project's `.cortex/config.json`
+ * cannot set them, for one of two reasons:
+ *
+ * - `sandbox` is security posture. A cloned, untrusted repo could otherwise
+ *   ship a config that disables or weakens the sandbox before the user acts,
+ *   defeating the "safe to open untrusted code" premise.
+ * - The rest are what /settings manages. The menu saves to the global config,
+ *   so a project value would silently override what the user just chose.
+ */
+export const USER_SCOPE_KEYS = [
+  'sandbox',
+  'display',
+  'terminalTitle',
+  'updateCheck',
+  'agentMode',
+] as const satisfies readonly (keyof CortexCodeConfig)[];
+
 async function readJsonFile<T>(path: string): Promise<T | null> {
   try {
     const content = await readFile(path, 'utf-8');
@@ -129,20 +147,9 @@ export async function loadConfig(cwd: string): Promise<CortexCodeConfig> {
       }
     : undefined;
 
-  // Sandbox posture is security-sensitive and must come from TRUSTED config
-  // only (the user's global config), never from the project working tree. A
-  // cloned untrusted repo could otherwise ship `.cortex/config.json` that
-  // disables or weakens the sandbox before the user acts, defeating the whole
-  // "safe to open untrusted code" premise. Drop any project-level sandbox block.
   const projectRest: CortexCodeConfig = { ...(projectConfig ?? {}) };
-  if (projectRest.sandbox !== undefined) {
-    delete projectRest.sandbox;
-  }
-  // Display settings describe the user's terminal, not the repo, and /settings
-  // writes them to the global config. A project value would silently win over
-  // what the menu just saved, so the project file does not get a say.
-  if (projectRest.display !== undefined) {
-    delete projectRest.display;
+  for (const key of USER_SCOPE_KEYS) {
+    delete projectRest[key];
   }
 
   return {

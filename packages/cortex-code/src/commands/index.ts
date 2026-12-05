@@ -31,6 +31,7 @@ export type CommandSession = Pick<Session,
   | 'getCredentialStore'
   | 'getCwd'
   | 'getDisplayPreferences'
+  | 'getGeneralPreferences'
   | 'getEffectiveEffort'
   | 'getModelId'
   | 'getNetworkGrantInfo'

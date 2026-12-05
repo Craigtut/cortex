@@ -39,6 +39,7 @@ import { resolveAgentMode, type CortexCodeConfig } from './config/config.js';
 import { resolveDisplaySettings, type DisplayMode } from './config/display-settings.js';
 import { UserConfigStore } from './config/user-config-store.js';
 import { DisplayPreferences } from './session/display-preferences.js';
+import { GeneralPreferences, resolveGeneralSettings } from './session/general-preferences.js';
 import { CredentialStore } from './config/credentials.js';
 import { FreezeDiagnostics } from './diagnostics/freeze.js';
 import { discoverProjectContext } from './discovery/context.js';
@@ -152,6 +153,7 @@ export class Session {
   private readonly subAgents = new SubAgentActivity(() => this.app);
   private readonly stream = new AssistantStream(() => this.app);
   private readonly display: DisplayPreferences;
+  private readonly general: GeneralPreferences;
 
   constructor(options: SessionOptions) {
     this.config = options.config;
@@ -171,10 +173,17 @@ export class Session {
     const getApp = () => this.app;
     const settingsPath = workspaceSettingsPath(options.cwd);
 
+    const userConfig = new UserConfigStore();
     this.display = new DisplayPreferences({
       initial: resolveDisplaySettings(options.config.display, options.displayMode),
       getApp,
-      store: new UserConfigStore(),
+      store: userConfig,
+    });
+    this.general = new GeneralPreferences({
+      initial: resolveGeneralSettings(options.config),
+      agentModeInForce: this.agentMode,
+      store: userConfig,
+      getTitleManager: () => this.titleManager,
     });
 
     this.freezeDiagnostics = new FreezeDiagnostics(this.config.diagnostics?.freeze);
@@ -332,7 +341,7 @@ export class Session {
     // the utility model and is best-effort, so a failure never disrupts the
     // session. Must be created before wireEvents (onLoopComplete drives it).
     this.titleManager = new TitleManager({
-      mode: this.config.terminalTitle ?? 'dynamic',
+      mode: this.general.get().terminalTitle,
       cwd: this.cwd,
       setTitle: (title) => this.app?.terminal.setTitle(title),
       complete: async (ctx) => (this.agent ? this.agent.utilityComplete(ctx) : null),
@@ -667,6 +676,7 @@ export class Session {
   getAgent(): CortexAgent | null { return this.agent; }
   getApp(): App | null { return this.app; }
   getDisplayPreferences(): DisplayPreferences { return this.display; }
+  getGeneralPreferences(): GeneralPreferences { return this.general; }
 
   /** What the assembly resolved to where it differs from the config. Read live. */
   getResolutionReport(): ResolutionNote[] { return this.status.resolutionReport(); }

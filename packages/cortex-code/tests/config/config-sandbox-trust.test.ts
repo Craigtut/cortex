@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { loadConfig } from '../../src/config/config.js';
+import { GLOBAL_CONFIG_PATH, USER_SCOPE_KEYS, loadConfig } from '../../src/config/config.js';
 
 // Sandbox posture must come from trusted (global) config only. A project file in
 // the workspace working tree (which may be an untrusted cloned repo) must never
@@ -37,5 +37,28 @@ describe('loadConfig sandbox trust', () => {
     // carries this project marker.
     expect(config.sandbox?.allowedDomains ?? []).not.toContain('project-marker.example');
     expect(config.sandbox?.enabled).not.toBe(false);
+  });
+
+  it('reads every /settings key from the global config only', async () => {
+    fs.writeFileSync(
+      path.join(cwd, '.cortex', 'config.json'),
+      JSON.stringify({
+        display: { mode: 'project-marker' },
+        terminalTitle: 'project-marker',
+        updateCheck: 'project-marker',
+        agentMode: 'project-marker',
+      }),
+    );
+    const global = fs.existsSync(GLOBAL_CONFIG_PATH)
+      ? JSON.parse(fs.readFileSync(GLOBAL_CONFIG_PATH, 'utf8')) as Record<string, unknown>
+      : {};
+
+    const config = await loadConfig(cwd) as Record<string, unknown>;
+
+    for (const key of ['display', 'terminalTitle', 'updateCheck', 'agentMode'] as const) {
+      expect(USER_SCOPE_KEYS).toContain(key);
+      expect(JSON.stringify(config[key] ?? null)).not.toContain('project-marker');
+      expect(config[key]).toEqual(global[key]);
+    }
   });
 });
