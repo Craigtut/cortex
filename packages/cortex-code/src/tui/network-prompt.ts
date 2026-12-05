@@ -67,7 +67,7 @@ export class NetworkPromptComponent implements Component {
     this.box.invalidate();
   }
 
-  render(width: number): string[] {
+  render(width: number): readonly string[] {
     return this.box.render(width);
   }
 }
