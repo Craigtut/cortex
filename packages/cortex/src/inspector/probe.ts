@@ -11,7 +11,7 @@
  * with RECORDING orthogonal.
  */
 
-import { createRequire } from 'node:module';
+import { cortexPackageVersion } from '../package-version.js';
 import { basename } from 'node:path';
 import { HubConnection, type ConnectionState } from './connection.js';
 import { DiskSink } from './disk-sink.js';
@@ -192,7 +192,7 @@ export class InspectorProbe {
     const entry: AgentEntry = { info, loops: new Map(), snapshot: registration.snapshot, loopSnapshots: new Map() };
     this.agents.set(agentId, entry);
     this.ensureStarted();
-    this.emit('agent.registered', { agentId }, { ...info, cortexVersion: cortexVersion() });
+    this.emit('agent.registered', { agentId }, { ...info, cortexVersion: cortexPackageVersion() });
     this.topologyChanged();
 
     return {
@@ -350,7 +350,7 @@ export class InspectorProbe {
 
   private emitTopology(): void {
     for (const entry of this.agents.values()) {
-      this.recorder.emit('agent.registered', { agentId: entry.info.agentId }, { ...entry.info, cortexVersion: cortexVersion() });
+      this.recorder.emit('agent.registered', { agentId: entry.info.agentId }, { ...entry.info, cortexVersion: cortexPackageVersion() });
       for (const loop of entry.loops.values()) {
         this.recorder.emit('loop.created', { agentId: loop.agentId, loopPath: loop.loopPath }, loop);
       }
@@ -397,7 +397,7 @@ export class InspectorProbe {
       t: 'hello',
       pid: process.pid,
       appName: this.appName(),
-      cortexVersion: cortexVersion(),
+      cortexVersion: cortexPackageVersion(),
       platform: process.platform,
       nodeVersion: process.version,
       startedAt: this.startedAt,
@@ -416,20 +416,6 @@ export class InspectorProbe {
 
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
-}
-
-let cachedVersion: string | null = null;
-
-/** This package's version, read once from its package.json. */
-function cortexVersion(): string {
-  if (cachedVersion !== null) return cachedVersion;
-  try {
-    const require = createRequire(import.meta.url);
-    cachedVersion = (require('../../package.json') as { version?: string }).version ?? 'unknown';
-  } catch {
-    cachedVersion = 'unknown';
-  }
-  return cachedVersion;
 }
 
 /** The process-wide probe every instrumentation site uses. */
