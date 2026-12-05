@@ -53,6 +53,12 @@ export class LoopInspection {
     }, (domains) => this.snapshot?.(domains) ?? []);
   }
 
+  /** The scope as it stands, without registering (safe inside logging). */
+  peekScope(): { agentId: string | null; loopPath: string; runId?: string } {
+    const runId = this.disposed ? undefined : this.ports.currentRunId();
+    return { agentId: this.agent?.agentId ?? null, loopPath: this.ports.loopPath, ...(runId ? { runId } : {}) };
+  }
+
   /** The record scope for this loop's non-call records. */
   recordScope(): { agentId: string | null; loopPath: string; runId?: string } {
     const runId = this.ports.currentRunId();

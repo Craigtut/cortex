@@ -292,25 +292,13 @@ export interface RecordDataMap {
 
   // Duplex
   'duplex.log_entry': SessionLogEntryData;
-  'duplex.headline': { callId?: string; text: BlobRef; tokens: number };
-  'duplex.dispatch': {
-    directiveSeq?: number;
-    kind: 'spawn' | 'steer' | 'cancel' | 'lookup' | 'answer';
-    composed: BlobRef;
-    flushedDeltas: number;
-  };
-  'duplex.delivery_decision': {
-    logSeq?: number;
-    wake: string;
-    decision: 'delivered' | 'held' | 'degraded' | 'absorbed' | 'dropped';
-    reason?: string;
-  };
-  'duplex.router_state': {
-    interruptTokens?: number;
-    pendingDeliveries: number;
-    dispatchesThisTurn?: number;
-    dispatchesThisExchange?: number;
-  };
+  /**
+   * When held talker-waking content landed (and why then), or how many held
+   * deliveries were dropped. Admission (absorbed, demoted) is in the log.
+   */
+  'duplex.delivery_decision':
+    | { decision: 'delivered'; wake: 'interrupt' | 'when_idle'; via: 'interrupt' | 'idle' | 'degraded'; heldMs: number }
+    | { decision: 'dropped'; count: number };
 
   // Safety and permissions
   'safety.bash': {

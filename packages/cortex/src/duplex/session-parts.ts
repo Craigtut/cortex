@@ -12,6 +12,7 @@
  */
 
 import { AgentLoop } from '../agent-loop.js';
+import { inspectorProbe } from '../inspector/probe.js';
 import { errorMessageOf } from '../error-classifier.js';
 import { routerOptionsFrom } from '../facade/config.js';
 import type { ResolvedCortexAgentConfig } from '../facade/config.js';
@@ -164,6 +165,11 @@ export function assembleSessionParts(
       reasonerAttemptKey: () => run.attemptKey(),
       workRefusal: () => aggregate.workRefusal(),
       idleSignal: config.idleSignal,
+      deliveryTrace: (event) => {
+        if (!inspectorProbe.active) return;
+        const agentId = talker.inspectionHandle()?.agentId ?? null;
+        inspectorProbe.emit('duplex.delivery_decision', { agentId, loopPath: talker.loopPath }, event);
+      },
       logger,
       talkerLoopPath: talker.loopPath,
       reasonerLoopPath: reasoner.loopPath,

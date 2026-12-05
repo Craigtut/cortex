@@ -34,6 +34,8 @@ import type { EventBridge } from './event-bridge.js';
 import type { McpClientManager } from './mcp-client.js';
 import type { CortexModel } from './model-wrapper.js';
 import { NOOP_LOGGER } from './noop-logger.js';
+import { inspectorProbe } from './inspector/probe.js';
+import { tapLogger } from './inspector/logger-tap.js';
 import { withPlaceholderContent } from './pi-message.js';
 import { isSystemMessage, spliceHistory } from './system-transcript.js';
 import type { SkillRegistry } from './skill-registry.js';
@@ -176,7 +178,12 @@ export class AgentLoop implements
     this.agent = agent;
     this.config = config;
     this.loopPath = config.loopPath ?? DEFAULT_LOOP_PATH;
-    this.logger = prefixLoggerWithLoopPath(config.logger ?? NOOP_LOGGER, this.loopPath);
+    this.logger = tapLogger(
+      inspectorProbe,
+      prefixLoggerWithLoopPath(config.logger ?? NOOP_LOGGER, this.loopPath),
+      // Parts are assigned after assembly, which already logs.
+      () => this.parts?.inspection.peekScope() ?? { agentId: null, loopPath: this.loopPath },
+    );
     this.workingTagsEnabled = config.workingTags?.enabled ?? false;
     this.parts = assembleLoop({
       agent,

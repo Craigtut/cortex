@@ -118,3 +118,34 @@ describe('loop inspector bridge', () => {
     expect(snapshots.some((r) => r.data.domain === 'memory')).toBe(true);
   });
 });
+
+describe('facade inspector', () => {
+  it('forwards the session log, captures log lines, and snapshots the log on attach', async () => {
+    const { CortexAgent } = await import('../../../src/cortex-agent.js');
+    const hub = await inspectorHub();
+    const server = ollamaServer();
+    const model = await new ProviderManager().createOllamaModel({ modelId: 'test', fetch: server.fetch });
+    const agent = await CortexAgent.create({ model, ...bareLoopOptions, mode: 'passthrough' });
+    addCleanup(() => agent.destroy());
+    server.replies.push([{ message: { content: 'FIRST-REPLY' }, done: true }]);
+    await agent.prompt('FIRST-UTTERANCE');
+    await attachHub(hub);
+
+    // The log from before attach arrives as the duplex snapshot.
+    await hub.waitFor(() => ofKind(hub, 'state.snapshot').some((r) => r.data.domain === 'duplex'));
+    const snapshot = ofKind(hub, 'state.snapshot').find((r) => r.data.domain === 'duplex')!;
+    expect(text(hub, (snapshot.data.data as { log: string }).log)).toContain('FIRST-UTTERANCE');
+
+    await agent.prompt('SECOND-UTTERANCE');
+    await hub.waitFor(() => ofKind(hub, 'duplex.log_entry').some((r) => r.data.content?.includes('SECOND-UTTERANCE')));
+    const entries = ofKind(hub, 'duplex.log_entry');
+    expect(entries.some((r) => r.data.content?.includes('FIRST-UTTERANCE'))).toBe(false);
+    expect(entries.map((r) => r.data.type)).toContain('utterance');
+
+    // Loop log lines are captured with the loop's scope, though the consumer set no logger.
+    await hub.waitFor(() => ofKind(hub, 'log.line').some((r) => r.scope.loopPath === 'main'));
+    const line = ofKind(hub, 'log.line').find((r) => r.scope.loopPath === 'main')!;
+    expect(line.scope.agentId).toBe(snapshot.scope.agentId);
+    expect(line.data.message).not.toMatch(/^\[/);
+  });
+});

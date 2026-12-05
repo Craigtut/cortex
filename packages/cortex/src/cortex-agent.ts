@@ -25,6 +25,8 @@
  */
 
 import { registerFacadeInspector, type FacadeInspector } from './facade/inspector-registration.js';
+import { inspectorProbe } from './inspector/probe.js';
+import { tapLogger } from './inspector/logger-tap.js';
 import { AgentLoop } from './agent-loop.js';
 import type { DeliverResult, DirectCompletionOptions } from './agent-loop.js';
 import type { CortexLogger, PendingAsk, SessionUsage, SkillConfig, ThinkingLevel } from './types.js';
@@ -147,12 +149,12 @@ export class CortexAgent extends LoopSurface {
     }
     super(loopTopology(reasoner, mode === 'duplex' ? talker! : null));
     const baseLogger = config.logger ?? NOOP_LOGGER;
-    this.logger = {
+    this.logger = tapLogger(inspectorProbe, {
       debug: (message, data) => baseLogger.debug(`[CortexAgent] ${message}`, data),
       info: (message, data) => baseLogger.info(`[CortexAgent] ${message}`, data),
       warn: (message, data) => baseLogger.warn(`[CortexAgent] ${message}`, data),
       error: (message, data) => baseLogger.error(`[CortexAgent] ${message}`, data),
-    };
+    }, () => ({ agentId: this.inspector?.handle.agentId ?? null }));
 
     this.recorder = new LogRecorder({
       sessionLog: config.sessionLog,
@@ -206,6 +208,9 @@ export class CortexAgent extends LoopSurface {
       reasoner,
       talker: mode === 'duplex' ? talker! : null,
       logger: this.logger,
+      log: this.recorder.log,
+      // The session is assigned below; the snapshot reads it at attach.
+      routerState: () => this.session?.captureState().router ?? null,
     });
     this.session = mode === 'duplex'
       ? new DuplexSession(reasoner, talker!, config, services)

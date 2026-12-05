@@ -27,7 +27,18 @@ export interface DeliverySchedulerPorts {
    * (or a test) can swap it mid-session. Overrides talkerIdle when set.
    */
   readonly idleSignal?: (() => boolean) | undefined;
+  /** Told when held content reaches the talker or is dropped (observability). */
+  readonly trace?: ((event: DeliveryTraceEvent) => void) | undefined;
 }
+
+/**
+ * When queued talker-waking content actually landed, and why then: an
+ * interrupt, a lull, or a when_idle wait that ran out and degraded. Its
+ * admission (absorbed, demoted, the wake it got) is in the session log.
+ */
+export type DeliveryTraceEvent =
+  | { decision: 'delivered'; wake: 'interrupt' | 'when_idle'; via: 'interrupt' | 'idle' | 'degraded'; heldMs: number }
+  | { decision: 'dropped'; count: number };
 
 export interface DeliverySchedulerOptions {
   minDeliverySpacingMs: number;
@@ -50,6 +61,7 @@ interface PendingDelivery {
   /** Raw delivered content (the port wraps it for the talker). */
   content: string;
   enqueuedAt: number;
+  wake: 'interrupt' | 'when_idle';
 }
 
 /** FNV-1a 32-bit; cheap content identity for dedup, not security. */
@@ -125,7 +137,7 @@ export class DeliveryScheduler {
 
   /** Queue a talker-waking delivery and let the pump decide when it lands. */
   enqueue(content: string, wake: 'interrupt' | 'when_idle'): void {
-    const pending: PendingDelivery = { content, enqueuedAt: this.now() };
+    const pending: PendingDelivery = { content, enqueuedAt: this.now(), wake };
     if (wake === 'interrupt') {
       this.interruptQueue.push(pending);
     } else {
@@ -165,6 +177,7 @@ export class DeliveryScheduler {
     this.interruptQueue = [];
     this.whenIdleQueue = [];
     this.notifySettled();
+    if (dropped > 0) this.traceEvent({ decision: 'dropped', count: dropped });
     return dropped;
   }
 
@@ -207,14 +220,14 @@ export class DeliveryScheduler {
         return;
       }
       if (this.interruptQueue.length > 0) {
-        this.deliverNow(this.interruptQueue.shift()!);
+        this.deliverNow(this.interruptQueue.shift()!, 'interrupt');
         continue;
       }
       const head = this.whenIdleQueue[0]!;
       const degradeAt = head.enqueuedAt + this.options.whenIdleDegradeMs;
       if (this.channelIdle()) {
         this.whenIdleQueue.shift();
-        this.deliverNow(head);
+        this.deliverNow(head, 'idle');
         continue;
       }
       if (now >= degradeAt) {
@@ -224,7 +237,7 @@ export class DeliveryScheduler {
           heldMs: now - head.enqueuedAt,
         });
         this.whenIdleQueue.shift();
-        this.deliverNow(head);
+        this.deliverNow(head, 'degraded');
         continue;
       }
       this.scheduleAt(Math.min(now + this.options.idlePollMs, degradeAt));
@@ -232,8 +245,9 @@ export class DeliveryScheduler {
     }
   }
 
-  private deliverNow(item: PendingDelivery): void {
+  private deliverNow(item: PendingDelivery, via: 'interrupt' | 'idle' | 'degraded'): void {
     this.lastDeliveryAt = this.now();
+    this.traceEvent({ decision: 'delivered', wake: item.wake, via, heldMs: this.lastDeliveryAt - item.enqueuedAt });
     try {
       this.ports.deliver(item.content);
     } catch (err) {
@@ -243,6 +257,16 @@ export class DeliveryScheduler {
       this.logger.error('delivery to talker failed', {
         error: errorMessageOf(err),
       });
+    }
+  }
+
+  private traceEvent(event: DeliveryTraceEvent): void {
+    const trace = this.ports.trace;
+    if (!trace) return;
+    try {
+      trace(event);
+    } catch (err) {
+      this.logger.warn('delivery trace threw', { error: errorMessageOf(err) });
     }
   }
 

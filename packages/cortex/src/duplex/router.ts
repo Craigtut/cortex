@@ -118,6 +118,7 @@ export class DuplexRouter implements ControlDispatchTarget {
         get idleSignal() {
           return ports.idleSignal;
         },
+        trace: ports.deliveryTrace,
       },
       {
         minDeliverySpacingMs: this.options.minDeliverySpacingMs,

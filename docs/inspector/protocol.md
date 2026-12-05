@@ -127,10 +127,9 @@ All scoped to the loop that owns the memory manager.
 | Kind | Data |
 |---|---|
 | `duplex.log_entry` | the `SessionLogEntry` (content as BlobRef when large) |
-| `duplex.headline` | `callId, text (BlobRef), tokens` |
-| `duplex.dispatch` | `directiveSeq, kind ('spawn' \| 'steer' \| 'cancel' \| 'lookup' \| 'answer'), composed (BlobRef), flushedDeltas` |
-| `duplex.delivery_decision` | `logSeq, wake, decision ('delivered' \| 'held' \| 'degraded' \| 'absorbed' \| 'dropped'), reason` |
-| `duplex.router_state` | `interruptTokens, nextRefillMs, pendingDeliveries, dispatchesThisTurn, dispatchesThisExchange` |
+
+The talker's headline is the `headline` segment of its `context.manifest`. A dispatch's composed message is the reasoner run's `tick` segment; the run's `causeTags` name the directive log entry that caused it. Router state (delegations, pending deliveries) is in the agent's `duplex` snapshot alongside the log replay.
+| `duplex.delivery_decision` | `decision: 'delivered', wake, via ('interrupt' \| 'idle' \| 'degraded'), heldMs` or `decision: 'dropped', count`. When held content reached the talker. Admission (absorbed, demoted) is in the log entries |
 
 ### Safety and permissions
 

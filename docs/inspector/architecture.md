@@ -109,7 +109,7 @@ interface InspectScope {
 | Loop | `agent-loop/inspector-bridge.ts`, wired at loop assembly: the loop's `EventBridge` (`onAll`, skipping events a child forwarded), `TurnRunner.runStarted`/`runEnded` and retry lists, `errorHandlers` | `loop.*`, `tool.*`, `retry.*`, `error.classified` |
 | Memory | the same bridge: `MemoryTrace` (`observational/trace.ts`, one span per observer or reflector call on every path: background buffer, in-band catch-up, async and sync reflection), `onObservation` (swap), `onReflection`, the memory error, recovered and gap events. `memory.state` follows each change and is the loop's `memory` snapshot | `memory.*` |
 | Compaction | `CompactionManager.applyLayers`, insertion cap, `truncateView`, overflow drop | `compaction.*` |
-| Duplex | `subscribeLog`, `DuplexHeadlines` render, router dispatch composition, `DeliveryScheduler` decisions, router bucket | `duplex.*` |
+| Duplex | `facade/inspector-registration.ts`: `subscribeLog` and the `duplex` snapshot (log replay plus router state); the `DeliveryScheduler` trace port, wired in `duplex/session-parts.ts` | `duplex.log_entry`, `duplex.delivery_decision` |
 | Safety | `runSafetyChecks` result in `tools/bash/index.ts`; sandbox `classifyFailure` | `safety.bash`, `safety.sandbox` |
 | Permissions | `createBeforeToolCall` in `agent-loop/permissions.ts`; `PermissionBroker` | `permission.*` |
 | Tools | `tool-result-persistence.ts`; deferred tool load in `tool-registry.ts` | `tool.persisted`, `tool.deferred_loaded` |
@@ -118,7 +118,7 @@ interface InspectScope {
 | Budget | `BudgetGuard`, `aggregate-budget.ts` | `budget.*` |
 | MCP | `mcp-client.ts` listener arrays plus new connect and disconnect transitions | `mcp.*` |
 | Skills | skill registry change listener, skill load | `skill.*` |
-| Logs | the probe wraps each loop's and the facade's `CortexLogger` | `log.line` |
+| Logs | `inspector/logger-tap.ts` wraps each loop's and the facade's `CortexLogger` (lines are captured even when the consumer set no logger) | `log.line` |
 
 Rules for every point:
 

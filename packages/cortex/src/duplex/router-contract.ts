@@ -4,6 +4,7 @@
  * router state the persisted artifact carries.
  */
 
+import type { DeliveryTraceEvent } from './delivery-scheduler.js';
 import type { CortexLogger } from '../types.js';
 import type { WakeClass } from '../session-log.js';
 import type { CauseTag } from './cause-tags.js';
@@ -92,6 +93,8 @@ export interface DuplexRouterPorts {
   workRefusal?(): string | null;
   /** Consumer idle signal (advisory, facade-api.md). */
   idleSignal?: (() => boolean) | undefined;
+  /** Told when held deliveries reach the talker or are dropped (observability). */
+  deliveryTrace?: ((event: DeliveryTraceEvent) => void) | undefined;
   logger?: CortexLogger;
   /** Loop-path labels for log entries. Defaults: 'talker' / 'reasoner'. */
   talkerLoopPath?: string;
