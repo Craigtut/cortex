@@ -61,8 +61,6 @@ default lives under `display` in `~/.cortex/config.json`:
 { "display": { "mode": "fullscreen", "scrollbar": "auto", "copyOnSelect": true } }
 ```
 
-Display settings are read from the global config only; a project's
-`.cortex/config.json` cannot change them.
 
 ## Agent Mode
 
@@ -75,9 +73,9 @@ Passthrough is the default because a coding CLI streams the reasoner's tool
 calls live, so there is little dead air for a talker to fill, and duplex adds a
 second model between what you typed and the loop holding the tools. Opt in per
 session with `--duplex`, or for good with `"agentMode": "duplex"` in
-`~/.cortex/config.json`; `--no-duplex` overrides the config key for one
-session. `/status` names the mode in force, and the footer badges `duplex`
-while it is on.
+`~/.cortex/config.json` (or the General tab of `/settings`); `--no-duplex`
+overrides the config key for one session. `/status` names the mode in force,
+and the footer badges `duplex` while it is on.
 
 Duplex needs a distinct fast model to be worth anything. On a provider whose
 models cannot be enumerated (a custom endpoint, or Ollama) the talker falls
@@ -92,6 +90,23 @@ returns only when a newer version ships, while a subtle banner line keeps
 reminding you. Update any time from inside a session with `/update`, or disable
 the check with `--no-update-check` or `"updateCheck": false` in
 `~/.cortex/config.json`.
+
+## Settings
+
+`/settings` opens one panel with three tabs (Tab or the arrow keys switch):
+
+- **Display**: fullscreen or inline, scrollbar, copy on select. Applies
+  immediately.
+- **General**: terminal title (dynamic, static, or off; applies immediately),
+  the startup update check, and the agent mode (passthrough or duplex). The
+  last two take effect next session.
+- **Model**: provider, model, utility model, effort, and context window. Each
+  row shows what's in force and opens the same picker as its slash command.
+
+Display and General changes are saved to `~/.cortex/config.json` as your
+defaults, changing only that key. Those keys (`display`, `terminalTitle`,
+`updateCheck`, `agentMode`) are read from the global config only, so a
+project's `.cortex/config.json` can't override what you picked.
 
 ## Features
 

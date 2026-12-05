@@ -313,7 +313,7 @@ Scope precedence is session, then project, then user. Deny rules win within the 
 
 ### Config and Credentials
 
-**Configuration** lives in `~/.cortex/config.json` (global) and `.cortex/config.json` (project-local). Project config overrides global config for overlapping keys, except `sandbox` and `display`, which are read from the global config only. `/settings` writes the `display` key back to the global config (`config/user-config-store.ts`), changing only that key.
+**Configuration** lives in `~/.cortex/config.json` (global) and `.cortex/config.json` (project-local). Project config overrides global config for overlapping keys, except the keys in `USER_SCOPE_KEYS` (`config/config.ts`), which are read from the global config only: `sandbox`, because a cloned repo must not weaken the sandbox, and the keys `/settings` saves (`display`, `terminalTitle`, `updateCheck`, `agentMode`), because a project value would silently override the user's choice. `/settings` writes those keys back to the global config through `config/user-config-store.ts`, one key at a time. Its Model tab saves nothing itself; each row opens the picker of the matching slash command (`/provider`, `/model`, `/utility-model`, `/effort`, `/context-window`), which owns applying and remembering the choice.
 
 #### Credential Store
 
