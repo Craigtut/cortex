@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import type { CortexAgentMode, SandboxRung, OllamaModelConfig } from '@animus-labs/cortex';
+import type { DisplayConfig } from './display-settings.js';
 
 export interface CortexCodeConfig {
   /** Local runtime preferences. Allocation is also capped by contextWindowLimit. */
@@ -35,6 +36,12 @@ export interface CortexCodeConfig {
    * Overridden for one session by `--duplex` / `--no-duplex`.
    */
   agentMode?: CortexAgentMode;
+  /**
+   * How the TUI presents the session: fullscreen (default) or inline, plus
+   * fullscreen options. User-scope: read from the global config only, and
+   * written there by /settings. See display-settings.ts.
+   */
+  display?: DisplayConfig;
   /** Optional diagnostics for investigating TUI or prompt freezes. */
   diagnostics?: CortexCodeDiagnosticsConfig;
   /**
@@ -86,7 +93,7 @@ export interface CortexCodeDiagnosticsConfig {
   freeze?: FreezeDiagnosticsConfig;
 }
 
-const GLOBAL_CONFIG_PATH = join(homedir(), '.cortex', 'config.json');
+export const GLOBAL_CONFIG_PATH = join(homedir(), '.cortex', 'config.json');
 const PROJECT_CONFIG_NAME = '.cortex/config.json';
 
 async function readJsonFile<T>(path: string): Promise<T | null> {
@@ -130,6 +137,12 @@ export async function loadConfig(cwd: string): Promise<CortexCodeConfig> {
   const projectRest: CortexCodeConfig = { ...(projectConfig ?? {}) };
   if (projectRest.sandbox !== undefined) {
     delete projectRest.sandbox;
+  }
+  // Display settings describe the user's terminal, not the repo, and /settings
+  // writes them to the global config. A project value would silently win over
+  // what the menu just saved, so the project file does not get a say.
+  if (projectRest.display !== undefined) {
+    delete projectRest.display;
   }
 
   return {
