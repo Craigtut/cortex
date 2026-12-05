@@ -242,7 +242,8 @@ export interface RecordDataMap {
     runId: string;
     outcome: 'ok' | 'error' | 'cancelled' | 'stale';
     callId?: string;
-    chunk?: MemoryChunkInfo & { observations: BlobRef };
+    /** The observer's output (a `{ text }` blob), when it produced one. */
+    observations?: BlobRef;
     durationMs: number;
     error?: string;
   };

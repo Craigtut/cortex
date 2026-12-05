@@ -106,8 +106,8 @@ interface InspectScope {
 | LLM | `model-runtime.ts` `stream` and `streamSimple` | `llm.request`, `llm.response_headers`, `llm.first_token`, `llm.response` |
 | LLM | the `onPayload` chain in `pi-hooks.ts` and `direct-completion.ts`, wrapped so the probe sees the payload Cortex returns (after breakpoint stamping) | `llm.payload` |
 | Context | `ContextPipeline.transform()` after step 3 | `context.manifest` |
-| Loop | each loop's `EventBridge` via `onAll`, subscribed at loop creation when attached | `loop.*`, `tool.*` |
-| Memory | `compaction/observational/`: background launch, in-band catch-up, `applySwap`, reflection, `BufferingCoordinator` | `memory.*` |
+| Loop | `agent-loop/inspector-bridge.ts`, wired at loop assembly: the loop's `EventBridge` (`onAll`, skipping events a child forwarded), `TurnRunner.runStarted`/`runEnded` and retry lists, `errorHandlers` | `loop.*`, `tool.*`, `retry.*`, `error.classified` |
+| Memory | the same bridge: `MemoryTrace` (`observational/trace.ts`, one span per observer or reflector call on every path: background buffer, in-band catch-up, async and sync reflection), `onObservation` (swap), `onReflection`, the memory error, recovered and gap events. `memory.state` follows each change and is the loop's `memory` snapshot | `memory.*` |
 | Compaction | `CompactionManager.applyLayers`, insertion cap, `truncateView`, overflow drop | `compaction.*` |
 | Duplex | `subscribeLog`, `DuplexHeadlines` render, router dispatch composition, `DeliveryScheduler` decisions, router bucket | `duplex.*` |
 | Safety | `runSafetyChecks` result in `tools/bash/index.ts`; sandbox `classifyFailure` | `safety.bash`, `safety.sandbox` |

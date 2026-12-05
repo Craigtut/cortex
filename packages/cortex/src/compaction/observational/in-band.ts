@@ -20,6 +20,7 @@ import type { CallPolicy } from './calls.js';
 import type { MemoryCallTrigger, MemoryHealth } from './health.js';
 import { runObserver } from './observer.js';
 import { pieceEnd } from './units.js';
+import { failureOutcome } from './trace.js';
 import type { ObserverOutput } from './types.js';
 
 export interface InBandPorts {
@@ -76,7 +77,7 @@ export class InBandObserver {
       const to = Math.min(pieceEnd(history, from, this.ports.observerConfig().maxInputTokens), end);
       if (to <= from) return stop(new Error('The history ends before the range to observe'));
       const messages = history.slice(from, to);
-      const output = await this.observe(messages, trigger, signal);
+      const output = await this.observe(messages, trigger, signal, [from, to]);
       if (output instanceof Error) return stop(output);
       if (isStale?.()) return stop(new Error('The pass was abandoned'));
       buffering.ledger.record(chunkFromOutput(output, messages), to);
@@ -93,9 +94,16 @@ export class InBandObserver {
     messages: AgentMessage[],
     trigger: MemoryCallTrigger,
     signal?: AbortSignal,
+    range?: [number, number],
   ): Promise<ObserverOutput | Error> {
     const completeFn = this.ports.completeFn();
     if (!completeFn) return new Error('No memory model is configured');
+    const span = this.ports.buffering.trace.start({
+      operation: 'observe',
+      trigger,
+      ...(range ? { range } : {}),
+      messageCount: messages.length,
+    });
     try {
       const output = await runObserver(
         completeFn,
@@ -105,8 +113,10 @@ export class InBandObserver {
         { policy: this.ports.policy(), ...(signal ? { signal } : {}) },
       );
       this.ports.health.succeeded();
+      span.end('ok', { output: output.observations });
       return output;
     } catch (err) {
+      span.end(failureOutcome(err), { error: err });
       return this.recordFailure(trigger, err);
     }
   }

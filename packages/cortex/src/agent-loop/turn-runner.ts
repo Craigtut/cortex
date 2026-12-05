@@ -68,6 +68,10 @@ export class TurnRunner {
   readonly retryScheduled: HandlerList<[RetryScheduledInfo, LoopOriginContext]>;
   readonly retrySucceeded: HandlerList<[RetrySucceededInfo, LoopOriginContext]>;
   readonly retryExhausted: HandlerList<[RetryExhaustedInfo, LoopOriginContext]>;
+  /** A logical run began (after its id and cause tags are set). */
+  readonly runStarted: HandlerList<[{ runId: number; causeTags: readonly unknown[] }]>;
+  /** A logical run ended, however it ended. */
+  readonly runEnded: HandlerList<[{ runId: number; status: 'resolved' | 'rejected' | 'cancelled'; error?: Error }]>;
 
   private prompting = false;
   // The logical run in flight (see LoopRunApi.currentRun).
@@ -89,6 +93,8 @@ export class TurnRunner {
     this.retryScheduled = new HandlerList('onRetryScheduled', ports.logger);
     this.retrySucceeded = new HandlerList('onRetrySucceeded', ports.logger);
     this.retryExhausted = new HandlerList('onRetryExhausted', ports.logger);
+    this.runStarted = new HandlerList('runStarted', ports.logger);
+    this.runEnded = new HandlerList('runEnded', ports.logger);
   }
 
   get isPrompting(): boolean {
@@ -238,8 +244,11 @@ export class TurnRunner {
     });
 
     let promptStatus: 'resolved' | 'rejected' | 'cancelled' = 'resolved';
+    let runError: Error | undefined;
+    const runId = this.runCount;
     try {
       this.activeTags = runCauseTags;
+      this.runStarted.emit({ runId, causeTags: runCauseTags });
       const result = await this.runWithRetry(
         input, fromDrain, retryPolicyOverride, silentBatch, wakeBatch,
       );
@@ -251,6 +260,7 @@ export class TurnRunner {
       return result;
     } catch (err) {
       const error = toError(err);
+      runError = error;
       promptStatus = this.ports.isAborted() ? 'cancelled' : 'rejected';
       // Parked content must end in a run that answers it: a failed prompt
       // re-parks its wake batch, and an aborted one cancels it.
@@ -259,6 +269,7 @@ export class TurnRunner {
       );
       throw error;
     } finally {
+      this.runEnded.emit({ runId, status: promptStatus, ...(runError ? { error: runError } : {}) });
       this.activeRetention = null;
       this.prompting = false;
       this.liveRun = null;

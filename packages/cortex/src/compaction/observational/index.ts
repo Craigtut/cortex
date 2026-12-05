@@ -16,6 +16,7 @@
  *   - context-manager.md
  */
 
+import { MemoryTrace, type MemoryTraceHandler } from './trace.js';
 import type { CompleteFn } from './types.js';
 import type { AgentMessage } from '../../context-manager.js';
 import type {
@@ -105,6 +106,7 @@ export class ObservationalMemoryEngine {
     this.buffering = new BufferingCoordinator({
       policy: () => this.callPolicy(),
       outcomes: this.health,
+      trace: new MemoryTrace((message) => this.logger?.warn(message)),
     });
 
     // Merge with defaults. Optional fields (observerInstruction,
@@ -213,6 +215,23 @@ export class ObservationalMemoryEngine {
   }
 
   /** Register a handler for messages dropped before memory recorded them. */
+  /** The thresholds that decide activation and reflection, as fractions. */
+  getThresholds(): { activation: number; reflection: number; reflectionBufferActivation: number } {
+    return {
+      activation: this.config.activationThreshold,
+      reflection: this.config.reflectionThreshold,
+      reflectionBufferActivation: this.config.reflectionBufferActivation,
+    };
+  }
+
+  /**
+   * Observe every observer and reflector call: start, end, and outcome.
+   * Returns an unsubscribe function. For observability (the inspector).
+   */
+  onTrace(handler: MemoryTraceHandler): () => void {
+    return this.buffering.trace.on(handler);
+  }
+
   onMemoryGap(handler: (info: MemoryGapInfo) => void): void {
     this.overflow.onGap(handler);
   }

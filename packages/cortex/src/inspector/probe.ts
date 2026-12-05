@@ -57,7 +57,8 @@ export interface AgentRegistration {
 /** What an agent holds after registering. */
 export interface AgentHandle {
   readonly agentId: string;
-  registerLoop(loop: Omit<LoopInfo, 'agentId'>): void;
+  /** `snapshot` lists the loop's own parts; their loopPath defaults to the loop's. */
+  registerLoop(loop: Omit<LoopInfo, 'agentId'>, snapshot?: SnapshotProvider): void;
   unregisterLoop(loopPath: string): void;
   setSnapshotProvider(provider: SnapshotProvider): void;
   dispose(): void;
@@ -76,6 +77,7 @@ interface AgentEntry {
   info: AgentInfo;
   loops: Map<string, LoopInfo>;
   snapshot: SnapshotProvider | undefined;
+  loopSnapshots: Map<string, SnapshotProvider>;
 }
 
 export class InspectorProbe {
@@ -187,7 +189,7 @@ export class InspectorProbe {
       label: registration.label ?? this.appName(),
       mode: registration.mode,
     };
-    const entry: AgentEntry = { info, loops: new Map(), snapshot: registration.snapshot };
+    const entry: AgentEntry = { info, loops: new Map(), snapshot: registration.snapshot, loopSnapshots: new Map() };
     this.agents.set(agentId, entry);
     this.ensureStarted();
     this.emit('agent.registered', { agentId }, { ...info, cortexVersion: cortexVersion() });
@@ -195,13 +197,16 @@ export class InspectorProbe {
 
     return {
       agentId,
-      registerLoop: (loop) => {
+      registerLoop: (loop, snapshot) => {
         const full: LoopInfo = { ...loop, agentId };
         entry.loops.set(loop.loopPath, full);
+        if (snapshot) entry.loopSnapshots.set(loop.loopPath, snapshot);
+        else entry.loopSnapshots.delete(loop.loopPath);
         this.emit('loop.created', { agentId, loopPath: loop.loopPath }, full);
         this.topologyChanged();
       },
       unregisterLoop: (loopPath) => {
+        entry.loopSnapshots.delete(loopPath);
         if (!entry.loops.delete(loopPath)) return;
         this.emit('loop.disposed', { agentId, loopPath }, { agentId, loopPath });
         this.topologyChanged();
@@ -354,20 +359,25 @@ export class InspectorProbe {
 
   private emitSnapshots(reason: 'attach' | 'command', domains: readonly SnapshotDomain[] | undefined): void {
     for (const entry of this.agents.values()) {
-      const provider = entry.snapshot;
-      if (!provider) continue;
       const agentId = entry.info.agentId;
-      // Each part is its own record, so one large domain cannot crowd out the rest.
-      let parts: SnapshotPart[];
-      try {
-        parts = provider(domains);
-      } catch (err) {
-        this.recorder.emit('probe.error', { agentId }, { site: 'snapshot', message: errorText(err) });
-        continue;
-      }
-      for (const part of parts) {
-        const scope: RecordScope = part.loopPath ? { agentId, loopPath: part.loopPath } : { agentId };
-        this.recorder.emit('state.snapshot', scope, (blob) => ({ reason, domain: part.domain, data: part.build(blob) }));
+      const providers: Array<[SnapshotProvider, string | undefined]> = [
+        ...(entry.snapshot ? [[entry.snapshot, undefined] as [SnapshotProvider, undefined]] : []),
+        ...[...entry.loopSnapshots].map(([loopPath, provider]) => [provider, loopPath] as [SnapshotProvider, string]),
+      ];
+      for (const [provider, defaultLoopPath] of providers) {
+        // Each part is its own record, so one large domain cannot crowd out the rest.
+        let parts: SnapshotPart[];
+        try {
+          parts = provider(domains);
+        } catch (err) {
+          this.recorder.emit('probe.error', { agentId }, { site: 'snapshot', message: errorText(err) });
+          continue;
+        }
+        for (const part of parts) {
+          const loopPath = part.loopPath ?? defaultLoopPath;
+          const scope: RecordScope = loopPath ? { agentId, loopPath } : { agentId };
+          this.recorder.emit('state.snapshot', scope, (blob) => ({ reason, domain: part.domain, data: part.build(blob) }));
+        }
       }
     }
   }

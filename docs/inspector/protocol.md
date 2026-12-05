@@ -106,8 +106,8 @@ All scoped to the loop that owns the memory manager.
 | Kind | Data |
 |---|---|
 | `memory.state` | `observations (BlobRef), observationTokens, generation, bufferedChunks[{ endIndex, tokensObserved, createdAt }], bufferWatermark, observedPrefix, thresholds { activation, reflection, reflectionBufferActivation, bufferInterval }, utilization`. Emitted after every change, and small apart from the observations blob, which dedupes |
-| `memory.observer_start` | `runId, trigger ('buffer' \| 'activation' \| 'idle' \| 'compact-now' \| 'observe-now'), inputRange, inputTokens, callId?` |
-| `memory.observer_end` | `runId, outcome ('ok' \| 'error' \| 'cancelled' \| 'stale'), chunk?, durationMs` |
+| `memory.observer_start` | `runId, trigger ('buffer' \| 'activation' \| 'idle' \| 'compact-now' \| 'observe-now'), inputRange?` (post-slot history range). The call's own `llm.request` (purpose `observer`) falls between start and end on the same loop |
+| `memory.observer_end` | `runId, outcome ('ok' \| 'error' \| 'cancelled' \| 'stale'), observations?` (a `{ text }` blob)`, durationMs, error?`. `stale` means the call returned but was invalidated, so nothing landed |
 | `memory.reflector_start` | `runId, trigger, inputTokens, generation, compressionLevel` |
 | `memory.reflector_end` | `runId, outcome, previous (BlobRef), next (BlobRef), tokensBefore, tokensAfter` |
 | `memory.activation` | `chunksActivated, rangeObserved, sync` |

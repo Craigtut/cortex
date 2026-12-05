@@ -69,6 +69,7 @@ import type { ChildLoop } from './sub-agent-spawner.js';
 import { SystemPromptState } from './system-prompt.js';
 import { ToolRegistry } from './tool-registry.js';
 import { TurnRunner } from './turn-runner.js';
+import { wireInspectorBridge } from './inspector-bridge.js';
 import { LoopUsage } from './loop-usage.js';
 import { LoopInspection } from './inspection.js';
 
@@ -505,6 +506,16 @@ export function assembleLoop(params: {
   compactionManager.memory.onMemoryError((info) => eventBridge.emitMemory({ kind: 'error', info }));
   compactionManager.memory.onMemoryRecovered((info) => eventBridge.emitMemory({ kind: 'recovered', info }));
   compactionManager.memory.onMemoryGap((info) => eventBridge.emitMemory({ kind: 'gap', info }));
+  eventUnsubscribers.push(wireInspectorBridge({
+    inspection,
+    eventBridge,
+    runner,
+    errorHandlers,
+    compaction: () => compactionManager,
+    contextWindow: () => models.primary.contextWindow,
+    slots: () => contextManager.slots.map((name) => ({ name, content: contextManager.getSlot(name) ?? '' })),
+    ephemeral: () => contextManager.getEphemeral(),
+  }));
 
   parts = {
     agent, logger, retryPolicy, origin, lifecycle, gate, abortState, runner, queues, background, deadLetters,

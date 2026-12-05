@@ -581,6 +581,8 @@ export type ObservationalMemory = Pick<
   | 'onMemoryError'
   | 'onMemoryRecovered'
   | 'onMemoryGap'
+  | 'onTrace'
+  | 'getThresholds'
   | 'getState'
   | 'restoreState'
   | 'reset'

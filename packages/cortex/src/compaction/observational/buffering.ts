@@ -28,6 +28,7 @@ import { observableHistoryTokens } from '../message-tokens.js';
 import { MemoryCallError, SINGLE_ATTEMPT } from './calls.js';
 import type { CallPolicy } from './calls.js';
 import type { MemoryCallOutcomes, MemoryCallTrigger } from './health.js';
+import { failureOutcome, MemoryTrace } from './trace.js';
 
 // ---------------------------------------------------------------------------
 // BufferingCoordinator
@@ -59,15 +60,19 @@ export class BufferingCoordinator {
   private readonly lifetime = new AbortController();
   private readonly policy: () => CallPolicy;
   private readonly outcomes: MemoryCallOutcomes | null;
+  /** Every observer and reflector call's start and end, on every path. */
+  readonly trace: MemoryTrace;
 
   /**
    * @param options.policy - Retry and timeout policy for each background
    *   call (default: one attempt, no timeout)
    * @param options.outcomes - Told how each background call ended
+   * @param options.trace - Where call starts and ends are reported
    */
-  constructor(options: { policy?: () => CallPolicy; outcomes?: MemoryCallOutcomes } = {}) {
+  constructor(options: { policy?: () => CallPolicy; outcomes?: MemoryCallOutcomes; trace?: MemoryTrace } = {}) {
     this.policy = options.policy ?? ((): CallPolicy => SINGLE_ATTEMPT);
     this.outcomes = options.outcomes ?? null;
+    this.trace = options.trace ?? new MemoryTrace();
   }
 
   // -------------------------------------------------------------------------
@@ -160,6 +165,12 @@ export class BufferingCoordinator {
     if (this.aborted) return;
 
     const token = this.ledger.begin(endIndex);
+    const span = this.trace.start({
+      operation: 'observe',
+      trigger,
+      range: [endIndex - messages.length, endIndex],
+      messageCount: messages.length,
+    });
     const promise = runObserver(complete, messages, previousObservations, config, {
       policy: this.policy(),
       signal: this.lifetime.signal,
@@ -169,12 +180,19 @@ export class BufferingCoordinator {
 
     promise
       .then((output: ObserverOutput) => {
-        if (this.aborted) return;
+        if (this.aborted) {
+          span.end('cancelled');
+          return;
+        }
         this.outcomes?.succeeded('observe');
         // Invalidated: this call no longer owns the in-flight slot, which
         // may hold a newer call, and its range no longer maps.
-        if (this.inFlightObserver !== flight) return;
+        if (this.inFlightObserver !== flight) {
+          span.end('stale', { output: output.observations });
+          return;
+        }
         this.inFlightObserver = null;
+        span.end('ok', { output: output.observations });
 
         this.ledger.land(token, chunkFromOutput(output, messages));
       })
@@ -183,6 +201,7 @@ export class BufferingCoordinator {
         if (logger) {
           logger.warn(`Observer buffer call failed: ${message}`);
         }
+        span.end(failureOutcome(err), { error: err });
         this.reportFailure('observe', trigger, err);
         if (this.inFlightObserver !== flight) return;
         this.inFlightObserver = null;
@@ -268,6 +287,7 @@ export class BufferingCoordinator {
    * @param config - reflector config
    * @param logger - optional logger for error reporting
    * @param trigger - what started the call, for failure reports
+   * @param log - the log's size and generation, for the trace
    */
   launchReflector(
     complete: CompleteFn,
@@ -275,9 +295,17 @@ export class BufferingCoordinator {
     config: { reflectionThreshold: number; reflectorInstruction?: string },
     logger?: { warn: (msg: string) => void },
     trigger: MemoryCallTrigger = 'buffer',
+    log?: { tokens: number; generation: number },
   ): void {
     if (this.aborted) return;
 
+    const span = this.trace.start({
+      operation: 'reflect',
+      trigger,
+      inputTokens: log?.tokens ?? 0,
+      generation: log?.generation ?? 0,
+      sync: false,
+    });
     const promise = runReflector(complete, observations, config, {
       policy: this.policy(),
       signal: this.lifetime.signal,
@@ -286,10 +314,17 @@ export class BufferingCoordinator {
 
     promise
       .then((output: ReflectorOutput) => {
-        if (this.aborted) return;
+        if (this.aborted) {
+          span.end('cancelled');
+          return;
+        }
         this.outcomes?.succeeded('reflect');
         // Invalidated by a restore or reset: the log it condensed is gone.
-        if (this.inFlightReflector !== promise) return;
+        if (this.inFlightReflector !== promise) {
+          span.end('stale', { output: output.observations });
+          return;
+        }
+        span.end('ok', { output: output.observations });
 
         this.bufferedReflection = {
           observations: output.observations,
@@ -303,6 +338,7 @@ export class BufferingCoordinator {
         if (logger) {
           logger.warn(`Reflector buffer call failed: ${message}`);
         }
+        span.end(failureOutcome(err), { error: err });
         this.reportFailure('reflect', trigger, err);
         if (this.inFlightReflector !== promise) return;
         this.inFlightReflector = null;

@@ -11,6 +11,7 @@
 import type { CompleteFn } from './types.js';
 import type { BufferingCoordinator } from './buffering.js';
 import { MemoryCallError } from './calls.js';
+import { failureOutcome } from './trace.js';
 import type { CallPolicy } from './calls.js';
 import type { MemoryCallTrigger, MemoryHealth } from './health.js';
 import type { ObservationLog } from './log.js';
@@ -69,8 +70,11 @@ export class Reflection {
     const action = buffering.shouldReflect(log.tokenCount, threshold, config.reflectionBufferActivation);
     if (action === 'none') return { status: buffering.isReflectorInFlight() ? 'in-background' : 'not-due' };
 
+    const logInfo = { tokens: log.tokenCount, generation: log.generationCount };
     if (action === 'async') {
-      buffering.launchReflector(completeFn, log.text, this.reflectorConfig(threshold), this.ports.logger() ?? undefined);
+      buffering.launchReflector(
+        completeFn, log.text, this.reflectorConfig(threshold), this.ports.logger() ?? undefined, 'buffer', logInfo,
+      );
       return { status: 'in-background' };
     }
 
@@ -90,7 +94,9 @@ export class Reflection {
     // forbidden: launch (or keep) a background reflector instead.
     if (!allowSync) {
       if (!buffering.isReflectorInFlight()) {
-        buffering.launchReflector(completeFn, log.text, this.reflectorConfig(threshold), this.ports.logger() ?? undefined);
+        buffering.launchReflector(
+          completeFn, log.text, this.reflectorConfig(threshold), this.ports.logger() ?? undefined, 'buffer', logInfo,
+        );
       }
       return { status: 'in-background' };
     }
@@ -98,6 +104,13 @@ export class Reflection {
     // Run while the caller waits. A failed reflection keeps the current
     // log: it is larger than ideal, which costs tokens, not memory.
     const input = log.text;
+    const span = buffering.trace.start({
+      operation: 'reflect',
+      trigger: pass.trigger,
+      inputTokens: logInfo.tokens,
+      generation: logInfo.generation,
+      sync: true,
+    });
     let output: ReflectorOutput;
     try {
       output = await runReflector(completeFn, input, this.reflectorConfig(threshold), {
@@ -106,11 +119,14 @@ export class Reflection {
       });
       this.ports.health.succeeded();
     } catch (err) {
+      span.end(failureOutcome(err), { error: err });
       return { status: 'failed', error: this.recordFailure(pass.trigger, err) };
     }
     if (!log.reflect(input, output.observations)) {
+      span.end('stale', { output: output.observations });
       return { status: 'failed', error: new Error('The log was replaced while the reflector ran') };
     }
+    span.end(isStale?.() ? 'stale' : 'ok', { output: output.observations });
     if (!isStale?.()) this.fire(previousObservations, output.compressionLevel);
     return { status: 'reflected' };
   }

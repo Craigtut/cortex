@@ -1,45 +1,17 @@
-import { afterEach, describe, expect, it } from 'vitest';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
 import { AgentLoop } from '../../../src/agent-loop.js';
 import { CortexAgent } from '../../../src/cortex-agent.js';
 import { ProviderManager } from '../../../src/provider-manager.js';
-import { TOOL_NAMES } from '../../../src/tools/index.js';
-import { inspectorProbe } from '../../../src/inspector/probe.js';
-import { inspectorPaths, writeInspectorConfig, writeInspectorKey } from '../../../src/inspector/key-file.js';
 import type { AnyRecord } from '../../../src/inspector/protocol/records.js';
+import { inspectorProbe } from '../../../src/inspector/probe.js';
 import { ollamaServer } from '../../helpers/ollama.js';
-import { startFakeHub, type FakeHub } from '../../helpers/inspector-hub.js';
+import { attachHub, bareLoopOptions, inspectorHub, useInspectorCleanup } from '../../helpers/inspector-session.js';
 
-const cleanup: Array<() => Promise<void> | void> = [];
-afterEach(async () => {
-  for (const fn of cleanup.splice(0).reverse()) await fn();
-  inspectorProbe.resetForTesting();
-});
-
-async function attachedHub(): Promise<FakeHub> {
-  const paths = inspectorPaths(mkdtempSync(join(tmpdir(), 'cortex-inspector-')));
-  const hub = await startFakeHub(writeInspectorKey(paths));
-  writeInspectorConfig(paths, { port: hub.port });
-  cleanup.push(() => hub.close());
-  inspectorProbe.resetForTesting({ paths, env: {}, appName: 'tap-test', connection: { dialIntervalMs: 20, maxBackoffMs: 40 } });
-  return hub;
-}
-
-async function attach(hub: FakeHub): Promise<void> {
-  await hub.waitFor(() => hub.hello() !== undefined);
-  hub.command('enable');
-  await hub.waitFor(() => inspectorProbe.isAttached);
-}
-
-const loopOptions = {
-  workingDirectory: process.cwd(),
-  initialBasePrompt: 'You are a test agent.',
-  disableTools: Object.values(TOOL_NAMES),
-  enableSubAgentTool: false,
-  enableLoadSkillTool: false,
-};
+const addCleanup = useInspectorCleanup();
+const cleanup = { push: addCleanup };
+const attachedHub = (): ReturnType<typeof inspectorHub> => inspectorHub('tap-test');
+const attach = attachHub;
+const loopOptions = bareLoopOptions;
 
 function byCall(records: AnyRecord[], callId: string): AnyRecord[] {
   return records.filter((r) => (r.data as { callId?: string }).callId === callId);

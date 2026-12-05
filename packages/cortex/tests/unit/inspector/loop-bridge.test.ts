@@ -1,0 +1,120 @@
+import { describe, expect, it, vi } from 'vitest';
+import { Type } from 'typebox';
+import { AgentLoop } from '../../../src/agent-loop.js';
+import { ProviderManager } from '../../../src/provider-manager.js';
+import type { AnyRecord, RecordKind } from '../../../src/inspector/protocol/records.js';
+import { ollamaServer } from '../../helpers/ollama.js';
+import type { FakeHub } from '../../helpers/inspector-hub.js';
+import { attachHub, bareLoopOptions, inspectorHub, useInspectorCleanup } from '../../helpers/inspector-session.js';
+
+const addCleanup = useInspectorCleanup();
+
+const OBSERVER_OUTPUT =
+  '<observations>\n* BRIDGE-OBSERVATION\n</observations>\n\n' +
+  '<current-task>\nt\n</current-task>\n\n<suggested-response>\nr\n</suggested-response>';
+
+async function loopWith(server: ReturnType<typeof ollamaServer>, extra: Record<string, unknown> = {}): Promise<AgentLoop> {
+  const model = await new ProviderManager().createOllamaModel({ modelId: 'test', fetch: server.fetch });
+  const loop = await AgentLoop.create({ model, ...bareLoopOptions, ...extra } as never);
+  addCleanup(() => loop.destroy());
+  return loop;
+}
+
+const ofKind = <K extends RecordKind>(hub: FakeHub, kind: K): Array<Extract<AnyRecord, { kind: K }>> =>
+  hub.records().filter((r): r is Extract<AnyRecord, { kind: K }> => r.kind === kind);
+
+const text = (hub: FakeHub, ref: string | undefined): string => JSON.stringify(hub.blobs.get(ref ?? ''));
+
+describe('loop inspector bridge', () => {
+  it('records a run with its turns and tool calls, scoped to the loop and run', async () => {
+    const hub = await inspectorHub();
+    const server = ollamaServer();
+    const execute = vi.fn(async () => ({ content: [{ type: 'text', text: 'PROBE-RESULT' }] }));
+    const loop = await loopWith(server, {
+      tools: [{ name: 'probe', description: 'Probe', parameters: Type.Object({ target: Type.String() }), execute }],
+    });
+    await loop.prompt('warm up');
+    await attachHub(hub);
+    server.replies.push([{ message: { tool_calls: [{ id: 'call-1', function: { name: 'probe', arguments: { target: 'PROBE-ARG' } } }] }, done: true }]);
+    await loop.prompt('use the probe');
+    await hub.waitFor(() => ofKind(hub, 'loop.run_end').length > 0);
+
+    const [start] = ofKind(hub, 'loop.run_start');
+    const [end] = ofKind(hub, 'loop.run_end');
+    expect(start!.scope).toMatchObject({ loopPath: 'main', runId: start!.data.runId });
+    expect(end!.data).toMatchObject({ runId: start!.data.runId, outcome: 'ok' });
+    expect(ofKind(hub, 'loop.turn_start').map((r) => r.data.turnIndex)).toEqual([0, 1]);
+
+    const [toolStart] = ofKind(hub, 'tool.call_start');
+    const [toolEnd] = ofKind(hub, 'tool.call_end');
+    expect(toolStart!.data).toMatchObject({ toolCallId: 'call-1', toolName: 'probe' });
+    expect(text(hub, toolStart!.data.args)).toContain('PROBE-ARG');
+    expect(toolEnd!.data).toMatchObject({ toolCallId: 'call-1', isError: false });
+    expect(text(hub, toolEnd!.data.result)).toContain('PROBE-RESULT');
+    expect(toolEnd!.scope.runId).toBe(start!.data.runId);
+  });
+
+  it('records a failed run with its classified error', async () => {
+    const hub = await inspectorHub();
+    const server = ollamaServer();
+    const loop = await loopWith(server, { retryPolicy: { maxAttempts: 1 } });
+    // A standalone loop registers on its first model call.
+    await loop.prompt('warm up');
+    await attachHub(hub);
+    server.replies.push(new Response('bad request body', { status: 400 }));
+    await expect(loop.prompt('fail please')).rejects.toThrow();
+    await hub.waitFor(() => ofKind(hub, 'loop.run_end').length > 0 && ofKind(hub, 'error.classified').length > 0);
+    expect(ofKind(hub, 'loop.run_end')[0]!.data.outcome).toBe('error');
+    expect(ofKind(hub, 'error.classified')[0]!.data.message).toContain('bad request');
+  });
+
+  it('records the memory lifecycle of an explicit observation: call, swap, and resulting state', async () => {
+    const hub = await inspectorHub();
+    const server = ollamaServer();
+    const loop = await loopWith(server);
+    await loop.prompt('some work to remember');
+    await attachHub(hub);
+    server.replies.push([{ message: { content: OBSERVER_OUTPUT }, done: true }]);
+    await loop.observeNow();
+    const afterSwap = (): boolean => {
+      const swap = ofKind(hub, 'memory.swap')[0];
+      return swap !== undefined && ofKind(hub, 'memory.state').some((r) => r.seq > swap.seq);
+    };
+    await hub.waitFor(afterSwap);
+
+    const [observerStart] = ofKind(hub, 'memory.observer_start');
+    const [observerEnd] = ofKind(hub, 'memory.observer_end');
+    expect(observerStart!.data).toMatchObject({ trigger: 'observe-now' });
+    expect(observerEnd!.data).toMatchObject({ runId: observerStart!.data.runId, outcome: 'ok' });
+    expect(text(hub, observerEnd!.data.observations)).toContain('BRIDGE-OBSERVATION');
+
+    // The observer's own model call is recorded with its purpose.
+    expect(ofKind(hub, 'llm.request').some((r) => r.data.purpose === 'observer')).toBe(true);
+
+    expect(ofKind(hub, 'memory.swap')[0]!.data).toMatchObject({ trigger: 'observe-now' });
+    const state = ofKind(hub, 'memory.state').at(-1)!;
+    expect(state.scope.loopPath).toBe('main');
+    expect(text(hub, state.data.observations)).toContain('BRIDGE-OBSERVATION');
+    expect(state.data.thresholds.activation).toBeGreaterThan(0);
+    expect(state.data.generation).toBeGreaterThanOrEqual(0);
+  });
+
+  it('sends the loop context and memory as attach snapshots', async () => {
+    const hub = await inspectorHub();
+    const server = ollamaServer();
+    const loop = await loopWith(server, { slots: ['notes'] });
+    loop.getContextManager().setSlot('notes', 'SNAPSHOT-SLOT');
+    loop.getContextManager().setEphemeral('SNAPSHOT-EPHEMERAL');
+    await loop.prompt('register me');
+    await attachHub(hub);
+    await hub.waitFor(() => ofKind(hub, 'state.snapshot').some((r) => r.data.domain === 'context'));
+
+    const snapshots = ofKind(hub, 'state.snapshot').filter((r) => r.scope.loopPath === 'main');
+    const context = snapshots.find((r) => r.data.domain === 'context')!;
+    const data = context.data.data as { slots: Array<{ name: string; content: string }>; ephemeral: string };
+    expect(data.slots.find((s) => s.name === 'notes')).toBeDefined();
+    expect(text(hub, data.slots.find((s) => s.name === 'notes')!.content)).toContain('SNAPSHOT-SLOT');
+    expect(text(hub, data.ephemeral)).toContain('SNAPSHOT-EPHEMERAL');
+    expect(snapshots.some((r) => r.data.domain === 'memory')).toBe(true);
+  });
+});

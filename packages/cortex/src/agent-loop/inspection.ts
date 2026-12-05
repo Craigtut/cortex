@@ -9,7 +9,7 @@
  * attached; see docs/inspector/architecture.md.
  */
 
-import { inspectorProbe, type AgentHandle } from '../inspector/probe.js';
+import { inspectorProbe, type AgentHandle, type SnapshotProvider } from '../inspector/probe.js';
 import type { InspectScope } from '../inspector/scope.js';
 import type { CallPurpose, LoopRole } from '../inspector/protocol/records.js';
 import type { InspectorConfig } from '../types.js';
@@ -27,8 +27,14 @@ export class LoopInspection {
   private agent: AgentHandle | null = null;
   private ownsAgent = false;
   private disposed = false;
+  private snapshot: SnapshotProvider | null = null;
 
   constructor(private readonly ports: LoopInspectionPorts) {}
+
+  /** The loop's own snapshot parts (context, memory), reported on attach. */
+  setSnapshotProvider(provider: SnapshotProvider): void {
+    this.snapshot = provider;
+  }
 
   /** Join `agent` with `role`. Replaces a standalone registration if one was made. */
   adopt(agent: AgentHandle, role: LoopRole, parentLoopPath?: string): void {
@@ -44,7 +50,13 @@ export class LoopInspection {
       ...(model.provider ? { provider: model.provider } : {}),
       ...(model.contextWindow ? { contextWindow: model.contextWindow } : {}),
       ...(parentLoopPath ? { parentLoopPath } : {}),
-    });
+    }, (domains) => this.snapshot?.(domains) ?? []);
+  }
+
+  /** The record scope for this loop's non-call records. */
+  recordScope(): { agentId: string | null; loopPath: string; runId?: string } {
+    const runId = this.ports.currentRunId();
+    return { agentId: this.handle()?.agentId ?? null, loopPath: this.ports.loopPath, ...(runId ? { runId } : {}) };
   }
 
   /** The agent this loop belongs to, registering standalone if nobody adopted it. */
