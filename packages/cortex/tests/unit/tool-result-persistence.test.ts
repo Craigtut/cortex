@@ -131,6 +131,44 @@ describe('applyResultPersistence', () => {
   });
 });
 
+describe('persistence reporting', () => {
+  const reported = () => {
+    const infos: unknown[] = [];
+    return { infos, onPersistence: (info: unknown) => infos.push(info) };
+  };
+
+  it('reports each mode with sizes, and nothing for a result under the threshold', async () => {
+    const quiet = reported();
+    await applyResultPersistence(SMALL_CONTENT, { toolName: 'Grep', toolCallId: 'c0', onPersistence: quiet.onPersistence });
+    expect(quiet.infos).toEqual([]);
+
+    const bookend = reported();
+    const kept = await applyResultPersistence(LARGE_CONTENT, { toolName: 'Grep', toolCallId: 'c1', onPersistence: bookend.onPersistence });
+    expect(bookend.infos).toEqual([{ toolName: 'Grep', toolCallId: 'c1', mode: 'bookended', originalSize: LARGE_CONTENT.length, keptSize: kept.length }]);
+
+    const persisted = reported();
+    await applyResultPersistence(LARGE_CONTENT, {
+      toolName: 'Grep', toolCallId: 'c2', onPersistence: persisted.onPersistence,
+      persistResult: vi.fn<PersistResultFn>().mockResolvedValue('/tmp/r.txt'),
+    });
+    expect(persisted.infos).toEqual([expect.objectContaining({ mode: 'persisted', toolCallId: 'c2' })]);
+
+    const failed = reported();
+    await applyResultPersistence(LARGE_CONTENT, {
+      toolName: 'Grep', toolCallId: 'c3', onPersistence: failed.onPersistence,
+      persistResult: vi.fn<PersistResultFn>().mockRejectedValue(new Error('disk full')),
+    });
+    expect(failed.infos).toEqual([expect.objectContaining({ mode: 'persist_failed' })]);
+  });
+
+  it('a throwing reporter never changes the result', async () => {
+    const out = await applyResultPersistence(LARGE_CONTENT, {
+      toolName: 'Grep', toolCallId: 'c1', onPersistence: () => { throw new Error('bad'); },
+    });
+    expect(out).toContain('[Result truncated:');
+  });
+});
+
 describe('module exports', () => {
   it('exports the expected constants', () => {
     expect(MAX_RESULT_TOKENS).toBe(25_000);

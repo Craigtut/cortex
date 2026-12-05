@@ -112,12 +112,12 @@ interface InspectScope {
 | Duplex | `facade/inspector-registration.ts`: `subscribeLog` and the `duplex` snapshot (log replay plus router state); the `DeliveryScheduler` trace port, wired in `duplex/session-parts.ts` | `duplex.log_entry`, `duplex.delivery_decision` |
 | Safety | the Bash tool's `onSafetyCheck` and `onSandboxDenial` hooks, wired in loop assembly; `runSafetyChecks` names the blocking layer | `safety.bash`, `safety.sandbox` |
 | Permissions | `createBeforeToolCall` in `agent-loop/permissions.ts` (via `PermissionHost.recordPermission`) and the `PendingAskRegistry` lifecycle callback | `permission.*` |
-| Tools | `tool-result-persistence.ts`; deferred tool load in `tool-registry.ts` | `tool.persisted`, `tool.deferred_loaded` |
-| Sub-agents | `sub-agent-spawner.ts`, `SubAgentManager` | `subagent.*` |
+| Tools | `processToolResult`'s `onPersistence` (via `ToolRegistryPorts.onResultPersistence`); ToolSearch's `onAfterDiscovery` names | `tool.persisted`, `tool.deferred_loaded` |
+| Sub-agents | the loop bridge, on the spawner's spawned, completed and failed lists and the dead-letter store | `subagent.*` |
 | Errors | `onError`, retry handlers | `error.classified`, `retry.*` |
-| Budget | `BudgetGuard`, `aggregate-budget.ts` | `budget.*` |
-| MCP | `mcp-client.ts` listener arrays plus new connect and disconnect transitions | `mcp.*` |
-| Skills | skill registry change listener, skill load | `skill.*` |
+| Budget | the loop's `budget` snapshot domain | (snapshot) |
+| MCP | the loop's `mcp` snapshot domain (connection states, tools per server) | (snapshot) |
+| Skills | the loop's `skills` snapshot domain; loaded instructions are the `skills` injection segment | (snapshot) |
 | Logs | `inspector/logger-tap.ts` wraps each loop's and the facade's `CortexLogger` (lines are captured even when the consumer set no logger) | `log.line` |
 
 Rules for every point:

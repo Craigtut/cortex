@@ -57,8 +57,8 @@ Fields listed are the important ones. Exact types are in the protocol module.
 | `tool.call_start` | `toolCallId, toolName, args (BlobRef), callId (the LLM call that requested it)` |
 | `tool.call_update` | `toolCallId, partial?` |
 | `tool.call_end` | `toolCallId, result (BlobRef), isError, durationMs` |
-| `tool.persisted` | `toolCallId, mode ('persisted' \| 'bookended' \| 'persist_failed'), originalSize, keptSize` |
-| `tool.deferred_loaded` | `toolNames, newToolsHash` |
+| `tool.persisted` | `toolCallId, toolName, mode ('persisted' \| 'bookended' \| 'persist_failed'), originalSize, keptSize` (characters). An oversized result part at the tool boundary |
+| `tool.deferred_loaded` | `toolNames`. ToolSearch loaded deferred tools; the next request's tool list changes, which breaks the cache |
 
 ### LLM calls
 
@@ -138,18 +138,19 @@ The talker's headline is the `headline` segment of its `context.manifest`. A dis
 | `permission.decision` | `toolCallId?, toolName, decision ('allow' \| 'deny'), decidedBy ('sandbox' \| 'hook' \| 'auto'), reason?, askId?, waitMs?`. `hook` is the consumer's `resolvePermission` (in duplex, the permission broker); `auto` covers exempt tools and aborted runs. No record without a gate (no resolver and no sandbox check) |
 | `permission.ask` | `askId, kind (the permission name), state ('opened' \| 'voiced' \| 'settled')`. How it was answered is the `permission.decision` with the same `askId`. Network asks the duplex broker raises outside the tool gate are not yet recorded |
 
-### Sub-agents, errors, budget, MCP, skills, logs
+### Sub-agents, errors, logs
 
 | Kind | Data |
 |---|---|
-| `subagent.spawned` / `.completed` / `.failed` / `.dead_lettered` | `taskId, loopPath, tier, model, result?` |
-| `error.classified` | `category, message, retryable, callId?` |
+| `subagent.spawned` | `taskId, loopPath (the child's), background, instructions (BlobRef)`. Emitted in the parent's scope; the child's own records carry its loop path |
+| `subagent.completed` | `taskId, loopPath, status, result (BlobRef)` |
+| `subagent.failed` | `taskId, loopPath, error` |
+| `subagent.dead_lettered` | `taskId, kind ('subagent' \| 'bash' \| 'wake_delivery' \| 'silent_delivery'), reason`. Background work whose result could not be delivered |
+| `error.classified` | `category, message` |
 | `retry.scheduled` / `.succeeded` / `.exhausted` | `attempt, delayMs?, category` |
-| `budget.state` / `budget.breach` | `tokensUsed, costUsed, limits` |
-| `mcp.connection` | `server, state ('connecting' \| 'connected' \| 'failed' \| 'closed'), error?` |
-| `mcp.tools_changed` | `server, toolNames` |
-| `skill.loaded` / `skill.unloaded` | `name, tokens` |
 | `log.line` | `level, message, data?` |
+
+Budget, MCP connections and available skills are snapshot domains (`budget`, `mcp`, `skills`), sent on attach and on a `snapshot` command; they have no live records yet. Loaded skill instructions appear in requests as the `skills` stable injection segment.
 
 ### Snapshots
 

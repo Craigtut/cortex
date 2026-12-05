@@ -180,14 +180,16 @@ export interface RecordDataMap {
   'tool.call_start': { toolCallId: string; toolName: string; args: BlobRef; callId?: string };
   'tool.call_update': { toolCallId: string; partial?: BlobRef };
   'tool.call_end': { toolCallId: string; toolName: string; result: BlobRef; isError: boolean; durationMs?: number };
+  /** An oversized result part was persisted to disk or bookended; sizes in characters. */
   'tool.persisted': {
-    toolCallId?: string;
+    toolCallId: string;
     toolName: string;
     mode: 'persisted' | 'bookended' | 'persist_failed';
     originalSize: number;
     keptSize: number;
   };
-  'tool.deferred_loaded': { toolNames: string[]; toolsHash: BlobRef };
+  /** ToolSearch loaded these deferred tools; the next request's tool list changes (a cache break). */
+  'tool.deferred_loaded': { toolNames: string[] };
 
   // LLM calls
   'llm.request': {
@@ -328,21 +330,17 @@ export interface RecordDataMap {
     state: 'opened' | 'voiced' | 'settled';
   };
 
-  // Sub-agents, errors, budget, MCP, skills, logs
-  'subagent.spawned': { taskId: string; loopPath: string; tier?: string; modelId?: string };
-  'subagent.completed': { taskId: string; loopPath: string; result?: BlobRef };
+  // Sub-agents, errors, logs. Budget, MCP and skills are snapshot domains.
+  /** Emitted by the parent loop; the child's own records carry `loopPath`. */
+  'subagent.spawned': { taskId: string; loopPath: string; background: boolean; instructions: BlobRef };
+  'subagent.completed': { taskId: string; loopPath: string; status: string; result: BlobRef };
   'subagent.failed': { taskId: string; loopPath: string; error: string };
-  'subagent.dead_lettered': { taskId: string; reason?: string };
-  'error.classified': { category: string; message: string; retryable?: boolean; callId?: string };
+  /** Background work whose result could not be delivered. */
+  'subagent.dead_lettered': { taskId: string; kind: string; reason: string };
+  'error.classified': { category: string; message: string };
   'retry.scheduled': { attempt: number; delayMs: number; category?: string };
   'retry.succeeded': { attempt: number };
   'retry.exhausted': { attempts: number; category?: string };
-  'budget.state': { tokensUsed: number; costUsed: number; limits: Record<string, number | undefined> };
-  'budget.breach': { reason: string };
-  'mcp.connection': { server: string; state: 'connecting' | 'connected' | 'failed' | 'closed'; error?: string };
-  'mcp.tools_changed': { server: string; toolNames: string[] };
-  'skill.loaded': { name: string; tokens?: number };
-  'skill.unloaded': { name: string };
   'log.line': { level: 'debug' | 'info' | 'warn' | 'error'; message: string; data?: unknown };
 
   // Snapshots

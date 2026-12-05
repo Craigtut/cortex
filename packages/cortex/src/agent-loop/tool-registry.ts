@@ -7,7 +7,7 @@
  */
 
 import type { ContextManager } from '../context-manager.js';
-import { processToolResult } from '../tool-result-persistence.js';
+import { processToolResult, type ResultPersistenceInfo } from '../tool-result-persistence.js';
 import { assertValidCortexTool } from '../tool-contract.js';
 import type { CortexTool } from '../tool-contract.js';
 import { toolCallSubject } from '../tools/tool-call-subject.js';
@@ -36,6 +36,8 @@ export interface ToolRegistryPorts {
   slots: Pick<ContextManager, 'getSlot' | 'setSlot'>;
   logger: CortexLogger;
   loopPath: string;
+  /** Told when an oversized result was persisted or bookended (observability). */
+  onResultPersistence?(info: ResultPersistenceInfo): void;
 }
 
 /** The microcompaction settings persistence is shared with. */
@@ -142,6 +144,7 @@ export class ToolRegistry {
       persistResult: this.persistResult,
       toolCategories: this.toolCategories,
       thresholds: this.thresholds,
+      ...(this.ports.onResultPersistence ? { onPersistence: (info: ResultPersistenceInfo) => this.ports.onResultPersistence!(info) } : {}),
     });
   }
 

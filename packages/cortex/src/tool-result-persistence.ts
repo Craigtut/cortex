@@ -76,9 +76,21 @@ export function resolveThreshold(
 // API
 // ---------------------------------------------------------------------------
 
+/** What happened to one oversized result part. */
+export interface ResultPersistenceInfo {
+  toolName: string;
+  toolCallId: string;
+  mode: 'persisted' | 'bookended' | 'persist_failed';
+  /** Characters before and after. */
+  originalSize: number;
+  keptSize: number;
+}
+
 export interface ApplyPersistenceOptions {
   toolName: string;
   toolCallId: string;
+  /** Told when a part was persisted or bookended. Never allowed to throw into the result. */
+  onPersistence?: ((info: ResultPersistenceInfo) => void) | undefined;
   persistResult?: PersistResultFn | undefined;
   toolCategories?: Record<string, ToolCategory> | undefined;
   /** Consumer-provided per-tool threshold overrides (in tokens). */
@@ -95,6 +107,22 @@ export interface ProcessResultOptions {
   persistResult?: PersistResultFn | undefined;
   toolCategories?: Record<string, ToolCategory> | undefined;
   thresholds?: Record<string, number> | undefined;
+  onPersistence?: ((info: ResultPersistenceInfo) => void) | undefined;
+}
+
+function report(options: ApplyPersistenceOptions, mode: ResultPersistenceInfo['mode'], original: string, kept: string): string {
+  try {
+    options.onPersistence?.({
+      toolName: options.toolName,
+      toolCallId: options.toolCallId,
+      mode,
+      originalSize: original.length,
+      keptSize: kept.length,
+    });
+  } catch {
+    // Observability never changes the result.
+  }
+  return kept;
 }
 
 /**
@@ -117,6 +145,7 @@ export async function applyResultPersistence(
   if (tokens <= threshold) return content;
 
   const bookended = applyBookend(content, BOOKEND_CHARS, BOOKEND_CHARS, tokens);
+  let persistFailed = false;
 
   if (options.persistResult) {
     const category = getToolCategory(options.toolName, options.toolCategories) ?? 'ephemeral';
@@ -126,23 +155,24 @@ export async function applyResultPersistence(
         toolCallId: options.toolCallId,
         category,
       });
-      return [
+      return report(options, 'persisted', content, [
         `[Result persisted: ${path} (${content.length.toLocaleString()} chars, ~${tokens.toLocaleString()} tokens)]`,
         '',
         bookended,
         '',
         'Use the Read tool with offset/limit to examine specific sections.',
-      ].join('\n');
+      ].join('\n'));
     } catch {
       // Persist failed; fall through to bookend-only path below.
+      persistFailed = true;
     }
   }
 
-  return [
+  return report(options, persistFailed ? 'persist_failed' : 'bookended', content, [
     `[Result truncated: ~${tokens.toLocaleString()} tokens exceeded ${threshold.toLocaleString()} token limit]`,
     '',
     bookended,
-  ].join('\n');
+  ].join('\n'));
 }
 
 /**
@@ -182,6 +212,7 @@ export async function processToolResult(
           persistResult: options.persistResult,
           toolCategories: options.toolCategories,
           thresholds: options.thresholds,
+          onPersistence: options.onPersistence,
         });
         if (processed !== text) {
           modified = true;

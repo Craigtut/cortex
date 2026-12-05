@@ -17,8 +17,12 @@ import { payloadOf } from '../event-payloads.js';
 import { inspectorProbe } from '../inspector/probe.js';
 import type { SnapshotPart } from '../inspector/probe.js';
 import type { BlobFn } from '../inspector/recorder.js';
-import type { RecordDataMap } from '../inspector/protocol/records.js';
+import type { RecordDataMap, SnapshotDomain } from '../inspector/protocol/records.js';
 import type { ClassifiedError, LoopOriginContext } from '../types.js';
+import type { McpClientManager } from '../mcp-client.js';
+import type { SkillRegistry } from '../skill-registry.js';
+import type { BudgetGuard } from '../budget-guard.js';
+import type { DeadLetteredBackgroundResult } from '../types.js';
 import type { HandlerList } from './handler-list.js';
 import type { LoopInspection } from './inspection.js';
 import type { TurnRunner } from './turn-runner.js';
@@ -33,6 +37,15 @@ export interface InspectorBridgePorts {
   /** The context slots by name, for the context snapshot. */
   slots(): ReadonlyArray<{ name: string; content: string }>;
   ephemeral(): string | null;
+  subAgents: {
+    spawnedHandlers: HandlerList<[taskId: string, instructions: string, background: boolean]>;
+    completedHandlers: HandlerList<[taskId: string, result: string, status: string, usage: unknown]>;
+    failedHandlers: HandlerList<[taskId: string, error: string]>;
+  };
+  deadLetters: HandlerList<[result: DeadLetteredBackgroundResult]>;
+  budget: Pick<BudgetGuard, 'getTurnCount' | 'getTotalCost' | 'getMaxTurns' | 'getMaxCost' | 'isBreached'>;
+  mcp(): Pick<McpClientManager, 'getConnectionStates' | 'getServerToolNames'>;
+  skills: Pick<SkillRegistry, 'getAll'>;
 }
 
 /** Wire the bridge; returns the unsubscribe for everything it registered. */
@@ -77,6 +90,29 @@ export function wireInspectorBridge(ports: InspectorBridgePorts): () => void {
     if (!inspectorProbe.active) return;
     emit('retry.exhausted', { attempts: info.attempts, category: info.category });
   });
+  const childPath = (taskId: string): string => `${inspection.recordScope().loopPath}/${taskId}`;
+  ports.subAgents.spawnedHandlers.add((taskId, instructions, background) => {
+    if (!inspectorProbe.active) return;
+    emit('subagent.spawned', (blob) => ({
+      taskId,
+      loopPath: childPath(taskId),
+      background,
+      instructions: blob({ text: instructions }),
+    }));
+  });
+  ports.subAgents.completedHandlers.add((taskId, result, status) => {
+    if (!inspectorProbe.active) return;
+    emit('subagent.completed', (blob) => ({ taskId, loopPath: childPath(taskId), status, result: blob({ text: result }) }));
+  });
+  ports.subAgents.failedHandlers.add((taskId, error) => {
+    if (!inspectorProbe.active) return;
+    emit('subagent.failed', { taskId, loopPath: childPath(taskId), error });
+  });
+  ports.deadLetters.add((result) => {
+    if (!inspectorProbe.active) return;
+    emit('subagent.dead_lettered', { taskId: result.taskId, kind: result.kind, reason: result.lastError });
+  });
+
   ports.errorHandlers.add((error) => {
     if (!inspectorProbe.active) return;
     emit('error.classified', { category: error.category, message: error.originalMessage });
@@ -265,7 +301,48 @@ export function wireInspectorBridge(ports: InspectorBridgePorts): () => void {
 
   inspection.setSnapshotProvider((domains) => {
     const parts: SnapshotPart[] = [];
-    const wants = (domain: 'memory' | 'context') => !domains || domains.includes(domain);
+    const wants = (domain: SnapshotDomain) => !domains || domains.includes(domain);
+    if (wants('skills')) {
+      parts.push({
+        domain: 'skills',
+        build: () => ({
+          available: ports.skills.getAll().map((skill) => ({
+            name: skill.name,
+            description: skill.description,
+            source: skill.source,
+            modelInvocable: skill.modelInvocable,
+          })),
+        }),
+      });
+    }
+    if (wants('mcp')) {
+      parts.push({
+        domain: 'mcp',
+        build: () => {
+          const mcp = ports.mcp();
+          return {
+            servers: mcp.getConnectionStates().map((state) => ({
+              serverName: state.serverName,
+              connected: state.connected,
+              reconnectAttempts: state.reconnectAttempts,
+              tools: mcp.getServerToolNames(state.serverName),
+            })),
+          };
+        },
+      });
+    }
+    if (wants('budget')) {
+      parts.push({
+        domain: 'budget',
+        build: () => ({
+          turns: ports.budget.getTurnCount(),
+          costUsd: ports.budget.getTotalCost(),
+          maxTurns: ports.budget.getMaxTurns(),
+          maxCostUsd: ports.budget.getMaxCost(),
+          breached: ports.budget.isBreached(),
+        }),
+      });
+    }
     if (wants('memory')) parts.push({ domain: 'memory', build: memoryState });
     if (wants('context')) {
       parts.push({

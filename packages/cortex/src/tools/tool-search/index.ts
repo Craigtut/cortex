@@ -71,7 +71,8 @@ export interface ToolSearchToolConfig {
    * its tools array (so the newly discovered tools appear in the next API
    * call) and update the `_available_tools` slot.
    */
-  onAfterDiscovery: () => void;
+  /** Called with the names this search newly loaded, when there are any. */
+  onAfterDiscovery: (newlyDiscovered: readonly string[]) => void;
 }
 
 export function createToolSearchTool(
@@ -104,7 +105,7 @@ export function createToolSearchTool(
 
       // Only trigger downstream refresh when something actually changed.
       if (result.newlyDiscovered.length > 0) {
-        config.onAfterDiscovery();
+        config.onAfterDiscovery(result.newlyDiscovered);
       }
 
       const text = formatResultText(params.query, result, alreadyAvailable, totalDeferred);

@@ -116,6 +116,32 @@ describe('loop inspector bridge', () => {
     expect(text(hub, data.slots.find((s) => s.name === 'notes')!.content)).toContain('SNAPSHOT-SLOT');
     expect(text(hub, data.ephemeral)).toContain('SNAPSHOT-EPHEMERAL');
     expect(snapshots.some((r) => r.data.domain === 'memory')).toBe(true);
+    const budget = snapshots.find((r) => r.data.domain === 'budget')!.data.data as { turns: number; breached: boolean };
+    expect(budget).toMatchObject({ breached: false });
+    expect(budget.turns).toBeGreaterThan(0);
+    expect(snapshots.find((r) => r.data.domain === 'mcp')!.data.data).toEqual({ servers: [] });
+    expect(snapshots.some((r) => r.data.domain === 'skills')).toBe(true);
+  });
+
+  it('records a sub-agent from spawn to completion, with the child under its own loop path', async () => {
+    const hub = await inspectorHub();
+    const server = ollamaServer();
+    const loop = await loopWith(server);
+    await loop.prompt('warm up');
+    await attachHub(hub);
+    server.replies.push([{ message: { content: 'CHILD-RESULT' }, done: true }]);
+    const { taskId } = await loop.spawnBackgroundSubAgent({ instructions: 'CHILD-INSTRUCTIONS' });
+    await hub.waitFor(() => ofKind(hub, 'subagent.completed').length > 0);
+
+    const spawned = ofKind(hub, 'subagent.spawned')[0]!;
+    expect(spawned.data).toMatchObject({ taskId, loopPath: `main/${taskId}`, background: true });
+    expect(spawned.scope.loopPath).toBe('main');
+    expect(text(hub, spawned.data.instructions)).toContain('CHILD-INSTRUCTIONS');
+    const completed = ofKind(hub, 'subagent.completed')[0]!;
+    expect(text(hub, completed.data.result)).toContain('CHILD-RESULT');
+    // The child's own call is attributed to its loop.
+    expect(ofKind(hub, 'llm.request').some((r) => r.scope.loopPath === `main/${taskId}`)).toBe(true);
+    expect(ofKind(hub, 'loop.created').some((r) => r.data.loopPath === `main/${taskId}` && r.data.role === 'subagent')).toBe(true);
   });
 });
 

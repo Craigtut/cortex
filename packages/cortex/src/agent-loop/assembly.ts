@@ -236,6 +236,8 @@ export function assembleLoop(params: {
     },
     logger,
     loopPath,
+    // The inspection is built below; results only arrive once the loop runs.
+    onResultPersistence: (info) => inspection.emit('tool.persisted', info),
   });
   const finalizer = new ToolResultFinalizer({
     workingTagsEnabled: () => host.workingTagsEnabled(),
@@ -324,7 +326,15 @@ export function assembleLoop(params: {
       escalatable: denial.escalatable,
     }),
     ...(tools.deferredEnabled
-      ? { deferred: { registry: tools.deferredRegistry, onAfterDiscovery: () => host.refreshTools() } }
+      ? {
+        deferred: {
+          registry: tools.deferredRegistry,
+          onAfterDiscovery: (names) => {
+            host.refreshTools();
+            inspection.emit('tool.deferred_loaded', { toolNames: [...names] });
+          },
+        },
+      }
       : {}),
   }, new Set(config.disableTools ?? []));
   tools.register([...builtinTools, ...(params.tools ?? [])]);
@@ -529,6 +539,11 @@ export function assembleLoop(params: {
     contextWindow: () => models.primary.contextWindow,
     slots: () => contextManager.slots.map((name) => ({ name, content: contextManager.getSlot(name) ?? '' })),
     ephemeral: () => contextManager.getEphemeral(),
+    subAgents,
+    deadLetters: deadLetters.handlers,
+    budget: budgetGuard,
+    mcp: () => mcp.manager,
+    skills: skills.registry,
   }));
 
   parts = {

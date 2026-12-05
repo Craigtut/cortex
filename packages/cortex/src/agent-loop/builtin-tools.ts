@@ -52,7 +52,7 @@ export interface BuiltinToolDeps {
   /** A sandboxed Bash failure attributed to the sandbox, for observability. */
   onSandboxDenial?(info: { toolCallId?: string; denial: SandboxDenial }): void;
   /** Present when deferred tool loading is on: ToolSearch loads from it. */
-  deferred?: { registry: DeferredToolRegistry; onAfterDiscovery(): void };
+  deferred?: { registry: DeferredToolRegistry; onAfterDiscovery(newlyDiscovered: readonly string[]): void };
 }
 
 export function createBuiltinTools(deps: BuiltinToolDeps, disabled: ReadonlySet<string>): RegisteredTool[] {
@@ -131,7 +131,7 @@ export function createBuiltinTools(deps: BuiltinToolDeps, disabled: ReadonlySet<
   if (deps.deferred) {
     tools.push(createToolSearchTool({
       registry: deps.deferred.registry,
-      onAfterDiscovery: () => deps.deferred!.onAfterDiscovery(),
+      onAfterDiscovery: (names) => deps.deferred!.onAfterDiscovery(names),
     }) as RegisteredTool);
   }
 

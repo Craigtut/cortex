@@ -249,13 +249,13 @@ describe('createToolSearchTool', () => {
   it('triggers onAfterDiscovery when at least one new tool is loaded', async () => {
     const registry = new DeferredToolRegistry();
     registry.setDeferredPool([makeTool('a'), makeTool('b')]);
-    let calls = 0;
+    const calls: Array<readonly string[]> = [];
     const tool = createToolSearchTool({
       registry,
-      onAfterDiscovery: () => { calls++; },
+      onAfterDiscovery: (names) => { calls.push(names); },
     });
     await tool.execute({ query: 'select:a' });
-    expect(calls).toBe(1);
+    expect(calls).toEqual([['a']]);
   });
 
   it('does NOT trigger onAfterDiscovery when nothing new is loaded', async () => {
