@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Container, Text, type Loader, type TUI } from '@earendil-works/pi-tui';
-import { openAuthBrowser, showBrowserAuthorization } from '../../src/providers/browser-auth.js';
+import { showBrowserAuthorization } from '../../src/providers/browser-auth.js';
+import { openExternalUrl as openAuthBrowser } from '../../src/terminal/open-url.js';
 
 const { execFile } = vi.hoisted(() => ({ execFile: vi.fn() }));
 vi.mock('node:child_process', () => ({ execFile }));
