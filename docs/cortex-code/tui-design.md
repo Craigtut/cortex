@@ -1,6 +1,6 @@
 # Cortex Code: TUI Design
 
-This document defines the visual design, layout, and interaction patterns for the Cortex Code terminal interface. All designs are built within pi-tui's capabilities: vertical line-based rendering, ANSI truecolor styling, overlay-based dialogs, and keyboard-only interaction (no mouse).
+This document defines the visual design, layout, and interaction patterns for the Cortex Code terminal interface. All designs are built within pi-tui's capabilities: line-based components, vertical and horizontal stacks, ANSI truecolor styling, overlay-based dialogs, and (in fullscreen) mouse input.
 
 ## Brand
 
@@ -15,53 +15,40 @@ The overall aesthetic is dark terminal with neon teal accents. Clean, minimal, s
 
 ## Screen Layout
 
-pi-tui uses a vertical stacking model. Components render top-to-bottom as line arrays. The layout is structured as a vertical stack of containers:
+Cortex Code has two display modes. Fullscreen is the default; `/settings` switches between them live, `--fullscreen` / `--inline` pick one for a session, and the `display` key in `~/.cortex/config.json` holds the saved default.
+
+- **Fullscreen** (pi-tui `TuiAltScreen`): the alternate screen. The transcript fills the window and scrolls inside Cortex Code; the dock (activity, spinner, prompt, editor, footer) is pinned beneath it. Mouse wheel and trackpad scroll, the scrollbar can be dragged, text selection copies to the clipboard, links open on click, and tool rows expand on click. On exit the transcript is printed to the main screen, so the conversation stays in the terminal's scrollback.
+- **Inline** (pi-tui `TuiMainScreen`): the main screen. Everything flows into the terminal's own scrollback, and the terminal owns scrolling, selection and search.
 
 ```
-┌──────────────────────────────────────────────────────────────────┐
-│                                                                  │
-│   ██████╗ ██████╗ ██████╗ ████████╗███████╗██╗  ██╗             │
-│  ██╔════╝██╔═══██╗██╔══██╗╚══██╔══╝██╔════╝╚██╗██╔╝            │
-│  ██║     ██║   ██║██████╔╝   ██║   █████╗   ╚███╔╝             │
-│  ██║     ██║   ██║██╔══██╗   ██║   ██╔══╝   ██╔██╗             │
-│  ╚██████╗╚██████╔╝██║  ██║   ██║   ███████╗██╔╝ ██╗            │
-│   ╚═════╝ ╚═════╝ ╚═╝  ╚═╝   ╚═╝   ╚══════╝╚═╝  ╚═╝            │
-│                                                    code          │
-│  v0.1.0                                                          │
-│  Project: cortex                                                 │
-│  Branch: main                                                    │
-│  /help for commands                                              │
-│                                                                  │
-│  ─────────────────────────────────────────────────────────────── │
-│                                                                  │
-│  Ready for new conversation                                      │
-│                                                                  │
-│                                                                  │
-│                                                                  │
-│                                                                  │
-│                                                                  │
-│                                                                  │
-│  ─────────────────────────────────────────────────────────────── │
-│  > _                                                             │
-│                                                                  │
-│  ─────────────────────────────────────────────────────────────── │
-│  build │ anthropic/claude-sonnet-4-6    12.4k/200k tokens   main │
-└──────────────────────────────────────────────────────────────────┘
+fullscreen                                   inline
+┌──────────────────────────────────────┐     (terminal scrollback)
+│ banner                               │     banner
+│ ...                                  │     ...
+│ transcript (scrolls)              ┃  │     transcript
+│ ...                               ┃  │     activity
+│                 ↓ Jump to latest     │     spinner
+├──────────────────────────────────────┤     prompt
+│ activity / spinner / prompt          │     editor
+│ editor                               │     footer
+│ footer                               │
+└──────────────────────────────────────┘
 ```
 
-### Container Stack (top to bottom)
+### Regions
 
-| Container | Content | Scrolls? |
-|-----------|---------|----------|
-| `headerContainer` | ASCII banner, version, project info, branch | No (rendered once on startup) |
-| `borderTop` | Horizontal rule separator | No |
-| `chatContainer` | Conversation transcript (messages, tool calls, results) | Yes (main scrollable area) |
-| `borderMid` | Horizontal rule separator | No |
-| `editorContainer` | Multi-line text input (pi-tui Editor) | No (fixed position) |
-| `borderBottom` | Horizontal rule separator | No |
-| `footerContainer` | Status bar (mode, model, tokens, branch) | No (always visible) |
+Both modes mount the same component instances; only their placement differs. No component knows which mode it is in. `src/tui/screen/chat-layout.ts` is the one place that decides placement, and `src/tui/screen/tui-host.ts` owns the live screen and switching.
 
-The footer "sticks" to the bottom because it is the last child in the vertical stack. Content in `chatContainer` grows upward and scrolls naturally.
+| Region | Content | Fullscreen | Inline |
+|--------|---------|------------|--------|
+| `transcript` (`chatContainer`) | Banner, messages, tool rows, notifications | Scrolls in a `ScrollView` that follows new output | First in the stack |
+| `activity` | Running sub-agents, connection retry line | Pinned dock | After the transcript |
+| `status` | Working spinner | Pinned dock | After activity |
+| `prompt` | The active permission or network prompt | Pinned dock, so it stays visible while scrolled | Just above the editor |
+| `editor` | Multi-line input (pi-tui Editor) | Pinned dock, keeps at least 3 rows | After the prompt |
+| `footer` | Status bar (effort, sandbox, model, tokens) | Pinned dock | Last |
+
+On a short terminal the dock regions above the editor give up rows first.
 
 ## Header (Startup Banner)
 
@@ -201,7 +188,7 @@ Collapses to a summary. Expandable for the full tree.
 
 ## Permission Prompts
 
-Rendered inline in the transcript, appended after the last message. Uses a top-border box with clear visual hierarchy: the tool name is a header, the specific action is visually distinct below it.
+Rendered in the prompt region directly above the editor. Uses a top-border box with clear visual hierarchy: the tool name is a header, the specific action is visually distinct below it.
 
 ### Bash Tool
 
@@ -269,7 +256,7 @@ The user can always edit the pattern. The suggestions are just sensible defaults
 
 ### Prompt Behavior
 
-- The prompt sits inside the scrollable transcript, so the user can scroll up to see context while deciding
+- The prompt sits in the dock, not the transcript: in fullscreen the user can scroll the transcript for context while the prompt stays in view
 - Escape dismisses the prompt and denies the action (same as selecting Deny)
 - Only one permission prompt is active at a time (queued)
 
@@ -474,7 +461,13 @@ Muted warning. The session continues without those tools. The agent is informed 
 | Enter | Overlay | Select option |
 | Up | Empty editor | Recall previous message |
 | Ctrl+C | Anywhere | Interrupt current operation |
-| Ctrl+L | Anywhere | Clear screen (re-render) |
+| Ctrl+E | Editor | Expand or collapse the latest tool row (fullscreen: click a row) |
+| Ctrl+Shift+E | Editor | Expand or collapse all tool rows |
+| PageUp/PageDown | Fullscreen | Scroll the transcript one page |
+| Ctrl+Home/Ctrl+End | Fullscreen | Jump to the top or the latest output |
+| Ctrl+Up/Ctrl+Down | Fullscreen | Jump to the previous or next prompt |
+| Ctrl+Shift+F | Fullscreen | Search the transcript (Enter/Shift+Enter between matches, Esc closes) |
+| Mouse wheel / drag | Fullscreen | Scroll; drag selects and copies text |
 
 ## Theming
 
@@ -744,11 +737,10 @@ Arrow-key navigation, Enter to confirm. If the user picks "Run /compact first," 
 
 These constraints shape the design:
 
-- **Vertical-only layout**: no CSS grid or flexbox. Horizontal composition requires manual string padding within a single component's render output. pi-tui provides `visibleWidth()`, `truncateToWidth()`, and `sliceByColumn()` for Unicode/ANSI-aware string width calculations.
-- **No fixed/sticky positioning**: the footer stays visible because it is the last child, not because it is pinned. Cortex Code implements a custom layout container that reserves footer rows and manages the scrollable area's available height.
-- **No mouse interaction**: everything is keyboard-driven.
-- **Overlays are the only layering mechanism**: dialogs, pickers, and permission prompts that need to float above content use overlays.
-- **No built-in scroll container**: Cortex Code implements a custom scroll container for the chat transcript that tracks scroll position and renders a visible window of content.
+- **Line-based components**: a component renders lines for a given width. `VStack`/`HStack` allocate regions (basis, grow, shrink, min/max size) on the fullscreen screen; within a component, horizontal composition is manual string padding with `visibleWidth()`, `truncateToWidth()`, and `sliceByColumn()`.
+- **Pinning and scrolling are fullscreen-only**: `ScrollView` and fixed regions need `TuiAltScreen`. On the inline screen the terminal owns scrollback, so the dock is simply the last rows.
+- **Mouse is fullscreen-only**: components can implement `handleMouse` (click to expand, wheel in viewers), and it is never called inline. Every mouse action has a keyboard equivalent.
+- **Overlays are the layering mechanism**: dialogs and pickers float above content as overlays. A display-mode switch is refused while one is open, because an overlay cannot move to the new screen.
 - **No built-in progress bars or tables**: custom components needed if we want these.
 - **Spinner is braille-only**: the Loader component provides the standard braille spinner at 80ms. No other animation primitives. Rate limit countdown text (`Retrying in 8s...`) updates in-place via re-render, not via animation.
 - **Resize handling**: pi-tui handles terminal resize automatically. Width changes trigger a full repaint; height changes trigger a viewport update. No consumer-side `SIGWINCH` handling needed.

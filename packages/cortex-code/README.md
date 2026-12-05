@@ -35,9 +35,34 @@ cortex --yolo
 # Run the talker/reasoner duplex agent for one session
 cortex --duplex
 
+# Use the inline display (terminal scrollback) for one session
+cortex --inline
+
 # Skip the startup check for a newer version
 cortex --no-update-check
 ```
+
+## Display
+
+Cortex Code runs fullscreen by default: it takes over the terminal window,
+scrolls the conversation itself, and keeps the editor and footer pinned to the
+bottom. Scroll with the mouse wheel or trackpad, PageUp/PageDown, or
+Ctrl+Home/Ctrl+End; search the conversation with Ctrl+Shift+F; drag to select
+and copy text; click a tool row to expand it. When you exit, the conversation
+is printed to your terminal so it stays in the scrollback.
+
+The inline display leaves everything in your terminal's own scrollback instead,
+so your terminal handles scrolling, selection and search. Switch between them
+any time with `/settings` (the change applies immediately and becomes your
+default), or for one session with `--inline` / `--fullscreen`. The saved
+default lives under `display` in `~/.cortex/config.json`:
+
+```json
+{ "display": { "mode": "fullscreen", "scrollbar": "auto", "copyOnSelect": true } }
+```
+
+Display settings are read from the global config only; a project's
+`.cortex/config.json` cannot change them.
 
 ## Agent Mode
 
@@ -70,7 +95,7 @@ the check with `--no-update-check` or `"updateCheck": false` in
 
 ## Features
 
-- Interactive terminal UI with streaming responses
+- Interactive terminal UI with streaming responses, fullscreen or inline
 - Session persistence and resume
 - Multi-provider support (Anthropic, OpenAI, Google, Ollama)
 - File editing with diffs, syntax highlighting, and permission controls

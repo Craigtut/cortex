@@ -213,7 +213,11 @@ Full sub-agent transcripts are available via a detail view, not inline.
 
 #### Permission Prompts
 
-Permission requests render **inline in the transcript**, not as a modal overlay. This preserves scrollback access so the user can review context while deciding. The prompt appears as a top-bordered box appended after the last message, with arrow-key navigation to select an option.
+Permission requests render in the **prompt region directly above the editor**, not as a modal overlay, so the user can still review the transcript while deciding. In fullscreen the region is pinned, so the prompt stays visible while the transcript is scrolled. The prompt is a top-bordered box with arrow-key navigation to select an option.
+
+#### Display Modes
+
+The TUI runs on one of two pi-tui screens: fullscreen (`TuiAltScreen`, the default) or inline (`TuiMainScreen`). Both mount the same component instances. `tui/screen/chat-layout.ts` places them (a scrolling transcript over a pinned dock in fullscreen, one flat stack inline), and `tui/screen/tui-host.ts` owns the live screen, switches it mid-session from `/settings`, and on fullscreen exit prints the transcript to the main screen. Components hold `TuiHost.tui`, a stable reference that follows the live screen, so nothing outside `tui/screen/` changes when the mode does. See [tui-design.md](tui-design.md#screen-layout).
 
 ### Slash Commands
 
@@ -309,7 +313,7 @@ Scope precedence is session, then project, then user. Deny rules win within the 
 
 ### Config and Credentials
 
-**Configuration** lives in `~/.cortex/config.json` (global) and `.cortex/config.json` (project-local). Project config overrides global config for overlapping keys.
+**Configuration** lives in `~/.cortex/config.json` (global) and `.cortex/config.json` (project-local). Project config overrides global config for overlapping keys, except `sandbox` and `display`, which are read from the global config only. `/settings` writes the `display` key back to the global config (`config/user-config-store.ts`), changing only that key.
 
 #### Credential Store
 
@@ -506,7 +510,8 @@ packages/cortex-code/
     session.ts            # Session composition root and lifecycle
     session/              # Session collaborators (see Session Controller)
     tui/
-      app.ts              # Top-level TUI layout
+      app.ts              # Builds the chat components, hands them to TuiHost
+      screen/             # Display modes: screens, layout, live switching
       transcript.ts       # Conversation display (streaming markdown)
       input.ts            # User input editor
       status.ts           # Header/status bar
