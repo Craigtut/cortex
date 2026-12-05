@@ -359,6 +359,14 @@ describe('Bash tool sandbox denial notes', () => {
     expect(text).toContain('the user must approve');
   });
 
+  it('reports the attributed denial to onSandboxDenial with the tool call id', async () => {
+    const { provider } = makeFakeProvider({ classify: () => writeDenial });
+    const denials: unknown[] = [];
+    const tool = createBashTool({ cwdTracker, sandbox: provider, onSandboxDenial: (info) => denials.push(info) });
+    await tool.execute({ command: 'exit 3' }, { toolCallId: 'call-9' });
+    expect(denials).toEqual([{ toolCallId: 'call-9', denial: writeDenial }]);
+  });
+
   it('passes the provider the exact composed command given to wrapSpawn', async () => {
     const { provider, calls, classifyCalls } = makeFakeProvider({ classify: () => null });
     const tool = createBashTool({ cwdTracker, sandbox: provider });

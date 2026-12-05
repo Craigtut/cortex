@@ -304,26 +304,29 @@ export interface RecordDataMap {
   'safety.bash': {
     toolCallId?: string;
     command: string;
-    decision: 'allow' | 'block' | 'ask';
+    decision: 'allow' | 'block';
+    /** The layer that blocked it ('catastrophic', 'critical_path', 'write_path', 'obfuscation', 'script_preflight', 'interactive', 'classifier'). */
     layer?: string;
     reason?: string;
-    classifierCallId?: string;
   };
-  'safety.sandbox': { toolCallId?: string; kind: string; detail: string };
+  /** A sandboxed command's failure attributed to the sandbox; `kind` is the denied dimension. */
+  'safety.sandbox': { toolCallId?: string; kind: string; detail: string; escalatable: boolean };
   'permission.decision': {
     toolCallId?: string;
     toolName: string;
     decision: 'allow' | 'deny';
-    decidedBy: 'config' | 'hook' | 'user' | 'broker' | 'auto' | 'sandbox';
-    mode?: string;
+    /** `hook` is the consumer's resolver (in duplex, the permission broker); `auto` is exempt tools and aborts. */
+    decidedBy: 'hook' | 'auto' | 'sandbox';
     reason?: string;
+    askId?: string;
     waitMs?: number;
   };
+  /** An ask's lifecycle; how it was answered is the matching `permission.decision` (same askId). */
   'permission.ask': {
     askId: string;
+    /** The permission name asked about. */
     kind: string;
-    toolCallId?: string;
-    state: 'opened' | 'voiced' | 'answered' | 'timed_out' | 'dropped';
+    state: 'opened' | 'voiced' | 'settled';
   };
 
   // Sub-agents, errors, budget, MCP, skills, logs

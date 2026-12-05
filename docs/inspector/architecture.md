@@ -110,8 +110,8 @@ interface InspectScope {
 | Memory | the same bridge: `MemoryTrace` (`observational/trace.ts`, one span per observer or reflector call on every path: background buffer, in-band catch-up, async and sync reflection), `onObservation` (swap), `onReflection`, the memory error, recovered and gap events. `memory.state` follows each change and is the loop's `memory` snapshot | `memory.*` |
 | Compaction | `CompactionManager.applyLayers`, insertion cap, `truncateView`, overflow drop | `compaction.*` |
 | Duplex | `facade/inspector-registration.ts`: `subscribeLog` and the `duplex` snapshot (log replay plus router state); the `DeliveryScheduler` trace port, wired in `duplex/session-parts.ts` | `duplex.log_entry`, `duplex.delivery_decision` |
-| Safety | `runSafetyChecks` result in `tools/bash/index.ts`; sandbox `classifyFailure` | `safety.bash`, `safety.sandbox` |
-| Permissions | `createBeforeToolCall` in `agent-loop/permissions.ts`; `PermissionBroker` | `permission.*` |
+| Safety | the Bash tool's `onSafetyCheck` and `onSandboxDenial` hooks, wired in loop assembly; `runSafetyChecks` names the blocking layer | `safety.bash`, `safety.sandbox` |
+| Permissions | `createBeforeToolCall` in `agent-loop/permissions.ts` (via `PermissionHost.recordPermission`) and the `PendingAskRegistry` lifecycle callback | `permission.*` |
 | Tools | `tool-result-persistence.ts`; deferred tool load in `tool-registry.ts` | `tool.persisted`, `tool.deferred_loaded` |
 | Sub-agents | `sub-agent-spawner.ts`, `SubAgentManager` | `subagent.*` |
 | Errors | `onError`, retry handlers | `error.classified`, `retry.*` |

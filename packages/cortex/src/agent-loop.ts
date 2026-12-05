@@ -305,6 +305,7 @@ export class AgentLoop implements
     return {
       isToolPermissionExempt: (toolName) => this.isToolPermissionExempt(toolName),
       asks: parts.asks,
+      recordPermission: (decision) => parts.inspection.emit('permission.decision', decision),
       streamOptions: () => ({
         retention: parts.runner.activeCacheRetention ?? parts.models.cacheRetention ?? null,
         sessionId: parts.models.sessionId ?? null,

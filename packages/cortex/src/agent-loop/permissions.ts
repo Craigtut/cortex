@@ -32,20 +32,43 @@ export const ABORTED_PERMISSION_REASON =
  * so one query surfaces the whole subtree. Entries are removed the moment
  * an ask settles, however it settles.
  */
+/** An ask's lifecycle step, for observability. */
+export interface AskLifecycleEvent {
+  askId: string;
+  /** The permission name asked about. */
+  kind: string;
+  state: 'opened' | 'voiced' | 'settled';
+}
+
 export class PendingAskRegistry {
   private readonly pending = new Map<string, PendingAsk>();
   /** Resolvers blocked in waitForSettlement(), woken on any settlement. */
   private settlementWaiters: Array<() => void> = [];
 
+  /** @param onLifecycle - told when an ask opens, is voiced, and settles */
+  constructor(private readonly onLifecycle?: (event: AskLifecycleEvent) => void) {}
+
   /** Track an ask for the lifetime of its resolver call. */
   register(ask: PendingAsk): void {
     this.pending.set(ask.askId, ask);
+    this.lifecycle(ask, 'opened');
   }
 
   /** Remove an ask once its resolver call settles (any outcome). */
   settle(askId: string): void {
+    const ask = this.pending.get(askId);
     this.pending.delete(askId);
+    if (ask) this.lifecycle(ask, 'settled');
     this.notifySettlement();
+  }
+
+  private lifecycle(ask: PendingAsk, state: AskLifecycleEvent['state']): void {
+    if (!this.onLifecycle) return;
+    try {
+      this.onLifecycle({ askId: ask.askId, kind: ask.toolName, state });
+    } catch {
+      // Observability never disturbs the ask.
+    }
   }
 
   /** Copies of the pending asks, oldest first. */
@@ -57,7 +80,10 @@ export class PendingAskRegistry {
   markVoiced(askId: string): boolean {
     const ask = this.pending.get(askId);
     if (!ask) return false;
-    ask.voiced = true;
+    if (!ask.voiced) {
+      ask.voiced = true;
+      this.lifecycle(ask, 'voiced');
+    }
     return true;
   }
 
@@ -88,6 +114,19 @@ export class PendingAskRegistry {
 export interface PermissionHost {
   isToolPermissionExempt(toolName: string): boolean;
   asks: PendingAskRegistry;
+  /** Told each gate decision (observability). */
+  recordPermission?(decision: PermissionDecisionRecord): void;
+}
+
+/** One decision of the gate, as the inspector records it. */
+export interface PermissionDecisionRecord {
+  toolCallId?: string;
+  toolName: string;
+  decision: 'allow' | 'deny';
+  decidedBy: 'sandbox' | 'hook' | 'auto';
+  reason?: string;
+  askId?: string;
+  waitMs?: number;
 }
 
 /** pi's beforeToolCall hook result: block with a reason, or proceed. */
@@ -108,18 +147,33 @@ export function createBeforeToolCall(
   const sandboxConfigured = cortexConfig.sandbox !== undefined;
   const loopPath = cortexConfig.loopPath ?? DEFAULT_LOOP_PATH;
   return async (ctx: unknown, signal?: AbortSignal) => {
-    const { toolCall, args } = ctx as { toolCall: { name: string }; args: unknown };
+    const { toolCall, args } = ctx as { toolCall: { name: string; id?: string }; args: unknown };
+    const record = (decision: Omit<PermissionDecisionRecord, 'toolCallId' | 'toolName'> & { toolName?: string }): void => {
+      try {
+        host()?.recordPermission?.({
+          toolName: toolCall.name,
+          ...(typeof toolCall.id === 'string' ? { toolCallId: toolCall.id } : {}),
+          ...decision,
+        });
+      } catch {
+        // Observability never changes the decision.
+      }
+    };
     const sandboxDenial = cortexConfig.sandbox?.checkToolCall?.(toolCall.name, args, cortexConfig.workingDirectory);
-    if (sandboxDenial) return { block: true, reason: sandboxDenial };
+    if (sandboxDenial) {
+      record({ decision: 'deny', decidedBy: 'sandbox', reason: sandboxDenial });
+      return { block: true, reason: sandboxDenial };
+    }
     if (!resolver) return undefined;
     // Orchestration tools (SubAgent, and permissionExempt tools like
     // Deliver) are Cortex's own plumbing, not side effects to approve.
-    if (toolCall.name === SUB_AGENT_TOOL_NAME) return undefined;
-    if (host()?.isToolPermissionExempt(toolCall.name)) {
+    if (toolCall.name === SUB_AGENT_TOOL_NAME || host()?.isToolPermissionExempt(toolCall.name)) {
+      record({ decision: 'allow', decidedBy: 'auto', reason: 'exempt' });
       return undefined;
     }
     // pi checks the signal only after this hook; don't prompt for a dead run.
     if (signal?.aborted) {
+      record({ decision: 'deny', decidedBy: 'auto', reason: ABORTED_PERMISSION_REASON });
       return { block: true, reason: ABORTED_PERMISSION_REASON };
     }
     // Sandbox escalation asks under a distinct name, so plain-Bash rules
@@ -147,6 +201,7 @@ export function createBeforeToolCall(
     // Without the race a pending human approval would hang abort and
     // destroy into the force-kill path.
     let resolution: boolean | CortexToolPermissionResult | typeof ABORTED;
+    const askedAt = Date.now();
     try {
       resolution = await raceAbort(
         resolver(permissionName, args, askContext),
@@ -155,18 +210,27 @@ export function createBeforeToolCall(
     } finally {
       asks?.settle(askId);
     }
+    const waitMs = Date.now() - askedAt;
     if (resolution === ABORTED) {
+      record({ toolName: permissionName, decision: 'deny', decidedBy: 'auto', reason: ABORTED_PERMISSION_REASON, askId, waitMs });
       return { block: true, reason: ABORTED_PERMISSION_REASON };
     }
     const decision = normalizePermissionDecision(resolution);
     if (decision.decision !== 'allow') {
-      return {
-        block: true,
-        reason: decision.reason ?? (escalation
-          ? 'Escalation outside the sandbox was denied for this command; it was not run. Re-run without escalateOutsideSandbox to execute inside the sandbox.'
-          : buildPermissionReason(permissionName, decision.decision)),
-      };
+      const reason = decision.reason ?? (escalation
+        ? 'Escalation outside the sandbox was denied for this command; it was not run. Re-run without escalateOutsideSandbox to execute inside the sandbox.'
+        : buildPermissionReason(permissionName, decision.decision));
+      record({ toolName: permissionName, decision: 'deny', decidedBy: 'hook', reason, askId, waitMs });
+      return { block: true, reason };
     }
+    record({
+      toolName: permissionName,
+      decision: 'allow',
+      decidedBy: 'hook',
+      ...(decision.reason ? { reason: decision.reason } : {}),
+      askId,
+      waitMs,
+    });
     return undefined;
   };
 }

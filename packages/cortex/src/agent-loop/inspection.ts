@@ -11,7 +11,8 @@
 
 import { inspectorProbe, type AgentHandle, type SnapshotProvider } from '../inspector/probe.js';
 import type { InspectScope } from '../inspector/scope.js';
-import type { CallPurpose, LoopRole } from '../inspector/protocol/records.js';
+import type { CallPurpose, LoopRole, RecordDataMap, RecordKind } from '../inspector/protocol/records.js';
+import type { BlobFn } from '../inspector/recorder.js';
 import type { InspectorConfig } from '../types.js';
 import type { ManifestDraft } from './manifest.js';
 
@@ -57,6 +58,12 @@ export class LoopInspection {
   peekScope(): { agentId: string | null; loopPath: string; runId?: string } {
     const runId = this.disposed ? undefined : this.ports.currentRunId();
     return { agentId: this.agent?.agentId ?? null, loopPath: this.ports.loopPath, ...(runId ? { runId } : {}) };
+  }
+
+  /** Emit a record in this loop's scope; nothing is built while the probe is inactive. */
+  emit<K extends RecordKind>(kind: K, build: RecordDataMap[K] | ((blob: BlobFn) => RecordDataMap[K])): void {
+    if (!inspectorProbe.active || this.disposed) return;
+    inspectorProbe.emit(kind, this.recordScope(), build);
   }
 
   /** The record scope for this loop's non-call records. */

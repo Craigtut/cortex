@@ -16,6 +16,7 @@ import type { ToolContentDetails, ToolExecuteContext } from '../../types.js';
 import type { SandboxDenial, SandboxProvider } from '../../sandbox/types.js';
 import { killProcessTree } from '../shared/process-tree.js';
 import { buildSafeEnv, runSafetyChecks } from './safety.js';
+import type { SafetyCheckResult } from './safety.js';
 import { selectShell, buildShellCommand } from './shell.js';
 import {
   type BackgroundTask,
@@ -160,6 +161,10 @@ export interface BashToolConfig {
    * granting the model an unapproved uncontained run.
    */
   permissionGated?: boolean | undefined;
+  /** Told each safety verdict, allowed or blocked (observability). */
+  onSafetyCheck?: ((check: { toolCallId?: string; command: string; result: SafetyCheckResult }) => void) | undefined;
+  /** Told when a sandboxed command's failure is attributed to the sandbox (observability). */
+  onSandboxDenial?: ((info: { toolCallId?: string; denial: SandboxDenial }) => void) | undefined;
 }
 
 export function getBackgroundTask(id: string): BackgroundTask | undefined {
@@ -242,6 +247,18 @@ export function createBashTool(config: BashToolConfig): {
             : config.isAutoApprove,
         },
       );
+
+      if (config.onSafetyCheck) {
+        try {
+          config.onSafetyCheck({
+            ...(context?.toolCallId ? { toolCallId: context.toolCallId } : {}),
+            command: params.command,
+            result: safetyResult,
+          });
+        } catch {
+          // Observability never changes the verdict.
+        }
+      }
 
       if (!safetyResult.allowed) {
         return {
@@ -585,6 +602,13 @@ export function createBashTool(config: BashToolConfig): {
               }) ?? null;
             } catch {
               // Attribution is advisory; never let it break the result.
+            }
+            if (denial && config.onSandboxDenial) {
+              try {
+                config.onSandboxDenial({ ...(context?.toolCallId ? { toolCallId: context.toolCallId } : {}), denial });
+              } catch {
+                // Observability never changes the result.
+              }
             }
             if (denial) {
               text += `\n[This command ran inside the OS sandbox and the failure looks like a sandbox denial (${denial.dimension}): ${denial.detail}.`;

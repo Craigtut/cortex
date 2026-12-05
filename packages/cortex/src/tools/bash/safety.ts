@@ -39,10 +39,22 @@ export type CommandClassification =
   | 'safe-stdin'
   | 'unknown';
 
+/** The safety layer that blocked a command. */
+export type SafetyLayer =
+  | 'catastrophic'
+  | 'critical_path'
+  | 'write_path'
+  | 'obfuscation'
+  | 'script_preflight'
+  | 'interactive'
+  | 'classifier';
+
 export interface SafetyCheckResult {
   allowed: boolean;
   reason?: string | undefined;
   classification?: CommandClassification | undefined;
+  /** Set by runSafetyChecks on a block: which layer decided. */
+  layer?: SafetyLayer | undefined;
 }
 
 // ---------------------------------------------------------------------------
@@ -1551,6 +1563,7 @@ export async function runSafetyChecks(
       allowed: false,
       reason: catastrophic.reason,
       classification: classifyCommand(command),
+      layer: 'catastrophic',
     };
   }
 
@@ -1568,6 +1581,7 @@ export async function runSafetyChecks(
               allowed: false,
               reason: 'This command would modify a critical system directory. This cannot be auto-allowed.',
               classification: classifyCommand(command),
+              layer: 'critical_path',
             };
           }
         }
@@ -1577,22 +1591,22 @@ export async function runSafetyChecks(
 
   // Layer 4: Path validation for write commands (handles all sub-commands)
   const pathResult = validateWritePaths(command, workingDirectory, currentCwd);
-  if (!pathResult.allowed) return pathResult;
+  if (!pathResult.allowed) return { ...pathResult, layer: 'write_path' };
 
   // Layer 5: Obfuscation detection
   const obfuscationResult = checkObfuscation(command);
-  if (!obfuscationResult.allowed) return obfuscationResult;
+  if (!obfuscationResult.allowed) return { ...obfuscationResult, layer: 'obfuscation' };
 
   // Layer 6: Script preflight
   const scriptResult = await checkScriptPreflight(command, currentCwd);
-  if (!scriptResult.allowed) return scriptResult;
+  if (!scriptResult.allowed) return { ...scriptResult, layer: 'script_preflight' };
 
   // Layer 6.5: Interactive command detection (UX gate, not security).
   // Sits after all security layers so obviously-malicious commands are
   // blocked first; prevents silent timeout loss on editors, pagers, and
   // REPLs.
   const interactiveResult = checkInteractive(command);
-  if (!interactiveResult.allowed) return interactiveResult;
+  if (!interactiveResult.allowed) return { ...interactiveResult, layer: 'interactive' };
 
   // Layer 7: Auto-mode classifier
   const classifierResult = await checkAutoModeClassifier(
@@ -1601,7 +1615,7 @@ export async function runSafetyChecks(
     options?.utilityComplete,
     options?.isAutoApprove,
   );
-  if (!classifierResult.allowed) return classifierResult;
+  if (!classifierResult.allowed) return { ...classifierResult, layer: 'classifier' };
 
   return {
     allowed: true,

@@ -153,7 +153,8 @@ export function assembleLoop(params: {
   const errorHandlers = new HandlerList<[ClassifiedError, LoopOriginContext]>('onError', logger);
   const turnComplete = new HandlerList<[AgentTextOutput, LoopOriginContext]>('onTurnComplete', logger);
   const deadLetters = new DeadLetterStore(logger);
-  const asks = new PendingAskRegistry();
+  // The inspection is built below; asks only open once the loop runs.
+  const asks = new PendingAskRegistry((event) => inspection.emit('permission.ask', event));
   const usage = new LoopUsage();
   const processes = new ProcessTracker();
   const transcript = () => agent.state.messages;
@@ -309,6 +310,19 @@ export function assembleLoop(params: {
     onBackgroundTaskComplete: (taskId) => {
       void background.bashCompleted(taskId);
     },
+    onBashSafetyCheck: ({ toolCallId, command, result }) => inspection.emit('safety.bash', {
+      ...(toolCallId ? { toolCallId } : {}),
+      command,
+      decision: result.allowed ? 'allow' : 'block',
+      ...(result.layer ? { layer: result.layer } : {}),
+      ...(result.reason ? { reason: result.reason } : {}),
+    }),
+    onSandboxDenial: ({ toolCallId, denial }) => inspection.emit('safety.sandbox', {
+      ...(toolCallId ? { toolCallId } : {}),
+      kind: denial.dimension,
+      detail: denial.detail,
+      escalatable: denial.escalatable,
+    }),
     ...(tools.deferredEnabled
       ? { deferred: { registry: tools.deferredRegistry, onAfterDiscovery: () => host.refreshTools() } }
       : {}),

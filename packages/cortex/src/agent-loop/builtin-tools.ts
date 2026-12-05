@@ -4,6 +4,8 @@
  * minus the ones the consumer disabled, bound to one loop's runtime.
  */
 
+import type { SafetyCheckResult } from '../tools/bash/safety.js';
+import type { SandboxDenial } from '../sandbox/types.js';
 import type { ProcessTracker } from './process-tracker.js';
 import type { RegisteredTool } from './pi-agent.js';
 import type { AgentLoopConfig } from '../types.js';
@@ -45,6 +47,10 @@ export interface BuiltinToolDeps {
   /** A Bash task went to the background (inside the tool call). */
   onBackgroundTaskStarted(taskId: string): void;
   onBackgroundTaskComplete(taskId: string): void;
+  /** Each Bash safety verdict, for observability. */
+  onBashSafetyCheck?(check: { toolCallId?: string; command: string; result: SafetyCheckResult }): void;
+  /** A sandboxed Bash failure attributed to the sandbox, for observability. */
+  onSandboxDenial?(info: { toolCallId?: string; denial: SandboxDenial }): void;
   /** Present when deferred tool loading is on: ToolSearch loads from it. */
   deferred?: { registry: DeferredToolRegistry; onAfterDiscovery(): void };
 }
@@ -105,6 +111,8 @@ export function createBuiltinTools(deps: BuiltinToolDeps, disabled: ReadonlySet<
       permissionGated: config.resolvePermission !== undefined,
       shellPath: config.bash?.shellPath,
       autoYieldThreshold: config.bash?.autoYieldThreshold,
+      ...(deps.onBashSafetyCheck ? { onSafetyCheck: (check) => deps.onBashSafetyCheck!(check) } : {}),
+      ...(deps.onSandboxDenial ? { onSandboxDenial: (info) => deps.onSandboxDenial!(info) } : {}),
     }) as RegisteredTool);
   }
   if (!disabled.has(TOOL_NAMES.TaskOutput)) {
