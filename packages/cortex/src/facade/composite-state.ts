@@ -11,7 +11,11 @@ import type { LoopTopology } from './loop-surface.js';
 import type { LogRecorder } from './log-recorder.js';
 import type { SessionMode } from './session-mode.js';
 import { normalizePersistedState, persistedMode } from './persisted-state.js';
-import type { CortexAgentPersistedState, CortexAgentStateV2 } from './persisted-state.js';
+import type {
+  CortexAgentPersistedState,
+  CortexAgentStateV2,
+  CortexAgentUsageBreakdown,
+} from './persisted-state.js';
 import { handOverPendingConversation } from './cross-mode-restore.js';
 import { withoutSystemMessages } from '../system-transcript.js';
 import type { ModeCrossingRestore } from './cross-mode-restore.js';
@@ -38,6 +42,11 @@ export class CompositeState {
    */
   totalUsage(): SessionUsage {
     return this.usage.total(this.usageReadings());
+  }
+
+  /** The composite usage with its per-loop attribution, as the artifact carries it. */
+  usageBreakdown(): CortexAgentUsageBreakdown {
+    return this.usage.breakdown(this.usageReadings());
   }
 
   /** The artifact, read in one frame; the caller guarantees gate quiescence. */
@@ -128,7 +137,8 @@ export class CompositeState {
     };
   }
 
-  private mode(): CortexAgentMode {
+  /** Duplex when the conversation loop is not the work loop. Fixed at assembly. */
+  mode(): CortexAgentMode {
     return this.topology.conversation !== this.topology.work ? 'duplex' : 'passthrough';
   }
 

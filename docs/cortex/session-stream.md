@@ -83,7 +83,6 @@ Every event has `v` (schema version, an integer, currently 1), `type`, and `ts` 
 | `loops` | One per resident loop: `{ loopPath, role ('talker' \| 'reasoner'), provider, modelId, thinkingLevel }` |
 | `resolutionNotes` | The current `getResolutionReport()`. Tells a reader whether the session is the configuration they think it is (for example, a talker that fell back to the reasoner's model) |
 | `cortexVersion` | The package version |
-| `nextLogSeq` | The seq the next log entry will carry |
 
 ### Log
 
@@ -173,7 +172,9 @@ Not in version 1. When it lands it will be a `reply.delta` event with user-facin
 ## Implementation notes
 
 - Lives in `packages/cortex/src/session-stream/`, exported from the package root.
-- Sources are existing surfaces only: `subscribeLog`, the merged event bridge (`tool_call_start`, `tool_call_end`, `turn_end` for reasoning), `onObservation`, `onReflection`, `onMemoryError`, `onMemoryRecovered`, `onMemoryGap`, `getSessionUsage`, `waitForWorkSettled`. No new instrumentation points.
-- Per-loop usage and each loop's model are facade internals today (`CompositeUsage`, the topology). The stream needs a small read accessor for them. `diffSessionUsage` gets exported for the span diff.
+- Sources are existing surfaces only: `subscribeLog` (and `getLogEvents` for replay), the merged event bridge (`tool_call_start`, `tool_call_end`, `memory` for memory errors, recoveries and gaps, `turn_end` for reasoning), `onObservation`, `onReflection`, and `waitForWorkSettled`. No new instrumentation points. In passthrough the bridge is the loop's own and its events carry no `loopPath`, so the stream fills in the work loop's path (with a child's task id appended for sub-agent events).
+- Three read accessors were added to the facade for it: `getUsageBreakdown()` (composite usage per loop), `mode`, and `getResidentLoops()` (each resident loop's path, role, model and thinking level).
+- `onObservation` and `onReflection` cannot be unsubscribed, so a stream registers them once on first subscribe and ignores them while it has no subscribers. Create one stream per agent and subscribe to it as often as needed, rather than creating a stream per reader.
+- A listener that throws is logged and skipped; it never reaches the agent.
 - Schema version: additive changes (a new event type, a new optional field) keep `v`. Readers ignore unknown types and fields. A breaking change bumps `v`.
 - Tests drive a real `CortexAgent` over scripted loops in both modes and assert the stream's events, order, settlement and usage. A duplex test must show replies arriving before `settled` and `finalReply` being the talker's closing reply, not its acknowledgment.

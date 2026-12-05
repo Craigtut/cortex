@@ -27,7 +27,7 @@
 import { registerFacadeInspector, type FacadeInspector } from './facade/inspector-registration.js';
 import { AgentLoop } from './agent-loop.js';
 import type { DeliverResult, DirectCompletionOptions } from './agent-loop.js';
-import type { CortexLogger, PendingAsk, SessionUsage, SkillConfig } from './types.js';
+import type { CortexLogger, PendingAsk, SessionUsage, SkillConfig, ThinkingLevel } from './types.js';
 import type { CortexModel } from './model-wrapper.js';
 import type { ContextManager } from './context-manager.js';
 import type { EventBridge } from './event-bridge.js';
@@ -40,10 +40,14 @@ import type { SandboxState } from './sandbox/options.js';
 import { isSandboxProvider } from './sandbox/options.js';
 import { SandboxSession } from './sandbox/session.js';
 import { buildReasonerConfig } from './facade/config.js';
-import type { CortexAgentConfig, ResolvedCortexAgentConfig } from './facade/config.js';
+import type { CortexAgentConfig, CortexAgentMode, ResolvedCortexAgentConfig } from './facade/config.js';
 import { LoopSurface, loopTopology } from './facade/loop-surface.js';
 import type { ForwardedLoopMember } from './facade/loop-delegation.js';
-import type { CortexAgentPersistedState, CortexAgentStateV2 } from './facade/persisted-state.js';
+import type {
+  CortexAgentPersistedState,
+  CortexAgentStateV2,
+  CortexAgentUsageBreakdown,
+} from './facade/persisted-state.js';
 import { CompositeState } from './facade/composite-state.js';
 import { StateEmitter } from './facade/state-emitter.js';
 import { LogRecorder } from './facade/log-recorder.js';
@@ -84,6 +88,16 @@ export type {
   _V1OptionalFieldsAcceptNull,
 } from './facade/persisted-state.js';
 export type { CortexAbortScope, CortexCompactNowResult, CortexDeliverOptions } from './facade/session-mode.js';
+
+/** One resident loop, as CortexAgent.getResidentLoops() reports it. */
+export interface ResidentLoopInfo {
+  loopPath: string;
+  /** The work loop is the reasoner in both modes; duplex adds the talker. */
+  role: 'reasoner' | 'talker';
+  provider: string;
+  modelId: string;
+  thinkingLevel: ThinkingLevel;
+}
 
 type AssertExtends<A extends B, B> = A;
 
@@ -716,6 +730,41 @@ export class CortexAgent extends LoopSurface {
    */
   getSessionUsage(): SessionUsage {
     return this.composite.totalUsage();
+  }
+
+  /**
+   * The same composite usage with its per-loop attribution (talker,
+   * reasoner, settled quick lookups), as getState() persists it. Read
+   * synchronously, so a consumer can diff two readings without waiting for
+   * a consistent snapshot.
+   */
+  getUsageBreakdown(): CortexAgentUsageBreakdown {
+    return this.composite.usageBreakdown();
+  }
+
+  // Topology ------------------------------------------------------------------
+
+  /** The mode this agent was assembled in. Fixed at construction. */
+  get mode(): CortexAgentMode {
+    return this.composite.mode();
+  }
+
+  /**
+   * Each resident loop as it stands now, work loop first: its path, its
+   * role, and the model and thinking level it runs. Read live, so a
+   * setModel() (which re-mirrors an unpinned talker) shows here at once.
+   */
+  getResidentLoops(): ResidentLoopInfo[] {
+    return this.topology.resident.map((loop) => {
+      const model = loop.getModel();
+      return {
+        loopPath: loop.loopPath,
+        role: loop === this.topology.work ? 'reasoner' : 'talker',
+        provider: model.provider,
+        modelId: model.modelId,
+        thinkingLevel: loop.getThinkingLevel(),
+      };
+    });
   }
 
   // Asks and queues ---------------------------------------------------------

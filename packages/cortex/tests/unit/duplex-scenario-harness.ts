@@ -79,6 +79,12 @@ export interface ScriptedPiAgent extends PiAgent {
   defaultText: string;
   /** Pause the next run after its input lands, until releaseRun(). */
   hold: boolean;
+  /**
+   * Emit pi's tool_execution_start / tool_execution_end around each call,
+   * as real pi does. Off by default: the suites written before it assert
+   * on the event traffic they had.
+   */
+  emitToolEvents: boolean;
   releaseRun: () => void;
   /** Every tool result the mock produced, in execution order. */
   toolResults: Array<{ name: string; text: string; terminate: boolean }>;
@@ -267,6 +273,15 @@ export function createScriptedPiAgent(): ScriptedPiAgent {
           let terminateBatch = calls.length > 0;
           for (const [index, call] of calls.entries()) {
             const callId = callIds[index]!;
+            const startedAt = Date.now();
+            if (agent.emitToolEvents) {
+              agent.emitEvent({
+                type: 'tool_execution_start',
+                toolCallId: callId,
+                toolName: call.name,
+                args: call.args ?? {},
+              } as unknown as PiEvent);
+            }
             const tool = (agent.state.tools as Array<{
               name: string;
               execute: (id: string, params: unknown) => Promise<unknown>;
@@ -331,6 +346,16 @@ export function createScriptedPiAgent(): ScriptedPiAgent {
               isError,
               timestamp: Date.now(),
             } as unknown as AgentMessage;
+            if (agent.emitToolEvents) {
+              agent.emitEvent({
+                type: 'tool_execution_end',
+                toolCallId: callId,
+                toolName: call.name,
+                result: { content: finalContent, details: {} },
+                isError,
+                durationMs: Date.now() - startedAt,
+              } as unknown as PiEvent);
+            }
             toolResultMessages.push(resultMessage);
             agent.state.messages.push(resultMessage);
             runMessages.push(resultMessage);
@@ -376,6 +401,7 @@ export function createScriptedPiAgent(): ScriptedPiAgent {
     script: [],
     defaultText: 'ok',
     hold: false,
+    emitToolEvents: false,
     toolResults: [],
     modelCalls: 0,
     continueCalls: 0,

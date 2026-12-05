@@ -207,6 +207,7 @@ export type {
 // modes). AgentLoop remains the loop primitive and the package's primary
 // agent surface until the duplex default flips (Phase 3).
 export { CortexAgent } from './cortex-agent.js';
+export type { ResidentLoopInfo } from './cortex-agent.js';
 export { CONFIG_ROUTING, buildReasonerConfig } from './facade/config.js';
 export type {
   CortexAgentMode,
@@ -229,6 +230,10 @@ export type { DuplexRouterState } from './duplex/router-contract.js';
 export type { DelegationRegistryState, DelegationSnapshot } from './duplex/delegations.js';
 export type { ConversationDeltasState } from './duplex/conversation-deltas.js';
 export type { ConversationDelta } from './duplex/prompts.js';
+
+// Session stream (a stable, serializable record of what an agent said and
+// did, for headless consumers; docs/cortex/session-stream.md)
+export * from './session-stream/index.js';
 
 // Resolution report (what a CortexAgent assembly resolved to, where that
 // differs from what the consumer asked for)
