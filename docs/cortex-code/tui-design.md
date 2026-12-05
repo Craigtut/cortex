@@ -78,6 +78,8 @@ Layout (left to right):
 - **Token usage**: `used/limit tokens` showing current context consumption. Color shifts from green to amber to red as usage increases (thresholds at 50%, 75%, 90%)
 - **Git branch**: current branch name, right-aligned
 
+When the active provider's login is expired or missing, the model is replaced by the fix, in red: `anthropic login expired · /login` (`login expired · /login` on narrow terminals). A login whose end is known and falls within 24 hours keeps the model and adds a countdown: `anthropic/claude-opus-5-5 · login expires in 5h`. The check runs in the background at startup and after a provider switch (which `/login` always ends in); requests keep it current in between, and a notification says it once per prompt however many calls hit the dead login. Anthropic and OpenAI logins renew themselves with no stated end, so they never get the countdown, only the expired state once a refresh is refused.
+
 When YOLO mode is active, append a `YOLO` badge in amber after the mode badge:
 
 ```

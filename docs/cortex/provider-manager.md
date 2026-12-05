@@ -52,6 +52,9 @@ interface IProviderManager {
   // ── Stored credentials ──
   getAuth(provider: string): Promise<ModelAuth | undefined>;
   logout(provider: string): Promise<void>;
+  checkCredential(provider: string, options?: { signal?: AbortSignal }): Promise<CredentialStatus>;
+  getCredentialStatus(provider: string): CredentialStatus | undefined;
+  onCredentialStatusChange(listener: (status: CredentialStatus) => void): () => void;
 
   // ── API Key ──
   validateApiKey(provider: string, apiKey: string): Promise<ApiKeyValidationResult>;
@@ -666,6 +669,26 @@ ProviderManager runs on pi-ai's `Models` collection, with every built-in provide
 - `initiateOAuth()` stores the credential the login obtains, and also returns it as `OAuthResult.credentials` for a consumer that files it with metadata of its own.
 - `getAuth(provider)` returns the request auth a stored credential yields (pi's `ModelAuth`: `apiKey`, `headers`, `baseUrl`), which Kimi Coding (a header) and GitHub Copilot (a per-account base URL) need. It refreshes an expiring OAuth token inside the store's `modify`, so concurrent requests refresh a rotating token once. Implement `modify` with a cross-process lock when several processes share the store. It is the only OAuth refresh path: there is no call that refreshes a credential the caller holds outside a store.
 - `getAuth` ignores provider env vars and credential files unless `ambientCredentials: true` is passed.
+
+### Credential status
+
+A consumer can tell the user a login has expired before they send anything, instead of after. ProviderManager keeps a status per provider:
+
+| State | Meaning |
+|-------|---------|
+| `missing` | Nothing stored (and no ambient credential, where enabled) |
+| `ok` | Usable now. `loginExpiresAt` (epoch ms) is set when the login's end is known |
+| `expired` | The provider refused the credential (a rejected refresh): a new login is needed |
+| `unverified` | A check could not reach a verdict, e.g. the token endpoint was unreachable |
+
+The status is kept current two ways:
+
+- **Passively, at no cost.** Every `getAuth()` (so every request), `logout()`, and finished `initiateOAuth()` records what it learned. A refused refresh records `expired`; a transient failure or a cancellation leaves the status alone; the next successful request after a new login records `ok`.
+- **Actively, with `checkCredential(provider)`.** Call it when the user needs an answer before sending anything: startup, a provider switch, after a login. It makes no model call. A token with time left is reported from the store alone; one about to expire is refreshed now, under the store's lock, which is the only way to learn whether the login still works. It resolves `unverified` rather than rejecting when the refresh fails on the network. Do not call it before every request; requests keep the status current already.
+
+`onCredentialStatusChange(listener)` reports changes only, so several calls failing on one dead token (a turn and a background utility call, say) are one `expired`. `getCredentialStatus(provider)` returns the last status recorded.
+
+What can and cannot be known: no provider pi supports says when a refresh token stops working (Anthropic's and OpenAI's token responses carry only the access token's lifetime). So `loginExpiresAt` is set only where the credential carries the answer: an OAuth credential with no refresh token ends at its access token's expiry, and a JWT refresh token ends at its `exp`. Otherwise a login that has gone idle long enough for its refresh token to lapse is found out by the refresh `checkCredential` (or the next request) performs. A credential revoked server-side while its access token still has time left is reported `ok` until a request is refused; the consumer sees that request's `authentication` error.
 
 ## AgentLoop Integration
 
