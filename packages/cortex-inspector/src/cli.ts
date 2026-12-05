@@ -1,0 +1,124 @@
+#!/usr/bin/env node
+/**
+ * `cortex-inspector`: start the hub, import recordings, mint UI links.
+ * Reference: docs/inspector/architecture.md (Hub, Commands).
+ */
+
+import { spawn } from 'node:child_process';
+import { existsSync, readdirSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { inspectorPaths, readInspectorConfig, INSPECTOR_DEFAULT_PORT } from '@animus-labs/cortex/inspector';
+import { startHub } from './hub.js';
+import { importRecording } from './recording/import.js';
+import { Store } from './store/store.js';
+import { Sessions } from './model/sessions.js';
+
+const HELP = `cortex-inspector: attachable debugger for Cortex processes
+
+Usage:
+  cortex-inspector [--port <n>] [--no-open] [--attach-all] [--import <dir>]...
+      Start the hub and open the UI. Cortex processes on this machine dial in.
+  cortex-inspector import <dir>...
+      Import disk recordings (CORTEX_INSPECT=record) into the store.
+  cortex-inspector open
+      Print a fresh UI link for the running hub.
+
+Options:
+  --port <n>      Port on 127.0.0.1 (default ${INSPECTOR_DEFAULT_PORT})
+  --no-open       Do not open a browser
+  --attach-all    Attach every app as soon as it connects
+  --import <dir>  Import a recording (or a directory of recordings) at start
+  --home <dir>    Inspector home (default ~/.cortex/inspector)
+`;
+
+function webDir(): string | null {
+  const here = dirname(fileURLToPath(import.meta.url));
+  for (const candidate of [join(here, 'web'), join(here, '..', 'dist', 'web')]) {
+    if (existsSync(join(candidate, 'index.html'))) return candidate;
+  }
+  return null;
+}
+
+/** A recording directory, or a directory holding several. */
+function recordingDirs(dir: string): string[] {
+  const abs = resolve(dir);
+  if (existsSync(join(abs, 'meta.json'))) return [abs];
+  return readdirSync(abs, { withFileTypes: true })
+    .filter((d) => d.isDirectory() && existsSync(join(abs, d.name, 'meta.json')))
+    .map((d) => join(abs, d.name));
+}
+
+function openBrowser(url: string): void {
+  const cmd = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'cmd' : 'xdg-open';
+  const args = process.platform === 'win32' ? ['/c', 'start', '', url] : [url];
+  spawn(cmd, args, { stdio: 'ignore', detached: true }).unref();
+}
+
+async function main(argv: string[]): Promise<void> {
+  if (argv.includes('--help') || argv.includes('-h')) {
+    process.stdout.write(HELP);
+    return;
+  }
+  const command = argv[0] && !argv[0].startsWith('-') ? argv[0] : 'start';
+  const homeArg = argv.indexOf('--home');
+  const home = homeArg !== -1 ? resolve(argv[homeArg + 1]!) : undefined;
+
+  if (command === 'import') {
+    const paths = inspectorPaths(home);
+    const store = new Store(paths.store);
+    const sessions = new Sessions(store);
+    for (const arg of argv.slice(1).filter((a, i, all) => a !== '--home' && all[i - 1] !== '--home')) {
+      for (const dir of recordingDirs(arg)) {
+        const result = importRecording(dir, store, sessions);
+        process.stdout.write(`imported ${result.sessionId} · ${result.records} records · ${result.blobs} blobs\n`);
+      }
+    }
+    store.close();
+    return;
+  }
+
+  if (command === 'open') {
+    const port = readInspectorConfig(inspectorPaths(home)).port ?? INSPECTOR_DEFAULT_PORT;
+    process.stdout.write(`The running hub mints links itself. Open http://127.0.0.1:${port}/ from the hub's terminal output, or restart the hub.\n`);
+    return;
+  }
+
+  if (command !== 'start') {
+    process.stderr.write(`unknown command: ${command}\n\n${HELP}`);
+    process.exitCode = 2;
+    return;
+  }
+
+  const portArg = argv.indexOf('--port');
+  const port = portArg !== -1 ? Number(argv[portArg + 1]) : undefined;
+  const hub = await startHub({
+    ...(home !== undefined ? { home } : {}),
+    ...(port !== undefined ? { port } : {}),
+    webDir: webDir(),
+    autoAttach: argv.includes('--attach-all'),
+  });
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] !== '--import') continue;
+    for (const dir of recordingDirs(argv[i + 1]!)) {
+      const result = importRecording(dir, hub.store, hub.sessions);
+      process.stdout.write(`imported ${result.sessionId} · ${result.records} records\n`);
+    }
+  }
+  const link = hub.uiUrl();
+  process.stdout.write(`cortex-inspector · listening on ${hub.url}\n`);
+  process.stdout.write(`ui · ${link}\n`);
+  process.stdout.write(`apps dial in when ${hub.paths.key} exists (it does now)\n`);
+  if (!argv.includes('--no-open')) openBrowser(link);
+
+  const shutdown = () => {
+    void hub.close().then(() => process.exit(0));
+  };
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
+}
+
+main(process.argv.slice(2)).catch((err: unknown) => {
+  process.stderr.write(`cortex-inspector · ${err instanceof Error ? err.message : String(err)}\n`);
+  process.exitCode = 1;
+});

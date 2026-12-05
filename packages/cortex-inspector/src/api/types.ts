@@ -1,0 +1,325 @@
+/**
+ * The hub's HTTP API shapes, shared with the web app (imported as types only)
+ * and returned by the MCP tools. Plain JSON: epoch ms, no Dates, no classes.
+ */
+
+import type { AgentInfo, CallPurpose, LoopRole, MemoryThresholds, UsageData } from '@animus-labs/cortex/inspector';
+
+/** Context parts as the UI draws them: the manifest's segments, with tools split out of the system head. */
+export type PartKind =
+  | 'system'
+  | 'tools'
+  | 'slot'
+  | 'observations'
+  | 'history'
+  | 'stable_injection'
+  | 'headline'
+  | 'volatile_injection'
+  | 'tick';
+
+export type SessionState = 'attached' | 'connected' | 'ended' | 'recorded';
+
+export type CacheVerdict = 'cold' | 'hit' | 'partial' | 'miss' | 'break' | 'none';
+
+export type EntityRef =
+  | { type: 'call'; id: string }
+  | { type: 'tool'; id: string }
+  | { type: 'exchange'; id: string }
+  | { type: 'loop'; id: string }
+  | { type: 'memory'; id: string }
+  | { type: 'log'; id: number };
+
+export interface SessionListItem {
+  id: string;
+  appName: string;
+  pid: number;
+  source: 'live' | 'recording';
+  state: SessionState;
+  startedAt: number;
+  endedAt: number | null;
+  cortexVersion: string;
+  calls: number;
+  costUsd: number;
+}
+
+export interface MemoryGauges {
+  observationTokens: number;
+  generation: number;
+  bufferedChunks: number;
+  thresholds: MemoryThresholds;
+  /** Latest context use as a share of the window (0-1), when known. */
+  utilization: number | null;
+  /** Observation tokens at which reflection fires. */
+  reflectionAt: number | null;
+  swaps: number;
+  reflections: number;
+  observerRuns: number;
+  running: 'observer' | 'reflector' | null;
+}
+
+export interface LoopSummary {
+  loopPath: string;
+  agentId: string;
+  role: LoopRole;
+  modelId: string | null;
+  provider: string | null;
+  contextWindow: number | null;
+  parentLoopPath: string | null;
+  depth: number;
+  label: string;
+  calls: number;
+  costUsd: number;
+  /** Tokens in the latest turn call's context. */
+  lastContextTokens: number | null;
+  lastParts: PartTokens[];
+  cacheReadShare: number | null;
+  inFlight: boolean;
+  memory: MemoryGauges | null;
+  disposed: boolean;
+}
+
+export type AlertSeverity = 'warning' | 'serious' | 'critical';
+
+export interface Alert {
+  id: string;
+  severity: AlertSeverity;
+  kind: 'cache_break' | 'error' | 'retry' | 'memory_error' | 'safety_block' | 'sandbox_denial' | 'stream_gap' | 'dead_letter' | 'permission_denied';
+  message: string;
+  ts: number;
+  loopPath: string | null;
+  target: EntityRef | null;
+}
+
+export interface SessionTotals {
+  costUsd: number;
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  calls: number;
+  toolCalls: number;
+  /** Share of all input tokens read from cache (0-1). */
+  cacheReadShare: number | null;
+}
+
+export interface SessionSummary {
+  session: SessionListItem;
+  agents: Array<AgentInfo & { cortexVersion?: string }>;
+  loops: LoopSummary[];
+  totals: SessionTotals;
+  alerts: Alert[];
+  /** Highest record seq folded; changes whenever anything changes. */
+  version: number;
+  gaps: Array<{ dropped: number; fromSeq: number; toSeq: number; reason: string }>;
+}
+
+export interface PartTokens {
+  kind: PartKind;
+  name?: string;
+  /** Calibrated estimate. */
+  tokens: number;
+}
+
+export interface CallListItem {
+  callId: string;
+  seq: number;
+  agentId: string | null;
+  loopPath: string | null;
+  runId: string | null;
+  purpose: CallPurpose;
+  provider: string;
+  modelId: string;
+  startedAt: number;
+  durationMs: number | null;
+  ttftMs: number | null;
+  usage: UsageData | null;
+  stopReason: string | null;
+  error: string | null;
+  inFlight: boolean;
+  parts: PartTokens[];
+  /** Calibrated total input tokens (measured when the response arrived). */
+  totalTokens: number;
+  verdict: CacheVerdict;
+  exchangeId: string | null;
+  toolCallIds: string[];
+  sentence: string;
+}
+
+export interface MessageRow {
+  index: number;
+  ref: string;
+  role: string;
+  tokens: number;
+  partIndex: number;
+  preview: string;
+  /** Not present in the previous call of this cache stream. */
+  isNew: boolean;
+  /** Microcompaction trimmed it in this request. */
+  trimmed?: { action: string; savedTokens: number };
+}
+
+export interface CallPart extends PartTokens {
+  range: [number, number];
+  changed: boolean;
+}
+
+export interface CacheAnalysis {
+  verdict: CacheVerdict;
+  previousCallId: string | null;
+  /** Messages shared with the previous call, from the front. */
+  commonPrefix: number;
+  /** Calibrated tokens a prefix cache could have reused. */
+  expectedReusable: number;
+  read: number;
+  written: number;
+  uncached: number;
+  divergence: {
+    index: number;
+    partKind: PartKind | null;
+    partName?: string;
+    cause: string;
+  } | null;
+  /** Tokens that were cached before and had to be written again. */
+  lostTokens: number;
+  hints: string[];
+  sentence: string;
+}
+
+export interface CallDetail extends CallListItem {
+  callParts: CallPart[];
+  messages: MessageRow[];
+  cache: CacheAnalysis;
+  previousCallId: string | null;
+  nextCallId: string | null;
+  systemRef: string | null;
+  payloadRef: string | null;
+  responseRef: string | null;
+  breakpoints: { slotEnd: number; boundary: number; api?: { bp2: number; bp3: number } } | null;
+  removed: { microcompacted: number; failsafeHidden: number };
+  contextWindow: number | null;
+  activationTokens: number | null;
+  tools: ToolCallItem[];
+  /** Memory events in this loop since the previous call of the stream. */
+  memoryBefore: MemoryEventItem[];
+}
+
+export interface ToolCallItem {
+  toolCallId: string;
+  toolName: string;
+  loopPath: string | null;
+  callId: string | null;
+  startedAt: number;
+  durationMs: number | null;
+  isError: boolean;
+  argsRef: string | null;
+  resultRef: string | null;
+  inFlight: boolean;
+  permission: { decision: 'allow' | 'deny'; decidedBy: string; waitMs: number | null } | null;
+  safety: { decision: 'allow' | 'block'; layer: string | null; reason: string | null } | null;
+  persisted: { mode: string; originalSize: number; keptSize: number } | null;
+  summary: string;
+}
+
+export type MemoryEventKind = 'observer' | 'reflector' | 'swap' | 'activation' | 'reflection' | 'error' | 'recovered' | 'gap' | 'overflow_drop';
+
+export interface MemoryEventItem {
+  id: string;
+  kind: MemoryEventKind;
+  loopPath: string | null;
+  ts: number;
+  endTs: number | null;
+  outcome: string | null;
+  trigger: string | null;
+  callId: string | null;
+  sentence: string;
+  refs: { observations?: string; previous?: string; next?: string };
+  numbers: Record<string, number>;
+}
+
+export type StepKind = 'utterance' | 'speech' | 'directive' | 'run' | 'delivery' | 'subagent' | 'lifecycle' | 'memory' | 'ask';
+
+export interface ExchangeStep {
+  kind: StepKind;
+  ts: number;
+  loopPath: string | null;
+  label: string;
+  text?: string;
+  textRef?: string;
+  ref?: EntityRef;
+  run?: {
+    runId: string;
+    outcome: string | null;
+    endTs: number | null;
+    calls: Array<{ callId: string; verdict: CacheVerdict; durationMs: number | null; purpose: CallPurpose; inFlight: boolean }>;
+    tools: Array<{ toolCallId: string; name: string; durationMs: number | null; isError: boolean }>;
+    costUsd: number;
+  };
+  delivery?: { wake: string | null; via: string | null; heldMs: number | null };
+}
+
+export interface Exchange {
+  id: string;
+  index: number;
+  startedAt: number;
+  endedAt: number | null;
+  inFlight: boolean;
+  userText: string | null;
+  /** The last thing the agent said for this exchange. */
+  replyText: string | null;
+  replyRef: string | null;
+  steps: ExchangeStep[];
+  loops: string[];
+  tools: Array<{ name: string; count: number }>;
+  stats: {
+    calls: number;
+    toolCalls: number;
+    costUsd: number;
+    durationMs: number | null;
+    cacheReadShare: number | null;
+    memoryEvents: number;
+    alerts: number;
+  };
+  sentence: string;
+}
+
+export interface LogLine {
+  seq: number;
+  ts: number;
+  level: 'debug' | 'info' | 'warn' | 'error';
+  loopPath: string | null;
+  message: string;
+  data?: unknown;
+}
+
+export interface Selection {
+  sessionId: string | null;
+  view: string | null;
+  entity: EntityRef | null;
+  loopPath: string | null;
+  range: [number, number] | null;
+  updatedAt: number;
+}
+
+/** Pushed on /live. */
+export type LiveNotice =
+  | { t: 'session'; sessionId: string; version: number; kinds: string[] }
+  | { t: 'sessions' };
+
+export interface MemoryView {
+  loopPath: string;
+  contextWindow: number | null;
+  state: {
+    observationsRef: string;
+    observationTokens: number;
+    generation: number;
+    bufferedChunks: Array<{ endIndex?: number; tokensObserved: number; createdAt: number }>;
+    observedPrefix: number | null;
+    thresholds: MemoryThresholds;
+    utilization: number | null;
+    ts: number;
+  } | null;
+  gauges: MemoryGauges | null;
+  events: MemoryEventItem[];
+  /** Context tokens and observation tokens per turn call, for the memory chart. */
+  series: Array<{ callId: string; ts: number; total: number; observations: number; history: number }>;
+}

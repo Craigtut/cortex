@@ -1,6 +1,6 @@
 # Inspector product design
 
-What the inspector is for, how a developer moves through it, and what each view shows. Half of this project is figuring out what data exists. The other half is making a large, fast-moving pool of that data understandable quickly. This document covers the second half.
+What the inspector is for, how a developer moves through it, and what each view shows. Half of this project is capturing what happens inside Cortex. The other half, this document, is making a large, fast-moving pool of that data understandable at a glance, while every detail stays one or two clicks away.
 
 ## Who it's for
 
@@ -11,211 +11,237 @@ Not for end users of consumer apps. The inspector is a local development tool.
 
 ## The questions it answers
 
-Every view exists to answer one of these quickly:
+People arrive with a symptom, not a record kind. The entry points are built around these questions, roughly in order of how often they're asked:
 
-1. **What exactly did the model see?** For any call: every segment, every message, the raw payload.
-2. **Why did it do that?** Trace a reply back to the context, injections and handoffs that produced it.
-3. **Is caching working?** What was read from cache, what broke the prefix, how much the breaks cost.
-4. **What is memory doing right now, and why?** What's observed, buffered, active and still raw; which threshold will fire next; what each observer and reflector run did.
-5. **How do the talker and reasoner differ, and what crossed between them?**
-6. **Why was this blocked or allowed, and who decided?**
-7. **What state is everything in right now?** Slots, skills, MCP, budgets, sub-agents, queues.
+1. **Why did it say or do that?** Trace a reply back to the context, injections and handoffs that produced it.
+2. **What exactly did the model see?** For any call: every part of the context, every message, the raw payload.
+3. **Why is it slow or expensive?** Where wall time and money went, call by call and tool by tool.
+4. **What does memory hold, and why did it forget something?** What's observed, swapped out, buffered and still raw; what fires next.
+5. **Is caching working?** What was read from cache, what broke the prefix, what each break cost.
+6. **What crossed between the talker and the reasoner?**
+7. **Why was this blocked or allowed, and who decided?**
+8. **What state is everything in right now?**
+
+## The mental model the UI teaches
+
+Cortex, seen from above, is one sentence:
+
+> A **conversation** is produced by **loops** (talker, reasoner, sub-agents) that make **calls**. Each call's input is a **context window** built from **parts**. Over time **memory** folds old history into observations, the **cache** makes the stable front of the window cheap, and **gates** decide what tools may do.
+
+Every noun in that sentence is a first-class thing in the UI, with its own glyph, color and inspector panel. A developer who uses the inspector for ten minutes should be able to say that sentence back. The structure of the screen is the explanation.
+
+## The abstraction ladder
+
+Five levels, from glance to raw. Each level has a compact form that appears inside the level above it, so the user always sees the next level down in summary before choosing to open it.
+
+| Level | Unit | Answers | Compact form used one level up |
+|---|---|---|---|
+| 1. Session | The whole process | Is it healthy? What's it doing? What has it cost? | Session row in the rail, with live dot and cost |
+| 2. Exchange | One user message and everything it caused, until work settles | What happened when I said this? | Exchange card in the Story |
+| 3. Run | One loop's agentic run: its calls and tool calls | How did this loop get to its answer? | Run block in the exchange strip and on the timeline |
+| 4. Call | One LLM request and its response | What did the model see, what changed, what came back? | Call glyph: a micro context bar with cache shading |
+| 5. Content | Messages, payloads, blobs | The exact bytes | Collapsible rows inside the call inspector |
+
+The **exchange** is the key abstraction. Developers think in "I asked it X and it did Y", not in call ids. In duplex an exchange is the chain the session log already records by causation: the user's utterance, the talker's reply, any directive, the reasoner runs it caused (by cause tags), their deliveries, and the talker's follow-up speech. In passthrough it's the facade prompt and the run that served it. Background work that outlives its exchange stays attached to the exchange that started it, drawn as a tail that keeps going.
 
 ## Design principles
 
-- **Live first.** Attached sessions update in place. A "follow" mode keeps the newest activity in view. Recorded sessions use the same views.
-- **Overview, then drill down.** Every screen starts with a summary that answers "is anything wrong" in a glance. Detail is one click away, never in the way.
-- **One entity, many views.** A call is a single object reachable from the timeline, the cache view, the memory view and search. Opening it always shows the same inspector panel. Same for tool calls, memory runs, decisions and log entries.
-- **Show causes, not just effects.** Every warning links to its cause: a cache break links to the segment that changed, a memory swap to the threshold that fired, a block to the layer that decided.
-- **Geometry means tokens.** Wherever context is drawn, widths are proportional to tokens. Two bars of the same width hold the same amount of context.
-- **Estimated versus measured is always visible.** Provider-reported numbers (usage, cache reads) are exact. Per-segment token counts are estimates calibrated to them. The UI marks which is which.
-- **One color language.** Each segment kind has one color used everywhere: composition bars, timelines, diffs, the memory ribbon, legends. Learn it once.
-- **Dense but calm.** A developer tool with lots on screen, a restrained palette, monospace for content, color reserved for meaning.
-- **Keyboard first, deep links everywhere.** A command palette, arrow-key navigation through calls, and a URL for every entity and view.
-- **Agent parity.** Anything you can see, an agent can fetch, and an agent can ask what you're looking at.
+- **Start from the conversation.** The landing view is what the user of the agent saw, with the machinery underneath. Time-based and resource-based views are one click away for questions the conversation can't frame.
+- **Summary, then detail, then raw.** Every panel opens on a summary that answers "is anything wrong" in a glance. Detail expands in place. Raw content (JSON, payloads) is always the last level, never the first.
+- **One entity, one panel.** A call, tool call, memory run, decision, exchange or loop opens the same inspector panel from wherever it's clicked: story, timeline, chart, search or a link in a log line.
+- **Quiet when normal, loud when not.** Normal activity is drawn in neutrals and recedes. Color and weight go to what needs attention: cache breaks, errors, blocks, retries, stream gaps, memory failures, budget pressure.
+- **Every anomaly links to its cause.** A cache break links to the part of the context that changed and why. A swap links to the threshold that fired. A block links to the layer that decided.
+- **Say it in a sentence.** Each call, exchange, memory event and decision carries a one-line plain-English summary computed from the data, such as "Reasoner call 7 read 21.3k of 23.1k input tokens from cache. Memory swapped 14 messages out before it." Sentences are deterministic templates, never model output.
+- **Geometry means tokens.** Wherever context is drawn, width is proportional to tokens. Two bars of the same width hold the same amount of context.
+- **Measured versus estimated is always visible.** Provider-reported numbers (usage, cache reads) are exact. Per-part token counts are estimates calibrated to them, and the UI marks them with a tilde.
+- **One color language.** Each context part has one color, used in every bar, chart, ribbon, diff and legend. Learn it once.
+- **Fold repetition.** Runs of similar things collapse into one counted chip ("Read ×7 · Grep ×3"). Unchanged context folds into "38 messages unchanged since call 6". Expanding is always one click.
+- **Live first, calm while live.** New activity appears in place. Follow mode keeps the newest exchange in view and pauses itself the moment the user scrolls or selects, so the screen never moves under the cursor.
+- **Keyboard first, deep links everywhere.** Command palette, arrow keys through calls and exchanges, and a URL for every entity, view and time range.
+- **Agent parity.** Anything a person can see, an agent can fetch through MCP, and an agent can ask what the person is looking at.
 
-## Segment color language
+## The context bar
 
-| Segment | Meaning |
-|---|---|
-| System | System head: base prompt plus Cortex operational rules |
-| Tools | Tool declarations |
-| Slot | Consumer slots, each labeled by name |
-| Observations | The `_observations` slot (active observational memory) |
-| History | Older conversation, before the history boundary |
-| Stable injection | Ephemeral context and loaded skills: stable within a turn, inside the cached prefix (BP3) |
-| Volatile injection | Background task state: churns every tick, after BP3 |
-| Headline | The talker's status block (duplex only) |
-| Tick | The current tick's messages |
+The atom of the whole UI. One horizontal bar that stands for one request's context window.
 
-The palette is set in the design pass (below). The constraint now: nine distinguishable categorical colors that work in dark and light themes, with history and tick in a neutral family because they dominate most requests.
+```
+ ┌──────────────────────────────────────────────────────────────────────────┬───────────────┐
+ │▓▓▓▓▓ system │▒▒ tools │░ slots │▓▓▓ observations │ history ···· │ inj │ turn ░░░░│   (free)      │
+ └──────────────────────────────────────────────────────────────────────────┴───────────────┘
+   ████████████████████████████████████████████▏ cached (measured)       ↑ activation   ↑ window
+                 ▲bp2                       ▲bp3
+```
+
+- **Segments**, width proportional to estimated tokens, in the context part colors below.
+- **Cached prefix**: an underline (or a light veil in compact sizes) from the left edge, as long as the measured cache read. Prefix caches across providers are front-to-back, so this is valid without per-provider rules.
+- **Capacity frame**: the bar sits inside a frame as wide as the model's context window (or `contextWindowLimit`). Free space is visible as empty frame.
+- **Threshold ticks** on the frame: memory activation, and the failsafe line.
+- **Breakpoint ticks** where Cortex stamped cache breakpoints (Anthropic only).
+
+It renders at three sizes: a 4 px micro bar inside list rows and call glyphs, a 16 px bar in loop cards and exchange details, and a full-size interactive bar in the call inspector with hover labels per segment. The same component, the same colors, at every size.
+
+## Context part colors
+
+Five hues plus neutrals, validated for adjacent-pair separation under color-vision deficiency on the brand's carbon surface (dataviz validator, OKLab). The interface around them follows the Cortex brand (docs/brand-vision.md), so the brand's signal colors keep their meaning: acid for success and live, amber for running and warnings, cinnabar for errors. No context part uses those.
+
+| Part | Color | Meaning |
+|---|---|---|
+| System | blue `#338ced` | System head: base prompt plus Cortex operational rules |
+| Tools | light blue `#84b9f3` | Tool declarations. A lighter step of the system blue, since pi declares tools inside the system head |
+| Slots | aqua `#00a888` | Consumer slots, each labeled by name |
+| Observations | violet `#9887ef` | Active observational memory. Violet means memory everywhere in the UI |
+| History | neutral gray | Older conversation, before the history boundary |
+| Stable injection | magenta `#e24d8b` | Ephemeral context and loaded skills, inside the cached prefix |
+| Headline | gold `#d28e05` | The talker's status block of running work (duplex only) |
+| Volatile injection | magenta, hatched | Background task state that churns every tick. Same hue as stable injection: both are injections and differ only in how often they change |
+| Current turn | light neutral | The current tick's messages |
+
+History and the current turn are neutral because they dominate most requests. Status (good, warning, serious, critical) always pairs color with an icon and a label, and red appears only for breaks, errors and blocks.
 
 ## Information architecture
 
 ```
-┌──────────────────────────────────────────────────────────────────────────────┐
-│ ● Animus  pid 4121  attached          $0.42   cache 87%   ⚠ 3 alerts   ⌘K   │  session header
-├────────────┬─────────────────────────────────────────────────┬───────────────┤
-│ SESSIONS   │  Overview  Timeline  Context  Memory  Cache     │  INSPECTOR    │
-│ ● Animus   │  Safety  Duplex  State  Console                 │  (drawer)     │
-│ ○ cortex   │ ─────────────────────────────────────────────── │               │
-│   recorded │                                                 │  the selected │
-│            │              active view                        │  call, tool   │
-│ AGENTS     │                                                 │  call, memory │
-│  a1 duplex │                                                 │  run, entry…  │
-│   talker   │                                                 │               │
-│   reasoner │                                                 │               │
-│    task-7  │                                                 │               │
-└────────────┴─────────────────────────────────────────────────┴───────────────┘
+┌───────────────────────────────────────────────────────────────────────────────────────┐
+│ ● fixture-duplex  pid 95897  live   $0.31  ·  ⟳ cache 84%  ·  ctx 52%  ·  ⚠ 2    ⌘K  │ header
+├──────────┬────────────────────────────────────────────────────────────────────────────┤
+│SESSIONS  │ ▁▂▃▄▅▆▅▃▄▅▆▇▆  talker   ┊ context size per call, colored by part,         │ overview
+│● fixture │ ▂▃▅▆▇█▅▆▇█▆▇█  reasoner ┊ with cache line and markers. Brush = time range │ strip
+│○ recorded├────────────────────────────────────────────────────────────┬───────────────┤
+│          │ Story  Timeline  Context  Memory  Cache  Gates             │ INSPECTOR     │
+│LOOPS     │                                                            │               │
+│ ◉ talker │                     active view                            │ selected      │
+│ ◉ reason.│                                                            │ entity        │
+│   └ t-7  │                                                            │               │
+├──────────┴────────────────────────────────────────────────────────────┴───────────────┤
+│ ▸ Console  ·  reasoner: Tool Read finished in 52 ms                    info 93  warn 1 │ drawer
+└───────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-- **Left rail.** Sessions (live, connected but not attached, recorded), then the agents and loops of the selected session. Picking a loop filters the views to it, and "all loops" is the default. A connected session shows an Attach button. Attaching is the moment instrumentation turns on.
-- **Session header.** Live state, cost so far, overall cache hit rate, an alert count (cache breaks, safety blocks, memory errors, retries, budget warnings, stream gaps), and the command palette.
-- **View tabs.** Overview, Timeline, Context, Memory, Cache, Safety, Duplex (duplex sessions only), State, Console.
-- **Inspector drawer.** Opens any entity in place, without leaving the current view. It can be popped out to a full page. Every entity has a route: `/s/:session/call/:callId`, `/s/:session/memory/:loop/run/:runId`, and so on.
-- **Time range.** Shared across views. Brushing a range on the timeline filters the others, and the range lives in the URL.
-- **Command palette (⌘K).** Jump to a call by id, a loop, a view; search content; attach and detach.
+- **Header.** App name, process, live state, then four health numbers: cost so far, cache read share, the fullest loop's context use, and an alert count. Each number opens the view that explains it. The command palette sits at the right.
+- **Rail.** Sessions (live, connected but not attached, recorded), then the loop tree of the selected session. Each loop row carries a live dot, its micro context bar, and its memory state. Selecting a loop filters every view to it and opens the loop inspector. A connected but unattached session shows an Attach button, and attaching is when instrumentation turns on.
+- **Overview strip.** Always visible above the views: a thin chart per loop of context size per call, colored by part, with the cache line and markers for swaps, reflections, breaks and errors. It's the minimap of the session. Brushing it sets the shared time range, and the views follow.
+- **Views.** Six lenses on the same session, ordered by how often each question comes up: Story, Timeline, Context, Memory, Cache, Gates. All share the loop filter, the time range and the selection.
+- **Inspector.** A right-hand panel that opens any entity in place without leaving the view. It can be widened or popped out to a full page. Each entity has a route: `/s/:session/call/:callId`, `/s/:session/exchange/:id`, `/s/:session/loop/:path`.
+- **Console drawer.** Collapsed to one line (the latest log line and level counts). Opens from any view, like a browser devtools console drawer.
+
+Two earlier tabs are gone. Duplex is not a separate tab: handoffs are the spine of the Story and the edges of the Timeline. State is not a tab either: live state belongs to the entity that owns it, so it lives in the loop inspector (context, memory, slots, skills, budget) and the session inspector (MCP servers, sub-agents, queues, dead letters, pending asks).
 
 ## Views
 
-### Overview
+### Story (the landing view)
 
-The landing view for a session. It answers "what's running and is anything wrong".
+The conversation as exchanges, with the machinery underneath each one. Answers "why did it say that" and "what happened when I asked this".
 
-- **Topology.** The agent's loops as a small diagram: talker and reasoner side by side with the session log between them, sub-agents and lookups hanging off the reasoner. A loop pulses while a call is in flight, and edges flash when a directive or delivery crosses.
-- **Loop cards**, one per loop:
-  - state, model, and current context size against the window, drawn as a mini composition bar
-  - cache hit rate and cost
-  - memory gauges: utilization against activation, observation tokens against reflection
-- **Alerts feed.** Newest first. Each alert links to its cause.
-- **Activity strip.** Calls per minute by loop, so bursts and stalls are visible.
+```
+ ┌──────────────────────────────────────────────────────────────────────────────────────┐
+ │ 4  You  Run `git log --oneline -5` and tell me the most recent commit subject.  6.1s │
+ │    ├ talker ▸ "On it, checking the log."                                        $0.01│
+ │    │   ↓ directive                                                                   │
+ │    ├ reasoner  ▮▮▮  Bash ⧗0.9s   (2 calls · 1 tool · cache 91%)                      │
+ │    │   ↑ delivery (when idle, held 0 ms)                                             │
+ │    └ talker ▸ "The latest commit is: docs(cortex): document credential status…"      │
+ │      ◆ memory buffered 3.1k tokens                                                   │
+ └──────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+- **Collapsed card**: the user's message, the final reply, duration, cost, and a one-line process strip of glyphs: which loops ran, call count, grouped tool chips, memory events (violet diamonds), alerts (red). Most exchanges need nothing more.
+- **Expanded card**: a vertical sequence of what happened, one row per step: talker speech, directive, reasoner run with its calls and tool calls, sub-agent branches, deliveries with the scheduler's decision (delivered on interrupt, at a lull, held, degraded), asks voiced and answered, memory runs. Each step has its sentence and opens in the inspector.
+- **Live**: the in-flight exchange sits at the bottom with a progress state (which loop is working, current call streaming). Background work still running from an older exchange shows as a live tail on that card.
+- **Filters**: alerts only, loop, tool name, free text.
 
 ### Timeline
 
-The main way to move around a session in time. Swimlanes, modeled on Temporal's timeline view.
+All activity on a time axis, for questions about latency, concurrency and "what was happening when".
 
-- **Lanes.** One per loop (talker, reasoner, each sub-agent and lookup), plus a Memory lane per loop that has memory activity, and a Side calls lane for WebFetch, classifier and consumer one-shots.
-- **Calls** are bars colored by purpose, with tool calls nested beneath them. A bar's fill shows the share of input read from cache.
-- **Markers:**
-  - cache breaks: a notch at the call
-  - safety decisions: shield glyphs, red for blocks
-  - permission waits: a hatched span while waiting on a person
-  - memory events: observer and reflector runs as bars, activation and swap as diamonds
-  - stream gaps: a dashed region
-- **Edges** cross lanes for directives (talker to reasoner) and deliveries (reasoner to talker), labeled with the wake class.
-- **Interaction.**
-  - Zoom and pan with the trackpad.
-  - Brush to set the shared time range.
-  - Click to open in the drawer.
-  - Toggle between a time axis and a compact sequence (order only).
-  - Follow mode pins to now.
-
-### Call inspector
-
-The core view, shown in the drawer or as a page. One LLM call.
-
-- **Header.** Loop, purpose, model, start, duration, time to first token, input and output tokens, cost, stop reason, cache verdict. Plus links to the run, the triggering tool call (for side calls), and the previous and next call in the loop.
-- **Composition bar.** The whole request as one horizontal bar, segment widths proportional to tokens. Overlays:
-  - the measured cached prefix, as shading from the left
-  - breakpoint ticks where Cortex stamped them
-  - the divergence marker against the previous call in this loop
-
-  Hovering a segment shows its name, tokens, and whether it changed since the previous call.
-- **Tabs:**
-  - **Composition.** Messages grouped under their segments, each group collapsible, with per-message token estimates. New-since-previous badges. Ghost rows for messages this request's compaction removed, each labeled swap, microcompacted or failsafe.
-  - **Diff.** Against the previous call in the same loop (or any chosen call), at segment level first, then message level. The first divergence is highlighted with its cause.
-  - **Payload.** The provider-native request, exactly as sent.
-  - **Response.** The assistant message: text, thinking, tool calls, usage.
-  - **Timing.** Request, first token, done, and for agentic turns the tool executions that followed.
+- **Lanes**: one per loop (talker, reasoner, each sub-agent nested under its parent), a thin memory lane under each loop with memory activity, and a side-calls lane (WebFetch, classifier, one-shots). Lanes collapse to a single row of glyphs.
+- **Calls** are bars. The left part of each bar is filled in proportion to cache read, so cold and broken calls stand out as hollow. Tool executions hang beneath their call as thinner bars. Permission waits are hatched.
+- **Markers**: cache breaks (red notch), safety blocks (shield), memory runs (violet bars) and swaps (violet diamonds), errors and retries, stream gaps (dashed region).
+- **Edges** cross lanes for directives and deliveries.
+- **Interaction**: pan and zoom with the trackpad, brush to set the time range, click to inspect, follow mode pins to now. A toggle switches the axis from wall time to call order, which keeps fast bursts readable.
 
 ### Context
 
-Compares the talker's and the reasoner's context, and shows how context changes over time.
+What the model sees, and how that changes. Per loop, or two loops side by side.
 
-- **Side by side.** The latest request composition of two loops (talker and reasoner by default) at the same moment, with a time scrubber. Segments that are identical in both (shared slots, the shared base prompt) are linked visually, so it's obvious what's shared and what's unique. The talker's headline block and the reasoner's dispatch messages stand out.
-- **Composition over time.** A stacked area chart per loop: tokens per segment kind for each call. It shows growth, observation swaps cutting history, observations growing, reflection shrinking them, and injections churning.
-- **Handoff trail.** Pick a directive and see its path: talker tool call, then the directive entry, then the composed dispatch message, then the reasoner request that contains it. Pick a delivery to see the reverse path into the talker's context.
+- **Context river**: a stacked area per loop with one step per call, each band a context part. Overlaid: the measured cache read as a line, the window limit and the memory activation threshold as horizontal rules. This one chart tells the session's whole context story: history growing, swaps cutting the history band while the observations band grows, reflections shrinking observations, injections churning, and the cache line dropping at each break. Hover shows a call; click opens it.
+- **Compare**: the latest context bar of two loops (talker and reasoner by default) at the same moment, stacked and aligned, with shared parts (the same slot, the same base prompt) linked by a band. A time scrubber moves both.
+- **Handoff trail**: pick a directive or delivery and see its path through both contexts: the talker's tool call, the log entry, the dispatch message, the reasoner request that carries it, and the reverse for deliveries.
 
 ### Memory
 
-The full observational memory lifecycle, per loop.
+The observational memory lifecycle, per loop.
 
-- **Live state:**
-  - Active observations: rendered text, tokens, generation.
-  - Buffered chunks, each with the history range it covers and the tokens it observed.
-  - The unobserved tail and the verbatim tail.
-- **History ribbon.** The loop's conversation as a horizontal ribbon of messages, token-proportional, colored by memory state:
-  - swapped out (gone from context, represented by observations)
-  - observed and still in context
-  - buffered (covered by a chunk, not yet active)
-  - unobserved
-  - verbatim tail
-
-  This makes "what does the model still see raw" a glance.
-- **Trigger gauges.** Each gauge shows its current value, its threshold, and the projected point it will fire:
-  - unobserved tokens against the buffer interval: next observer run
-  - context utilization against the activation threshold: next activation and swap
-  - observation tokens against the reflection threshold, with the reflection buffer activation mark: next reflection
-- **Lifecycle timeline:**
-  - observer runs, from input range to resulting chunk
-  - activations, where chunks become active and messages swap out
-  - reflections, showing generation n to n+1 with tokens before and after
-  - errors, recoveries and gaps
-
-  Clicking a run opens its LLM call. A reflection opens a text diff of the observations before and after.
+- **Ribbon**: every message the loop has ever had, left to right, token-proportional, colored by memory state: swapped out (now represented by observations), observed but still in context, buffered (covered by a chunk not yet active), unobserved, and the verbatim tail. "What does the model still see raw" becomes a glance.
+- **Gauges**, each a filled track with the threshold marked and the projected firing point:
+  - unobserved tokens against the buffer interval: the next observer run
+  - context use against the activation threshold: the next swap
+  - observation tokens against the reflection threshold, with the reflection buffer mark: the next reflection
+- **Lifecycle lane**: observer runs (from input range to resulting chunk), activations and swaps, reflections (generation n to n+1, tokens before and after), errors, cancellations and stale results.
+- **Observations**: the current observation text, generation and size. A reflection opens a before-and-after text diff. An observer run opens its input range, its output, and its LLM call.
 
 ### Cache
 
-Whether caching is working and what breaks it, per loop.
+Whether caching is working, what breaks it, and what that costs.
 
-- **Call strip.** Each call as a stacked bar of input tokens: read from cache, written to cache, uncached. Verdict markers on top: cold, hit, break, miss, partial.
-- **Break summary.** Breaks grouped by cause with counts and lost tokens (for example: 7 observation swap, 3 slot `memory` changed, 2 TTL expired). This shows which parts of Cortex cost the most cache.
-- **Miss hints.** Time since the previous call against the configured retention, and "this model never reported a cache read" when the provider isn't caching.
-- Clicking a break opens the call inspector's Diff tab at the divergence.
+- **Call strip**: one stacked bar per call of input tokens: read from cache, written, uncached. Verdict glyphs on top: cold, hit, partial, miss, break.
+- **Breaks by cause**: counts and lost tokens grouped by cause (observation swap, slot changed, tool list changed, injection changed, TTL expired, history edited). This shows which Cortex mechanism costs the most cache.
+- **Cost view**: money per loop and per purpose (turn, observer, reflector, classifier, side calls), so "why is it expensive" has an answer.
+- **Miss hints**: idle time against the retention window, and "this model never reported a cache read" when the provider isn't caching.
+- A break opens the call inspector's Changes tab at the divergence.
 
-### Safety and permissions
+### Gates
 
 Every gate a tool call went through.
 
-- **Funnel.** Tool calls requested, then past permissions, then past Bash safety layers, then executed, then sandbox-denied. Each stage is clickable.
-- **Decision table.** Time, loop, tool, an argument summary, and the gate that decided:
-  - which Bash layer (0 catastrophic floor through 7 classifier)
-  - permission mode, consumer hook, user, or duplex broker
-  - sandbox
+- **Funnel**: tool calls requested, then past permissions, then past Bash safety layers, then executed, then denied by the sandbox. Each stage filters the table below.
+- **Decisions**: time, loop, tool, an argument summary, the deciding gate (Bash layer by name, permission hook, auto-approval, the user, the duplex broker, the sandbox), the outcome, and the wait for a person drawn as a small bar.
+- **Asks**: permission asks with their lifecycle: opened, voiced, settled.
 
-  Plus outcome, wait time for a person, and links to the tool call and, for Layer 7, the classifier's LLM call.
-- **Asks.** Duplex permission asks with their full lifecycle: opened, voiced, answered, timed out, dropped.
+## Inspector panels
 
-### Duplex
+### Call
 
-The conversation between the loops, for duplex sessions.
+The core panel.
 
-- **Sequence diagram.** Talker lane, session log lane, reasoner lane. Shows utterances and replies, directives with receipts, deliveries with wake class and the scheduler's decision (delivered, held, degraded, absorbed), asks voiced and answered, lifecycle notes (dispatch refused, budget breached).
-- **Headline history.** The headline block the talker saw on each call, diffable.
-- **Router gauges.** Interrupt token bucket, pending deliveries, dispatches this turn and this exchange.
+- **Header**: loop, purpose, model, timing (queued, first token, done), input and output tokens, cost, stop reason, cache verdict, and the sentence. Previous and next call in the loop with arrow keys.
+- **Context bar** at full size with hover labels.
+- **Changes**: the previous call's bar above this one, aligned, with bands joining unchanged parts and the changed region highlighted. The first divergence is labeled with its cause ("observation swap removed 14 messages", "slot `memory` changed"). Below, the list of added, removed and edited messages. This is how a cache break becomes obvious.
+- **Context**: messages grouped under their parts, each group collapsed to a summary line ("History · 14 messages · ~9.3k"). Groups expand to a virtualized list with per-message estimates, new-since-previous badges, and ghost rows for messages compaction removed in this request.
+- **Response**: text, thinking, tool calls (each opening its tool call), usage.
+- **Raw**: the provider payload as sent, as a collapsible JSON tree.
 
-### State
+### Exchange, run, tool call, memory run, decision
 
-Live panels for the rest of the internals, updated while visible: slots and their contents, skills (advertised and loaded), MCP servers (connection state, tools), budgets, sub-agents, delivery queues and dead letters, pending asks, session usage by category, the resolution report.
+Each opens with its sentence and its key numbers, then the steps or content beneath, then raw. A tool call shows its arguments, its result (with persisted or bookended size), the permission and safety path it went through, and the call that requested it.
 
-### Console
+### Loop
 
-Scoped log lines with level and loop filters. Every line that refers to an entity links to it.
+Opened from the rail: model, state, the context bar of the latest call, memory gauges, slots and their sizes, loaded skills, budget, and recent calls.
+
+### Session
+
+Opened from the header: process and Cortex version, topology, MCP servers and their tools, sub-agents, delivery queues and dead letters, pending asks, usage by purpose, and stream gaps.
+
+## Motion
+
+Motion explains change and nothing else. A call in flight pulses its glyph. A new exchange slides in. A context bar grows its segments when a call completes. Edges flash once when a handoff crosses. Everything honors reduced motion.
+
+## Theme and voice
+
+The Cortex brand: carbon surfaces with moss panels, bone type, acid used rarely for live and resolved states. DM Mono carries mechanism (numbers, ids, readouts, content, the context bar labels). DM Sans carries prose (sentences, descriptions, empty states). Labels speak like the brand's readout: `observer · running`, `context 31.2k / 60k`, `cache · 92% read`. A light theme may follow later with its own validated steps, not an inversion.
 
 ## The agent experience
 
-- **Same data.** The MCP tools in architecture.md cover every view's data.
-- **What I'm looking at.** The UI publishes its selection to the hub: the open entity, the time range, the active view and loop. `get_selection` returns it, so "look at the call I have open" works with no copying of ids.
-- **Copy for agent.** Every entity has a button that copies a short reference (`inspector:call/c-8f2a`) to paste into an agent chat. `get_call` and friends accept it.
-- **Sized for context windows.** Tools return summaries and refs by default and expand content only on request.
+- **Same data.** The MCP tools in architecture.md cover every view's data, including exchanges.
+- **What I'm looking at.** The UI publishes its selection to the hub: the open entity, the time range, the active view and loop. `get_selection` returns it, so "look at the call I have open" works without copying ids.
+- **Copy for agent.** Every inspector panel has a button that copies a short reference (`inspector:call/c19`) to paste into an agent chat.
+- **Sized for context windows.** Tools return summaries and the sentences by default and expand content only on request.
 
 ## Design process
 
-Following D14:
-
-1. The data path is built first, and real Cortex Code sessions are recorded: a long duplex conversation with memory activation and reflection, sub-agent work, permission asks, a few deliberate cache breaks.
-2. A design pass against those recordings. Visual direction, the segment palette, and mockups of the overview, call inspector, memory view and context comparison. Craig reviews these before the full UI build.
-3. The UI build, using the recordings as development fixtures. The hub can serve an imported recording, so every view is built against real shapes and real volumes.
+1. Real Cortex sessions are recorded with `CORTEX_INSPECT=record`: a duplex conversation with memory activation and reflection, sub-agent work, permission waits, and cache breaks. These are the development fixtures.
+2. The shell, the Story, the overview strip and the call inspector are built first against those recordings, and Craig reviews them running before the remaining views are built.
+3. The rest of the views follow, each checked against the fixtures at real volume.
 
 ## UI stack
 
@@ -225,8 +251,8 @@ Following D14:
 | Routing | TanStack Router (typed routes, search-param state for time range and filters) |
 | Server data | TanStack Query, invalidated by the `/live` feed |
 | UI state | Zustand: selection, follow mode, panel layout, theme |
-| Styling | Panda CSS, with the segment palette and spacing as tokens |
+| Styling | Panda CSS, with the part palette and spacing as tokens |
 | Motion | Motion, for state transitions and live pulses only. Respects reduced motion |
 | Icons | Phosphor |
-| Long lists | TanStack Virtual for message lists, call lists and the console |
-| Charts and timeline | Custom SVG (canvas if profiling demands it). Off-the-shelf chart libraries don't fit the timeline or the composition bar |
+| Long lists | TanStack Virtual for message lists, exchanges and the console |
+| Charts and timeline | Custom SVG (canvas if profiling demands it). Off-the-shelf chart libraries don't fit the context bar, the river or the timeline |
