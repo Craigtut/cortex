@@ -1,0 +1,115 @@
+/**
+ * A loop's identity in the inspector: which agent it belongs to, its role,
+ * and the attribution scope its model calls carry.
+ *
+ * A facade or a parent loop adopts the loop right after creating it. A loop
+ * nobody adopts is a standalone AgentLoop: it registers as its own agent the
+ * first time it needs a scope (its first model call), honoring its own
+ * `inspector` config. Registration is cheap and inert while no hub is
+ * attached; see docs/inspector/architecture.md.
+ */
+
+import { inspectorProbe, type AgentHandle } from '../inspector/probe.js';
+import type { InspectScope } from '../inspector/scope.js';
+import type { CallPurpose, LoopRole } from '../inspector/protocol/records.js';
+import type { InspectorConfig } from '../types.js';
+
+export interface LoopInspectionPorts {
+  loopPath: string;
+  /** The loop's own inspector config (standalone loops only; a facade strips it). */
+  config: InspectorConfig | undefined;
+  currentRunId(): string | undefined;
+  model(): { modelId?: string; provider?: string; contextWindow?: number };
+}
+
+export class LoopInspection {
+  private agent: AgentHandle | null = null;
+  private ownsAgent = false;
+  private disposed = false;
+
+  constructor(private readonly ports: LoopInspectionPorts) {}
+
+  /** Join `agent` with `role`. Replaces a standalone registration if one was made. */
+  adopt(agent: AgentHandle, role: LoopRole, parentLoopPath?: string): void {
+    if (this.disposed) return;
+    this.release();
+    this.agent = agent;
+    this.ownsAgent = false;
+    const model = this.ports.model();
+    agent.registerLoop({
+      loopPath: this.ports.loopPath,
+      role,
+      ...(model.modelId ? { modelId: model.modelId } : {}),
+      ...(model.provider ? { provider: model.provider } : {}),
+      ...(model.contextWindow ? { contextWindow: model.contextWindow } : {}),
+      ...(parentLoopPath ? { parentLoopPath } : {}),
+    });
+  }
+
+  /** The agent this loop belongs to, registering standalone if nobody adopted it. */
+  handle(): AgentHandle | null {
+    if (this.disposed) return null;
+    if (!this.agent) this.registerStandalone();
+    return this.agent;
+  }
+
+  /** The scope for a model call made by this loop. */
+  scope(purpose: CallPurpose, manifestSeq?: number): InspectScope {
+    const runId = this.ports.currentRunId();
+    return {
+      agentId: this.handle()?.agentId ?? null,
+      loopPath: this.ports.loopPath,
+      ...(runId ? { runId } : {}),
+      purpose,
+      ...(manifestSeq !== undefined ? { manifestSeq } : {}),
+    };
+  }
+
+  /** Unregister the loop (and its standalone agent). */
+  dispose(): void {
+    if (this.disposed) return;
+    this.release();
+    this.disposed = true;
+  }
+
+  private registerStandalone(): void {
+    const config = this.ports.config;
+    if (config?.enabled === false) inspectorProbe.disable();
+    if (config?.redact) inspectorProbe.setRedactor(config.redact);
+    const agent = inspectorProbe.registerAgent({
+      ...(config?.label ? { label: config.label } : {}),
+      mode: 'standalone',
+    });
+    this.adopt(agent, 'main');
+    this.ownsAgent = true;
+  }
+
+  private release(): void {
+    if (!this.agent) return;
+    this.agent.unregisterLoop(this.ports.loopPath);
+    if (this.ownsAgent) this.agent.dispose();
+    this.agent = null;
+    this.ownsAgent = false;
+  }
+}
+
+/** The inspector purpose for a direct completion's usage category. */
+export function purposeForUsageCategory(category: string): CallPurpose {
+  switch (category) {
+    case 'observer':
+    case 'observation':
+      return 'observer';
+    case 'reflector':
+      return 'reflector';
+    case 'webfetch':
+      return 'webfetch';
+    case 'bash_utility':
+      return 'bash_classifier';
+    case 'direct':
+    case 'structured':
+    case 'utility':
+      return category;
+    default:
+      return 'other';
+  }
+}

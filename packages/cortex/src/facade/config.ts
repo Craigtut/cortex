@@ -275,6 +275,8 @@ export const CONFIG_ROUTING: { [K in keyof Required<CortexAgentConfig>]: ConfigD
   logger: 'shared',
   workingDirectory: 'shared',
   diagnostics: 'shared',
+  // The facade registers the agent and adopts its loops; loops never see it.
+  inspector: 'facade',
   // Shared; the loop stamps origin (loopPath) into persistence metadata.
   persistResult: 'shared',
   // The facade derives distinct stable per-loop cache ids from it in 2b.

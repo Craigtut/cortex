@@ -86,7 +86,7 @@ export class InspectorProbe {
   active = false;
 
   private options: ProbeOptions;
-  private paths: InspectorPaths;
+  private pathsValue: InspectorPaths | null;
   private recorder: Recorder;
   private connection: HubConnection | null = null;
   private disk: DiskSink | null = null;
@@ -101,8 +101,17 @@ export class InspectorProbe {
 
   constructor(options: ProbeOptions = {}) {
     this.options = options;
-    this.paths = options.paths ?? inspectorPaths();
+    this.pathsValue = options.paths ?? null;
     this.recorder = this.createRecorder();
+  }
+
+  /**
+   * Resolved on first use, never at import: the probe is a module singleton,
+   * and a consumer (or its tests) may not have the home directory ready yet.
+   */
+  private get paths(): InspectorPaths {
+    this.pathsValue ??= inspectorPaths();
+    return this.pathsValue;
   }
 
   // -------------------------------------------------------------------------
@@ -218,7 +227,7 @@ export class InspectorProbe {
     this.connection = null;
     this.disk = null;
     this.options = options;
-    this.paths = options.paths ?? inspectorPaths();
+    this.pathsValue = options.paths ?? null;
     this.recorder = this.createRecorder();
     this.attached = false;
     this.active = false;
@@ -248,12 +257,13 @@ export class InspectorProbe {
   private ensureStarted(): void {
     if (this.started || this.hardOff) return;
     this.started = true;
-    const mode = (this.options.env ?? process.env)['CORTEX_INSPECT']?.trim().toLowerCase();
+    const env = this.options.env ?? process.env;
+    const mode = env['CORTEX_INSPECT']?.trim().toLowerCase();
     if (mode === 'off' || mode === '0' || mode === 'false') {
       this.disable();
       return;
     }
-    if (mode === 'record') this.startRecording();
+    if (mode === 'record') this.startRecording(env['CORTEX_INSPECT_DIR']?.trim() || this.paths.recordings);
 
     this.connection = new HubConnection({
       readKey: () => readInspectorKey(this.paths),
@@ -267,10 +277,10 @@ export class InspectorProbe {
     this.connection.start();
   }
 
-  private startRecording(): void {
+  private startRecording(recordingsDir: string): void {
     try {
       this.disk = new DiskSink({
-        recordingsDir: this.paths.recordings,
+        recordingsDir,
         hello: { ...this.hello(), recording: true },
         makeGap: (data) => this.recorder.envelope('stream.gap', { agentId: null }, data) as never,
       });

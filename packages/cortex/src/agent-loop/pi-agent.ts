@@ -5,6 +5,8 @@
  * that changes them fails the build here; the classes still load lazily.
  */
 
+import type { AgentHandle } from '../inspector/probe.js';
+import type { LoopRole } from '../inspector/protocol/records.js';
 import type { Agent, AgentState } from '@earendil-works/pi-agent-core';
 import type { Api, Model } from '@earendil-works/pi-ai';
 import type { AgentMessage, AgentStateAccessor } from '../context-manager.js';
@@ -114,6 +116,8 @@ export interface ManagedLoopParams {
   initialSystemPrompt?: string;
   constructorOptions?: AgentLoopConstructorOptions;
   missingDependencyMessage: string;
+  /** The inspector agent and role a parent adopts the new loop under. */
+  inspection?: { agent: AgentHandle; role: LoopRole; parentLoopPath?: string };
 }
 
 // ---------------------------------------------------------------------------

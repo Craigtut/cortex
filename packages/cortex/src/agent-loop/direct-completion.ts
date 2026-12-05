@@ -21,6 +21,9 @@ import { parseSchemaCompletion, structuredCompletionRequest } from '../structure
 import type { CortexLogger, CortexUsage } from '../types.js';
 import type { CacheRetention, PiModel } from './pi-agent.js';
 import type { LoopUsage } from './loop-usage.js';
+import type { InspectScope } from '../inspector/scope.js';
+import type { CallPurpose } from '../inspector/protocol/records.js';
+import { purposeForUsageCategory } from './inspection.js';
 
 export interface DirectCompletionOptions {
   cacheRetention?: CacheRetention;
@@ -65,6 +68,8 @@ export interface DirectCompletionPorts {
   emitUtilityUsage(category: string, usage: CortexUsage): void;
   ledger: LoopUsage;
   logger: CortexLogger;
+  /** Inspector attribution for a call with this purpose. */
+  inspectScope?(purpose: CallPurpose): InspectScope;
 }
 
 /** What distinguishes one direct entry point from another. */
@@ -178,6 +183,9 @@ export class DirectCompletions {
           ...request?.options,
           ...(auth ? { auth } : {}),
           ambientCredentials: this.ports.ambientCredentials,
+          inspect: this.ports.inspectScope?.(
+            purposeForUsageCategory(options?.usageCategory ?? spec.defaultUsageCategory),
+          ),
         } as ModelRequestOptions,
       ).result();
 

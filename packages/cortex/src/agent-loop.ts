@@ -12,6 +12,8 @@
  * Reference: cortex-architecture.md
  */
 
+import type { AgentHandle } from './inspector/probe.js';
+import type { LoopRole } from './inspector/protocol/records.js';
 import type { BudgetGuard } from './budget-guard.js';
 import type { DirectCompletionContext } from './cache-breakpoints.js';
 import type { CompactionManager } from './compaction/index.js';
@@ -262,6 +264,10 @@ export class AgentLoop implements
     const agentLoop = new AgentLoop(piAgent, cortexConfig, params.tools ?? [], params.constructorOptions);
     cacheBreakpointState.agentLoop = agentLoop;
     AgentLoop.wireManagedPiAgent(agentLoop, piAgent);
+    if (params.inspection) {
+      const { agent, role, parentLoopPath } = params.inspection;
+      agentLoop.adoptInspection(agent, role, parentLoopPath);
+    }
 
     if (typeof initialBasePrompt === 'string') {
       agentLoop.setBasePrompt(initialBasePrompt);
@@ -302,6 +308,7 @@ export class AgentLoop implements
       },
       finalizer: parts.finalizer,
       cacheBreakpointIndices: () => parts.pipeline.cacheBreakpointIndices,
+      inspectScope: () => parts.inspection.scope('turn'),
     };
   }
 
@@ -345,7 +352,28 @@ export class AgentLoop implements
     return this.parts.pipeline.digest(options);
   }
   async abort(): Promise<void> { return this.parts.lifecycle.abort(); }
-  async destroy(timeoutMs = 8000): Promise<void> { return this.parts.lifecycle.destroy(timeoutMs); }
+  async destroy(timeoutMs = 8000): Promise<void> {
+    try {
+      await this.parts.lifecycle.destroy(timeoutMs);
+    } finally {
+      this.parts.inspection.dispose();
+    }
+  }
+
+  /**
+   * Join an inspector agent with a role. Called by the facade for its
+   * resident loops and by a parent loop for its children, right after
+   * creation; a loop nobody adopts registers itself as a standalone agent.
+   * @internal
+   */
+  adoptInspection(agent: AgentHandle, role: LoopRole, parentLoopPath?: string): void {
+    this.parts.inspection.adopt(agent, role, parentLoopPath);
+  }
+
+  /** The inspector agent this loop belongs to. @internal */
+  inspectionHandle(): AgentHandle | null {
+    return this.parts.inspection.handle();
+  }
 
   // -----------------------------------------------------------------------
   // Delivery and permission asks (LoopDeliveryApi)
@@ -638,7 +666,10 @@ export class AgentLoop implements
         : undefined,
       logger: this.logger,
     }), params);
-    const childAgent = await AgentLoop.createManagedAgent(createParams);
+    const inspectorAgent = this.parts.inspection.handle();
+    const childAgent = await AgentLoop.createManagedAgent(inspectorAgent
+      ? { ...createParams, inspection: { agent: inspectorAgent, role: 'subagent', parentLoopPath: this.loopPath } }
+      : createParams);
     // Background context seeds the child's leading slot: reference material,
     // not its objective, positioned before history for prefix-cache stability.
     if (seedContext) {

@@ -70,6 +70,7 @@ import { SystemPromptState } from './system-prompt.js';
 import { ToolRegistry } from './tool-registry.js';
 import { TurnRunner } from './turn-runner.js';
 import { LoopUsage } from './loop-usage.js';
+import { LoopInspection } from './inspection.js';
 
 /** The loop's own methods the parts call back into (resolved per call). */
 export interface LoopHost {
@@ -114,6 +115,8 @@ export interface LoopParts {
   budgetGuard: BudgetGuard;
   compactionManager: CompactionManager;
   diagnostics: PromptWatchdogDiagnostics;
+  /** The loop's identity and call attribution in the inspector. */
+  inspection: LoopInspection;
   loopComplete: HandlerList<[LoopOriginContext]>;
   errorHandlers: HandlerList<[ClassifiedError, LoopOriginContext]>;
   turnComplete: HandlerList<[AgentTextOutput, LoopOriginContext]>;
@@ -254,6 +257,20 @@ export function assembleLoop(params: {
     onModelChanged: () => skills.rebuildDescription(),
     logger,
   });
+  const inspection = new LoopInspection({
+    loopPath,
+    config: config.inspector,
+    // Read per call; the runner is built below.
+    currentRunId: () => {
+      const run = runner.currentRun;
+      return run ? String(run.id) : undefined;
+    },
+    model: () => ({
+      modelId: models.primary.modelId,
+      provider: models.primary.provider,
+      contextWindow: models.contextWindowLimit ?? models.primary.contextWindow,
+    }),
+  });
   const completionPorts: ConstructorParameters<typeof DirectCompletions>[0] = {
     models: () => ({
       primary: models.primary,
@@ -271,6 +288,7 @@ export function assembleLoop(params: {
     emitUtilityUsage: (category, spend) => eventBridge.emitUtilityUsage(category, spend),
     ledger: usage,
     logger,
+    inspectScope: (purpose) => inspection.scope(purpose),
   };
   const completions = new DirectCompletions(completionPorts);
   // Observational memory's own calls report failures once, through the
@@ -480,7 +498,7 @@ export function assembleLoop(params: {
     agent, logger, retryPolicy, origin, lifecycle, gate, abortState, runner, queues, background, deadLetters,
     asks, finalizer, pipeline, systemPrompt, models, tools, completions, usage, processes, mcp,
     subAgentManager, subAgents, skills, contextManager, eventBridge, budgetGuard,
-    compactionManager, diagnostics, loopComplete, errorHandlers, turnComplete,
+    compactionManager, diagnostics, inspection, loopComplete, errorHandlers, turnComplete,
     unsubscribeEvents: () => {
       for (const unsubscribe of eventUnsubscribers.splice(0)) unsubscribe();
     },

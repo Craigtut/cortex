@@ -141,7 +141,7 @@ describe('AgentLoop model contract', () => {
         systemPrompt: 'System',
         messages: [{ role: 'user', content: 'Hello' }],
       }),
-      { ambientCredentials: false },
+      { ambientCredentials: false, inspect: expect.objectContaining({ loopPath: 'main', purpose: 'direct' }) },
     );
 
     const nextModel = await providerManager.resolveModel('anthropic', 'claude-opus-4-20260101');
@@ -186,7 +186,7 @@ describe('AgentLoop model contract', () => {
         systemPrompt: 'System',
         messages: [{ role: 'user', content: 'Hello' }],
       }),
-      { cacheRetention: 'long', ambientCredentials: false },
+      { cacheRetention: 'long', ambientCredentials: false, inspect: expect.objectContaining({ purpose: 'direct' }) },
     );
   });
 

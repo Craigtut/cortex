@@ -69,7 +69,7 @@ Consumers can also turn the probe off entirely with `inspector: { enabled: false
 ## Visibility
 
 Attach and detach are reported to the consumer:
-- an `inspector` event on the facade with `{ state: 'attached' | 'detached' }`
+- `CortexAgent.onInspectorStateChange(listener)`, called with `'attached'` or `'detached'`
 - a `logger.info` line
 
 That way an app can show an "inspector attached" indicator, and capture never runs silently. Cortex Code shows one in its status line.

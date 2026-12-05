@@ -46,7 +46,7 @@ Attached apps stream records out through a small send buffer. If the hub falls b
 
 ## D7. Disk recording for hubless capture (2026-12-05)
 
-`CORTEX_INSPECT=record` turns instrumentation on at process start and writes the same record stream to `~/.cortex/inspector/recordings/<id>/` (JSONL plus deduped blobs). The hub imports recordings and shows them like a live session.
+`CORTEX_INSPECT=record` turns instrumentation on at process start and writes the same record stream to `~/.cortex/inspector/recordings/<id>/` (JSONL plus deduped blobs), or under `CORTEX_INSPECT_DIR` when set. The evals harness (docs/evals/) uses this for per-trial post-mortems, set in the trial container. The hub imports recordings and shows them like a live session.
 
 **Why.** Startup, long unattended runs, crashes and test runs need capture without a hub attached. It's the same records with a different sink, so it costs little.
 

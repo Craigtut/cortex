@@ -222,6 +222,17 @@ describe('InspectorProbe switches', () => {
     expect(hub.upgrades).toBe(0);
   });
 
+  it('CORTEX_INSPECT_DIR redirects recordings', () => {
+    const paths = tempPaths();
+    const target = mkdtempSync(join(tmpdir(), 'cortex-inspector-dir-'));
+    const p = probe({ paths, env: { CORTEX_INSPECT: 'record', CORTEX_INSPECT_DIR: target } });
+    p.registerAgent({ mode: 'passthrough' });
+    expect(p.recordingDir?.startsWith(target)).toBe(true);
+    p.resetForTesting();
+    expect(readdirSync(target)).toHaveLength(1);
+    expect(existsSync(paths.recordings)).toBe(false);
+  });
+
   it('CORTEX_INSPECT=record writes a recording without a hub', () => {
     const paths = tempPaths();
     const p = probe({ paths, env: { CORTEX_INSPECT: 'record' } });

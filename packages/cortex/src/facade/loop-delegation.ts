@@ -77,6 +77,10 @@ export const AGENT_LOOP_DELEGATION = {
   // terminate guards install through it, D17); exposing it would let a
   // consumer displace those guards. Direct AgentLoop users keep it.
   setToolResultInterceptor: 'withheld',
+  // Withheld: inspector wiring. The facade registers its own inspector
+  // agent and adopts its loops; a consumer never adopts or reads them.
+  adoptInspection: 'withheld',
+  inspectionHandle: 'withheld',
   // Prompt and model surface. In duplex the setters for model, utility
   // model, cache retention, context-window limit and session id reach both
   // resident loops (setModel re-mirrors an unpinned talker); thinking level

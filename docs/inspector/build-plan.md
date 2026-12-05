@@ -23,7 +23,7 @@ Record envelope, every record kind, wire messages, the version constant, the can
 - Connection: dialing and backoff, key file read, HMAC handshake, `hello`, the bounded send queue, gap records, command dispatch.
 - Disk sink.
 - Config: the `inspector` key in `CortexAgentConfig` and `AgentLoopConfig`, `CONFIG_ROUTING`, the `CORTEX_INSPECT` env var.
-- The `inspector` facade event (attached and detached).
+- `CortexAgent.onInspectorStateChange` (attached and detached).
 - Attach snapshots from existing getters.
 
 ### C. Instrumentation

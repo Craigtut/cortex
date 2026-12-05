@@ -90,6 +90,8 @@ export function assembleSessionParts(
     {
       createLoop: async (alias) => {
         const loop = await AgentLoop.create(buildQuickLookupConfig(config, talker.getModel(), alias));
+        const inspectorAgent = talker.inspectionHandle();
+        if (inspectorAgent) loop.adoptInspection(inspectorAgent, 'lookup', talker.loopPath);
         return { loop, cleanup: merged.forwardLookup(loop) };
       },
       onOutcome: (outcome) => handleLookupOutcome(outcome),

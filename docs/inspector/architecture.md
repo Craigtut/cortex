@@ -51,6 +51,7 @@ The probe is a module singleton because the model runtime is one. Agents registe
 |---|---|
 | (default) | DORMANT if the key file exists, else OFF |
 | `CORTEX_INSPECT=record` | Recording on from process start, plus normal dialing |
+| `CORTEX_INSPECT_DIR=<dir>` | Where recordings go (default `~/.cortex/inspector/recordings`). The evals harness points it at each trial's log directory |
 | `CORTEX_INSPECT=off` | Same as hard off |
 | `inspector: { enabled: false }` | Hard off. Wins over the env var |
 | `inspector: { redact }` | Consumer scrub hook, applied in the recorder |

@@ -24,6 +24,7 @@
  * members fully determined by which loop owns them live on LoopSurface.
  */
 
+import { registerFacadeInspector, type FacadeInspector } from './facade/inspector-registration.js';
 import { AgentLoop } from './agent-loop.js';
 import type { DeliverResult, DirectCompletionOptions } from './agent-loop.js';
 import type { CortexLogger, PendingAsk, SessionUsage, SkillConfig } from './types.js';
@@ -118,6 +119,7 @@ export class CortexAgent extends LoopSurface {
   private destroyed = false;
 
   private readonly resolution: ResolutionRecorder;
+  private readonly inspector: FacadeInspector;
 
   private constructor(
     reasoner: AgentLoop,
@@ -184,6 +186,13 @@ export class CortexAgent extends LoopSurface {
       noteInputArriving: () => this.resolution.noteUnwiredIfNeeded(),
       refreshModelNotes: () => this.resolution.refreshModelNotes(),
     };
+    this.inspector = registerFacadeInspector({
+      config: config.inspector,
+      mode,
+      reasoner,
+      talker: mode === 'duplex' ? talker! : null,
+      logger: this.logger,
+    });
     this.session = mode === 'duplex'
       ? new DuplexSession(reasoner, talker!, config, services)
       : new PassthroughSession(reasoner, services);
@@ -364,10 +373,20 @@ export class CortexAgent extends LoopSurface {
         } finally {
           this.session.finishDestroy();
           this.recorder.destroy();
+          this.inspector.dispose();
         }
       }
     })();
     return this.destroyPromise;
+  }
+
+  /**
+   * Subscribe to Cortex Inspector attach and detach for this process, for
+   * example to show an "inspector attached" indicator. Returns an
+   * unsubscribe function. See docs/inspector/.
+   */
+  onInspectorStateChange(listener: (state: 'attached' | 'detached') => void): () => void {
+    return this.inspector.onStateChange(listener);
   }
 
   /** Snapshot of the effective managed sandbox policy and enforcement. */

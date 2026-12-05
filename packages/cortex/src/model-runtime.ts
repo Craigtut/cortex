@@ -21,6 +21,9 @@
  * accepts in place of a key, takes pi's (env-blind) resolution instead.
  */
 
+import { inspectorProbe } from './inspector/probe.js';
+import { tapModelRequest } from './inspector/llm-tap.js';
+import type { InspectScope } from './inspector/scope.js';
 import type {
   Api,
   ApiStreamOptions,
@@ -81,7 +84,12 @@ export interface CredentialOptions {
  * options of the model's API, such as Anthropic's `thinkingEnabled`.
  * Thinking stays off unless asked for.
  */
-export interface ModelRequestOptions extends StreamOptions, CredentialOptions {
+/** Attribution for the inspector (docs/inspector/architecture.md). Never sent to the provider. */
+export interface InspectOptions {
+  inspect?: InspectScope | undefined;
+}
+
+export interface ModelRequestOptions extends StreamOptions, CredentialOptions, InspectOptions {
   [option: string]: unknown;
 }
 
@@ -90,7 +98,7 @@ export interface ModelRequestOptions extends StreamOptions, CredentialOptions {
  * `reasoning` level that pi maps to each API's own options. What pi's agent
  * loop sends.
  */
-export interface SimpleModelRequestOptions extends SimpleStreamOptions, CredentialOptions {}
+export interface SimpleModelRequestOptions extends SimpleStreamOptions, CredentialOptions, InspectOptions {}
 
 /** The provider id `createCustomModel()` stamps on its models. */
 export const CUSTOM_PROVIDER_ID = 'custom';
@@ -363,8 +371,10 @@ export function streamModel(
   context: Context,
   options: ModelRequestOptions = {},
 ): AssistantMessageEventStream {
-  const { ambientCredentials, ...streamOptions } = options;
-  return getModelRuntime(ambientCredentials === true).stream(model, context, streamOptions);
+  const { ambientCredentials, inspect, ...streamOptions } = options;
+  const runtime = getModelRuntime(ambientCredentials === true);
+  if (!inspectorProbe.active) return runtime.stream(model, context, streamOptions);
+  return tapModelRequest(inspectorProbe, inspect, model, context, streamOptions, (o) => runtime.stream(model, context, o));
 }
 
 /** Stream one request to a pi model at pi's reasoning level. */
@@ -373,8 +383,10 @@ export function streamModelSimple(
   context: Context,
   options: SimpleModelRequestOptions = {},
 ): AssistantMessageEventStream {
-  const { ambientCredentials, ...streamOptions } = options;
-  return getModelRuntime(ambientCredentials === true).streamSimple(model, context, streamOptions);
+  const { ambientCredentials, inspect, ...streamOptions } = options;
+  const runtime = getModelRuntime(ambientCredentials === true);
+  if (!inspectorProbe.active) return runtime.streamSimple(model, context, streamOptions);
+  return tapModelRequest(inspectorProbe, inspect, model, context, streamOptions, (o) => runtime.streamSimple(model, context, o));
 }
 
 /**

@@ -12,6 +12,7 @@ import type { CacheBreakpointIndices } from '../cache-breakpoints.js';
 import type { AgentContext, AgentMessage } from '../context-manager.js';
 import { errorMessageOf } from '../error-classifier.js';
 import { streamModelSimple } from '../model-runtime.js';
+import type { InspectScope } from '../inspector/scope.js';
 import { unwrapModel } from '../model-wrapper.js';
 import type { AgentLoopConfig, CortexLogger } from '../types.js';
 import { createBeforeToolCall } from './permissions.js';
@@ -74,6 +75,8 @@ export interface PiHookHost extends PermissionHost {
   syncSystemTranscript(transcript: AgentMessage[]): void;
   finalizer: ToolResultFinalizer;
   cacheBreakpointIndices(): CacheBreakpointIndices | null;
+  /** Inspector attribution for the loop's next agentic request. */
+  inspectScope(): InspectScope;
 }
 
 export async function loadAgentClass(errorMessage: string): Promise<new (config: Record<string, unknown>) => PiAgent> {
@@ -121,6 +124,7 @@ export function buildPiAgentConfig(params: {
     const auth = getAuth ? await getAuth(model.provider) : undefined;
     return streamModelSimple(model, context, {
       ...options,
+      inspect: host()?.inspectScope(),
       ...(retention ? { cacheRetention: retention } : {}),
       ...(sessionId ? { sessionId } : {}),
       ...(auth ? { auth } : {}),

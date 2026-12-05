@@ -600,6 +600,9 @@ export interface AgentLoopConfig {
    */
   diagnostics?: CortexDiagnosticsConfig;
 
+  /** Cortex Inspector settings. See {@link InspectorConfig}. */
+  inspector?: InspectorConfig;
+
   /**
    * Stable identifier for prefix-cache routing. Passed to the provider as its
    * cache/session key (e.g. OpenAI's prompt_cache_key) so requests sharing a
@@ -680,6 +683,27 @@ export interface PromptWatchdogDiagnosticsConfig {
 export interface CortexDiagnosticsConfig {
   /** Prompt and abort watchdog logs for freeze investigation. */
   promptWatchdog?: PromptWatchdogDiagnosticsConfig;
+}
+
+/**
+ * Cortex Inspector settings (docs/inspector/). The inspector is dormant by
+ * default: nothing happens unless a developer has run `cortex-inspector` on
+ * this machine, and nothing is captured until they attach to this process.
+ */
+export interface InspectorConfig {
+  /**
+   * Set false to turn the inspector off for the life of the process: never
+   * connect, ignore `CORTEX_INSPECT`, capture nothing. Default: true.
+   */
+  enabled?: boolean;
+  /** Display name for this agent in the inspector. Default: the app's script name. */
+  label?: string;
+  /**
+   * Scrub content before it leaves the process or reaches a recording.
+   * Receives record data and message, payload, and result content; returns
+   * the value to record.
+   */
+  redact?: (value: unknown) => unknown;
 }
 
 // ---------------------------------------------------------------------------
