@@ -1,6 +1,8 @@
 /**
- * Routes a CortexAgent's events and callbacks to the session's views: the
- * TUI, the activity stream and the durable transcript.
+ * Routes a CortexAgent's events and callbacks to what the user sees: the
+ * TUI's assistant bubble, tool rows, notices, footer and busy state. The
+ * durable records (checkpoints, transcript, activity) are wired separately
+ * by session/session-records, which every front end shares.
  *
  * Under duplex the bridge is merged across both resident loops and every
  * fan-out callback fires for both, so each handler decides which loop's
@@ -24,8 +26,6 @@ import type {
   RetrySucceededInfo,
 } from '@animus-labs/cortex';
 import type { FileSessionActivityReporter } from '../activity/session-activity.js';
-import type { SessionCheckpoints } from '../persistence/session-checkpoints.js';
-import type { TranscriptWriter } from '../persistence/transcript-writer.js';
 import type { App } from '../tui/app.js';
 import type { TranscriptManager } from '../tui/transcript.js';
 import type { AssistantStream } from './assistant-stream.js';
@@ -34,13 +34,7 @@ import type { RetryStatusLine } from './retry-status.js';
 import type { CredentialHealth } from './credential-health.js';
 import type { SessionStatusView } from './status-view.js';
 import type { SubAgentActivity } from './sub-agent-activity.js';
-import {
-  wireActivityRecords,
-  wireToolRows,
-  type ActivityRecordPorts,
-  type ToolRowApp,
-  type ToolRowPorts,
-} from './tool-events.js';
+import { wireToolRows, type ToolRowApp, type ToolRowPorts } from './tool-events.js';
 import type { TurnRunner } from './turn-runner.js';
 import type { WorkTracker } from './work-tracker.js';
 
@@ -51,19 +45,16 @@ export type AgentEventApp = ToolRowApp & Pick<App, 'showStatusSpinner'> & {
   >;
 };
 
-export interface AgentEventPorts extends ToolRowPorts, ActivityRecordPorts {
+export interface AgentEventPorts extends ToolRowPorts {
   routing: Pick<LoopRouting, 'isConversationEvent' | 'isTalkerEvent' | 'isWorkLoop'>;
   stream: Pick<AssistantStream, 'begin' | 'chunk' | 'finish'>;
   subAgents: Pick<SubAgentActivity, 'open' | 'close' | 'toolStarted' | 'toolEnded'>;
   retry: Pick<RetryStatusLine, 'noteProgress' | 'fail' | 'clear' | 'start' | 'clearFor' | 'stopFor'>;
   work: Pick<WorkTracker, 'watchForSettled' | 'begin'>;
   status: Pick<SessionStatusView, 'refreshContextUsage' | 'refreshObservationalMemory'>;
-  checkpoints: Pick<SessionCheckpoints, 'record' | 'crashCheckpoint'>;
   turns: Pick<TurnRunner, 'markErrorHandled'>;
   credentials: Pick<CredentialHealth, 'reportRejected'>;
-  activity: ActivityRecordPorts['activity'] & Pick<FileSessionActivityReporter, 'recordError' | 'recordWorking'>;
-  transcriptWriter: ActivityRecordPorts['transcriptWriter'] &
-    Pick<TranscriptWriter, 'addAssistantMessage' | 'addError' | 'addCompaction' | 'addSubAgent'>;
+  activity: Pick<FileSessionActivityReporter, 'recordWorking'>;
 }
 
 /**
@@ -84,7 +75,6 @@ function providerSentence(text: string): string {
 
 export function wireAgentEvents(agent: CortexAgent, app: AgentEventApp, ports: AgentEventPorts): void {
   const bridge = agent.getEventBridge();
-  wireActivityRecords(bridge, ports);
 
   // Streaming response chunks
   bridge.on('response_start', (event: CortexEvent) => {
@@ -110,14 +100,10 @@ export function wireAgentEvents(agent: CortexAgent, app: AgentEventApp, ports: A
 
   wireToolRows(bridge, app, ports);
 
-  // Turn complete (finalize assistant message). onTurnComplete fires once per
-  // LLM turn with the final user-facing text already assembled (working tags
-  // stripped), so it is the clean source for the durable transcript's
-  // assistant_message record. We record here rather than on the raw `turn_end`
-  // bridge event to avoid re-accumulating streamed response_chunks.
+  // Turn complete: finalize the assistant bubble with the turn's assembled
+  // user-facing text (working tags stripped).
   agent.onTurnComplete((output: AgentTextOutput) => {
     ports.stream.finish(output.userFacing);
-    ports.transcriptWriter.addAssistantMessage(output.userFacing);
   });
 
   // A loop finished. Not "the agent is idle": this callback is registered
@@ -130,31 +116,11 @@ export function wireAgentEvents(agent: CortexAgent, app: AgentEventApp, ports: A
     ports.work.watchForSettled();
   });
 
-  // Persistence trigger. Debounced by the facade and fired with a
-  // consistent composite snapshot (log plus both loops' histories and
-  // memory), which is why autosave hangs off this rather than off
-  // onLoopComplete and turn_end: those fire per loop and per turn, so one
-  // exchange used to write the session out three times, each time from a
-  // reasoner-only read that under duplex would silently drop the user's
-  // actual dialogue.
-  agent.onStateChanged((state) => {
-    ports.checkpoints.record(state);
-  });
-
   // Error handling with per-category display
   agent.onError((error: ClassifiedError) => {
-    void ports.activity.recordError(error, error.severity === 'fatal');
     // The framework emits here and then re-throws out of prompt(); mark the
     // failure handled so the prompt() catch does not render it a second time.
     ports.turns.markErrorHandled();
-    // Record the failure in the durable transcript so a turn that errored
-    // before completing is visible, cause chain included. Skip user aborts.
-    if (error.category !== 'cancelled') {
-      const transcriptMessage = error.causeDetail
-        ? `${error.originalMessage ?? String(error)} (${error.causeDetail})`
-        : (error.originalMessage ?? String(error));
-      ports.transcriptWriter.addError(transcriptMessage, error.category);
-    }
     switch (error.category) {
       // Transient categories are managed by the background retry engine. When
       // onError fires for one of these, retries are over (exhausted or
@@ -224,16 +190,7 @@ export function wireAgentEvents(agent: CortexAgent, app: AgentEventApp, ports: A
   // the user can see, about a context they do not own.
   agent.onObservation((event: ObservationEvent, origin: LoopOriginContext) => {
     if (!ports.routing.isWorkLoop(origin)) return;
-    if (event.removedMessages.length > 0) {
-      // Mark in the durable transcript where messages left context for
-      // memory. The full turns remain earlier in this transcript.
-      ports.transcriptWriter.addCompaction({
-        reason: event.trigger,
-        beforeTokens: event.tokensBefore,
-        afterTokens: event.tokensAfter,
-      });
-      ports.status.refreshContextUsage();
-    }
+    if (event.removedMessages.length > 0) ports.status.refreshContextUsage();
     ports.status.refreshObservationalMemory();
   });
   agent.onReflection((_event, origin: LoopOriginContext) => {
@@ -278,7 +235,6 @@ export function wireAgentEvents(agent: CortexAgent, app: AgentEventApp, ports: A
   // Sub-agent events: rendered as tool calls via the SubAgent renderer
   agent.onSubAgentSpawned((taskId, instructions, background) => {
     ports.subAgents.open(taskId);
-    ports.transcriptWriter.addSubAgent(taskId, 'spawned', { summary: instructions, background });
     app.transcript.startSubAgentCall(taskId, {
       instructions,
       background,
@@ -287,13 +243,11 @@ export function wireAgentEvents(agent: CortexAgent, app: AgentEventApp, ports: A
   });
 
   agent.onSubAgentCompleted((taskId, result, status, usage) => {
-    ports.transcriptWriter.addSubAgent(taskId, 'completed', { summary: result });
     app.transcript.completeSubAgentCall(taskId, result, status, usage);
     ports.subAgents.close(taskId);
   });
 
   agent.onSubAgentFailed((taskId, error) => {
-    ports.transcriptWriter.addSubAgent(taskId, 'failed', { error });
     app.transcript.failSubAgentCall(taskId, error);
     ports.subAgents.close(taskId);
   });
@@ -307,15 +261,9 @@ export function wireAgentEvents(agent: CortexAgent, app: AgentEventApp, ports: A
   });
 
   // Update tokens on turn_end (fires after each LLM turn, including
-  // mid-loop turns between tool calls), and take a crash-recovery
-  // checkpoint. onStateChanged is the authoritative persistence trigger,
-  // but it cannot fire during a long task, so it is not on its own enough
-  // to keep one on disk. A child's turn boundary says nothing about the
-  // parent's history, so children are skipped.
-  bridge.on('turn_end', (event: CortexEvent) => {
+  // mid-loop turns between tool calls).
+  bridge.on('turn_end', () => {
     ports.status.refreshContextUsage();
     ports.status.refreshObservationalMemory();
-    if (event.childTaskId) return;
-    ports.checkpoints.crashCheckpoint();
   });
 }

@@ -32,6 +32,11 @@ import {
   type NetworkPromptChoice,
 } from './network.js';
 
+/** What the model is told when a call needs approval and no one can give it. */
+export const UNATTENDED_BLOCK_REASON =
+  'This call needs approval and no one is available to approve it, so it was not run. ' +
+  'Continue without it, or use an approach that does not need approval.';
+
 export interface PermissionBrokerDeps {
   cwd: string;
   /** The workspace settings file persisted network grants live in. */
@@ -152,8 +157,11 @@ export class PermissionBroker {
       return pre.reason ? { decision: 'block', reason: pre.reason } : { decision: 'block' };
     }
 
+    // No one to ask (`cortex exec`, or before the TUI exists): block, and
+    // say why in words the model can act on, so it works around the call
+    // instead of retrying it.
     const app = this.getApp();
-    if (!app) return { decision: 'block', reason: 'TUI not initialized' };
+    if (!app) return { decision: 'block', reason: UNATTENDED_BLOCK_REASON };
 
     // Serialize: take the lock in arrival order, tool and network asks alike.
     const releaseLock = await this.promptLock.acquire();

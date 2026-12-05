@@ -93,6 +93,7 @@ Usage:
   cortex                                    Start interactive session
   cortex-code                               Start interactive session
   cortex complete [options] <prompt>        Run one lightweight completion
+  cortex exec [options] [prompt]            Run without the TUI (see cortex exec --help)
   cortex --resume [session-id]              Resume last (or specific) session
   cortex --model <model>                    Override default model
   cortex --yolo                             Start in YOLO mode

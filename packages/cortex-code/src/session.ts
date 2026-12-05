@@ -1,8 +1,9 @@
 /**
  * Session: the composition root for one interactive cortex-code session.
  *
- * Builds the CortexAgent and the TUI, and wires the collaborators that each
- * own one part of a session:
+ * Builds the CortexAgent and the TUI. The collaborators that each own one
+ * part of a session are built by session/session-services, shared with
+ * `cortex exec`:
  * - model, provider and effort selection (session/model-selection)
  * - the agent's getAuth credentials (providers/api-key-resolver)
  * - tool and network permission prompts (permissions/prompt-broker)
@@ -10,7 +11,9 @@
  * - trust gates for project MCP servers, hooks and skills (session/trust-gates)
  * - busy state keyed on work settlement (session/work-tracker)
  * - turn submission (session/turn-runner)
- * - event routing to the TUI, activity stream and transcript (session/agent-events)
+ * - the agent's assembly, shared with `cortex exec` (session/agent-setup)
+ * - durable records: checkpoints, transcript, activity (session/session-records)
+ * - event routing to the TUI (session/agent-events)
  * - persistence and checkpoints (persistence/session-checkpoints)
  * - the footer and the model's environment block (session/status-view)
  *
@@ -23,7 +26,7 @@ const require = createRequire(import.meta.url);
 const { version: PKG_VERSION } = require('../package.json');
 
 import {
-  CortexAgent,
+  type CortexAgent,
   ProviderManager,
   type CortexModel,
   type CortexAgentConfig,
@@ -33,7 +36,7 @@ import {
   type SandboxStatus,
   type ThinkingLevel,
 } from '@animus-labs/cortex';
-import { FileSessionActivityReporter } from './activity/session-activity.js';
+import type { FileSessionActivityReporter } from './activity/session-activity.js';
 import { getCommand, registerBuiltinCommands } from './commands/index.js';
 import { resolveAgentMode, type CortexCodeConfig } from './config/config.js';
 import { resolveDisplaySettings, type DisplayMode } from './config/display-settings.js';
@@ -42,32 +45,31 @@ import { DisplayPreferences } from './session/display-preferences.js';
 import { GeneralPreferences, resolveGeneralSettings } from './session/general-preferences.js';
 import { CredentialHealth } from './session/credential-health.js';
 import { CredentialStore } from './config/credentials.js';
-import { FreezeDiagnostics } from './diagnostics/freeze.js';
-import { discoverProjectContext } from './discovery/context.js';
-import { applyPreTurnHooks } from './hooks/pre-turn.js';
+import type { FreezeDiagnostics } from './diagnostics/freeze.js';
 import type { HookEvent, HookHandler } from './hooks/types.js';
 import { log } from './logger.js';
 import { McpReloadScheduler } from './mcp/reload-scheduler.js';
 import type { Mode } from './modes/types.js';
-import { PermissionBroker } from './permissions/prompt-broker.js';
-import { workspaceSettingsPath } from './permissions/rules.js';
-import { SessionCheckpoints } from './persistence/session-checkpoints.js';
+import type { PermissionBroker } from './permissions/prompt-broker.js';
+import type { SessionCheckpoints } from './persistence/session-checkpoints.js';
 import { generateSessionId } from './persistence/sessions.js';
-import { TranscriptWriter } from './persistence/transcript-writer.js';
-import { AuthResolver } from './providers/api-key-resolver.js';
-import { buildAgentConfig } from './session/agent-config.js';
+import type { TranscriptWriter } from './persistence/transcript-writer.js';
+import type { AuthResolver } from './providers/api-key-resolver.js';
+import { agentConfigFor, setUpAgent, type AgentSetupDeps } from './session/agent-setup.js';
 import { wireAgentEvents } from './session/agent-events.js';
 import { AssistantStream } from './session/assistant-stream.js';
-import { LoopRouting } from './session/loop-routing.js';
-import { ModelSelection } from './session/model-selection.js';
-import { RetryStatusLine } from './session/retry-status.js';
+import type { LoopRouting } from './session/loop-routing.js';
+import type { ModelSelection } from './session/model-selection.js';
+import type { RetryStatusLine } from './session/retry-status.js';
 import { CancellableCommands } from './session/cancellable-commands.js';
-import { SessionSandbox } from './session/sandbox-state.js';
-import { SessionStatusView, readGitBranch } from './session/status-view.js';
+import type { SessionSandbox } from './session/sandbox-state.js';
+import { createSessionServices } from './session/session-services.js';
+import { wireSessionRecords } from './session/session-records.js';
+import { readGitBranch, type SessionStatusView } from './session/status-view.js';
 import { SubAgentActivity } from './session/sub-agent-activity.js';
-import { ProjectTrustGates } from './session/trust-gates.js';
-import { TurnRunner } from './session/turn-runner.js';
-import { WorkTracker } from './session/work-tracker.js';
+import type { ProjectTrustGates } from './session/trust-gates.js';
+import type { TurnRunner } from './session/turn-runner.js';
+import type { WorkTracker } from './session/work-tracker.js';
 import { TitleManager } from './terminal/title-manager.js';
 import { App, type AppCallbacks } from './tui/app.js';
 import type { UpdateInfo } from './updates/checker.js';
@@ -131,10 +133,7 @@ export class Session {
 
   private readonly freezeDiagnostics: FreezeDiagnostics;
   private readonly activity: FileSessionActivityReporter;
-  /**
-   * Durable append-only conversation log, separate from the lossy state
-   * snapshot. Read by sibling apps to summarize where a session left off.
-   */
+  /** Durable append-only conversation log (see SessionServices). */
   private readonly transcriptWriter: TranscriptWriter;
 
   private readonly routing: LoopRouting;
@@ -150,7 +149,7 @@ export class Session {
   private readonly mcpReload: McpReloadScheduler;
   private readonly turns: TurnRunner;
   private readonly updatePrompt: UpdatePrompt;
-  private readonly retry = new RetryStatusLine(() => this.app);
+  private readonly retry: RetryStatusLine;
   private readonly subAgents = new SubAgentActivity(() => this.app);
   private readonly stream = new AssistantStream(() => this.app);
   private readonly display: DisplayPreferences;
@@ -173,7 +172,6 @@ export class Session {
 
     const getAgent = () => this.agent;
     const getApp = () => this.app;
-    const settingsPath = workspaceSettingsPath(options.cwd);
 
     const userConfig = new UserConfigStore();
     this.display = new DisplayPreferences({
@@ -193,103 +191,47 @@ export class Session {
       getTitleManager: () => this.titleManager,
     });
 
-    this.freezeDiagnostics = new FreezeDiagnostics(this.config.diagnostics?.freeze);
-    this.activity = new FileSessionActivityReporter(this.sessionId, this.cwd, {
-      onWriteError: (error) => {
-        log.warn('Session activity write failed', {
-          error: error instanceof Error ? error.message : String(error),
-        });
-      },
-    });
-    this.transcriptWriter = new TranscriptWriter(this.sessionId, this.cwd, {
-      cliVersion: PKG_VERSION,
-      provider: options.provider,
-      model: options.modelId,
-      resume: this.isResume,
-      onWriteError: (error) => {
-        log.warn('Session transcript write failed', {
-          error: error instanceof Error ? error.message : String(error),
-        });
-      },
-    });
-
-    this.routing = new LoopRouting(this.agentMode);
-    this.models = new ModelSelection({
+    const services = createSessionServices({
+      config: options.config,
+      agentMode: this.agentMode,
+      mode: options.mode,
       provider: options.provider,
       modelId: options.modelId,
       initialEffort: options.initialEffort,
-      config: options.config,
       providerManager: options.providerManager,
       credentialStore: options.credentialStore,
-      getAgent,
-      getApp,
-    });
-    this.auth = new AuthResolver(options.credentialStore, options.providerManager);
-    this.sandbox = new SessionSandbox({
-      config: options.config,
       cwd: options.cwd,
-      settingsPath,
-      getAgent,
-      getApp,
-      onRungChanged: () => this.status.refreshEnvironment(),
-    });
-    this.permissions = new PermissionBroker({
-      cwd: options.cwd,
-      settingsPath,
-      activity: this.activity,
-      sandbox: this.sandbox,
-      getApp,
-      getYoloMode: () => this.yoloMode,
-    });
-    this.status = new SessionStatusView({
-      cwd: options.cwd,
-      modeName: options.mode.name,
-      agentMode: this.agentMode,
-      models: this.models,
-      sandbox: this.sandbox,
-      getYoloMode: () => this.yoloMode,
-      getAgent,
-      getApp,
-    });
-    this.checkpoints = new SessionCheckpoints({
       sessionId: this.sessionId,
-      agentMode: this.agentMode,
+      isResume: this.isResume,
+      cliVersion: PKG_VERSION,
       getAgent,
-      describe: () => ({
-        mode: this.mode.name,
-        provider: this.models.provider,
-        model: this.models.modelId,
-        cwd: this.cwd,
-        contextTokenCount: this.status.displayedContextTokens(),
-      }),
+      getApp,
+      getYoloMode: () => this.yoloMode,
+      getTitleManager: () => this.titleManager,
+      getHookHandlers: () => this.hookHandlers,
+      onWorkSettled: () => this.applyWorkSettledUi(),
     });
-    this.work = new WorkTracker({
-      getAgent,
-      freezeDiagnostics: this.freezeDiagnostics,
-      onSettled: () => this.applyWorkSettledUi(),
-    });
-    this.trust = new ProjectTrustGates(options.cwd, getAgent, getApp);
+    this.freezeDiagnostics = services.freezeDiagnostics;
+    this.activity = services.activity;
+    this.transcriptWriter = services.transcriptWriter;
+    this.routing = services.routing;
+    this.models = services.models;
+    this.auth = services.auth;
+    this.sandbox = services.sandbox;
+    this.permissions = services.permissions;
+    this.status = services.status;
+    this.checkpoints = services.checkpoints;
+    this.work = services.work;
+    this.trust = services.trust;
+    this.retry = services.retry;
+    this.turns = services.turns;
+
     this.mcpReload = new McpReloadScheduler({
       cwd: options.cwd,
       getAgent,
       getApp,
       isBusy: () => this.work.isRunning,
       resolveProjectTrust: (cwd, servers) => this.trust.resolveProjectMcpTrust(cwd, servers.map(s => s.name)),
-    });
-    this.turns = new TurnRunner({
-      getAgent,
-      getApp,
-      getTitleManager: () => this.titleManager,
-      activity: this.activity,
-      transcriptWriter: this.transcriptWriter,
-      retry: this.retry,
-      status: this.status,
-      work: this.work,
-      applyPreTurnHooks: (text) => applyPreTurnHooks(
-        this.hookHandlers?.pre_turn ?? [],
-        { sessionId: this.sessionId, cwd: this.cwd },
-        text,
-      ),
     });
     this.updatePrompt = new UpdatePrompt({
       getApp,
@@ -298,16 +240,13 @@ export class Session {
     });
   }
 
-  /** Start the session: create agent, set up context, wire events, start TUI. */
+  /** Start the session: start the TUI, assemble the agent, open the input loop. */
   async start(): Promise<void> {
     log.info('Session starting', { provider: this.models.provider, model: this.models.modelId, cwd: this.cwd });
     await this.activity.initialize();
 
     // Register commands
     registerBuiltinCommands();
-
-    // Load persisted permission rules and network domain grants
-    await this.permissions.load();
 
     // Create TUI
     const callbacks: AppCallbacks = {
@@ -320,83 +259,29 @@ export class Session {
       diagnostics: this.freezeDiagnostics,
     });
 
-    // Initialize the OS sandbox (on by default at the Workspace rung) before the
-    // agent so its Bash tool spawns are contained. Warn-and-continue if the host
-    // cannot enforce; status is surfaced and the agent still runs.
-    await this.sandbox.init();
-
-    // Create agent (built-in tools are auto-registered by Cortex)
-    this.agent = await CortexAgent.create(this.buildAgentConfig());
-    this.sandbox.applyState(this.agent.getSandboxState());
-
-    if (this.initialUtilityModelId) {
-      await this.models.applyInitialUtilityModel(this.initialUtilityModelId);
-    }
-
-    // Set up context slots
-    const projectContext = await discoverProjectContext(this.cwd);
-    const ctx = this.agent.getContextManager();
-    ctx.setSlot('system-prompt', this.mode.systemPrompt);
-    if (projectContext) {
-      ctx.setSlot('project-context', projectContext);
-    }
-
-    // Set up ephemeral context
-    await this.status.refreshEnvironment();
-
-    // Terminal title: name the tab after what the user is working on. Runs on
-    // the utility model and is best-effort, so a failure never disrupts the
-    // session. Must be created before wireEvents (onLoopComplete drives it).
-    this.titleManager = new TitleManager({
-      mode: this.general.get().terminalTitle,
-      cwd: this.cwd,
-      setTitle: (title) => this.app?.terminal.setTitle(title),
-      complete: async (ctx) => (this.agent ? this.agent.utilityComplete(ctx) : null),
-      onError: (err) => log.debug('Terminal title generation failed', {
-        error: err instanceof Error ? err.message : String(err),
-      }),
+    // The agent, through the assembly every front end shares. Its events are
+    // wired the moment it exists, so nothing it does during setup (MCP
+    // connections, skill registration) goes unobserved.
+    const { hookHandlers, initialEffort } = await setUpAgent({
+      ...this.setupInputs(),
+      onCreated: (agent) => {
+        this.agent = agent;
+        this.startTitleManager();
+        this.wireEvents();
+        // Tell the user now, not on their first message, if the login is
+        // dead. Background: a refresh may go to the network, and startup
+        // does not wait.
+        this.credentialHealth.start();
+      },
     });
-    this.titleManager.start();
-
-    // Wire events
-    this.wireEvents();
-
-    // Tell the user now, not on their first message, if the login is dead.
-    // Background: a refresh may go to the network, and startup does not wait.
-    this.credentialHealth.start();
-
-    // Connect MCP servers (with trust-on-first-use for project-local configs)
-    await this.trust.connectMcpServers();
+    this.hookHandlers = hookHandlers;
 
     // Watch ~/.cortex/mcp.json and {cwd}/.cortex/mcp.json for changes so we
     // can pick them up between turns without a restart.
     await this.mcpReload.start();
 
-    // Load lifecycle hook handlers from ~/.cortex/hooks.json and
-    // {cwd}/.cortex/hooks.json. Loading is non-fatal: a malformed config or
-    // missing files yields an empty handler set rather than blocking
-    // startup. Project hooks pass through the trust gate first: an untrusted
-    // project's hooks are NOT loaded, so a cloned repo cannot run its
-    // hooks.json on the first turn.
-    try {
-      this.hookHandlers = await this.trust.loadHooks();
-    } catch (err) {
-      log.warn('Hook loader failed; running without hooks', {
-        error: err instanceof Error ? err.message : String(err),
-      });
-      this.hookHandlers = null;
-    }
-
-    // Register skills. Global skills (~/.cortex/skills) are user-authored and
-    // always registered. Project skills (.cortex/skills) run shell on load, so
-    // they pass through the trust gate first: an untrusted project's skills are
-    // NOT registered and are therefore not model-invocable.
-    await this.trust.registerSkills();
-    // Refresh autocomplete after skills are registered
+    // Refresh autocomplete now that skills are registered
     this.app.refreshCommands(this.cwd);
-
-    // Apply initial thinking level
-    const { effective: initialEffort } = await this.models.reconcileEffort();
 
     // Show banner. The split-flap settle plays only for a fresh session; a
     // resumed session opens straight to the settled logo.
@@ -431,6 +316,24 @@ export class Session {
     if (this.updateInfo?.shouldPrompt) {
       void this.promptForUpdate(this.updateInfo);
     }
+  }
+
+  /**
+   * Terminal title: name the tab after what the user is working on. Runs on
+   * the utility model and is best-effort, so a failure never disrupts the
+   * session. Must be created before wireEvents (onLoopComplete drives it).
+   */
+  private startTitleManager(): void {
+    this.titleManager = new TitleManager({
+      mode: this.general.get().terminalTitle,
+      cwd: this.cwd,
+      setTitle: (title) => this.app?.terminal.setTitle(title),
+      complete: async (ctx) => (this.agent ? this.agent.utilityComplete(ctx) : null),
+      onError: (err) => log.debug('Terminal title generation failed', {
+        error: err instanceof Error ? err.message : String(err),
+      }),
+    });
+    this.titleManager.start();
   }
 
   /** Run a slash command's long work under a signal Esc aborts. */
@@ -490,7 +393,7 @@ export class Session {
     this.mcpReload.schedule('manual');
   }
 
-  /** Wire all agent events to the TUI, the activity stream and the durable transcript. */
+  /** Wire the agent's events to the TUI, then to the durable records. */
   private wireEvents(): void {
     if (!this.agent || !this.app) return;
     wireAgentEvents(this.agent, this.app, {
@@ -500,12 +403,18 @@ export class Session {
       retry: this.retry,
       work: this.work,
       status: this.status,
-      checkpoints: this.checkpoints,
       turns: this.turns,
       activity: this.activity,
-      transcriptWriter: this.transcriptWriter,
       freezeDiagnostics: this.freezeDiagnostics,
       credentials: this.credentialHealth,
+    });
+    // After the views, so a turn_end refreshes the displayed context size
+    // before the crash checkpoint that records it.
+    wireSessionRecords(this.agent, {
+      routing: this.routing,
+      checkpoints: this.checkpoints,
+      activity: this.activity,
+      transcriptWriter: this.transcriptWriter,
     });
   }
 
@@ -662,25 +571,32 @@ export class Session {
     await this.activity.flush();
   }
 
-  /**
-   * The config handed to CortexAgent.create(). Separate from start() so the
-   * mode is assertable without standing up a TUI and a sandbox.
-   */
-  private buildAgentConfig(): CortexAgentConfig {
-    return buildAgentConfig({
+  /** What the shared agent assembly needs from this session. */
+  private setupInputs(): Omit<AgentSetupDeps, 'onCreated'> {
+    return {
       agentMode: this.agentMode,
       model: this.model,
       cwd: this.cwd,
       mode: this.mode,
       config: this.config,
       sessionId: this.sessionId,
-      sandbox: this.sandbox.getAgentOptions(),
-      resolvePermission: (toolName, toolArgs, context) =>
-        this.permissions.resolvePermission(toolName, toolArgs, context),
-      resolveNetworkAccess: (req) => this.permissions.resolveNetworkAccess(req),
+      initialUtilityModelId: this.initialUtilityModelId,
       isAutoApprove: () => this.yoloMode,
-      getAuth: (provider) => this.auth.getAuth(provider),
-    });
+      sandbox: this.sandbox,
+      permissions: this.permissions,
+      auth: this.auth,
+      models: this.models,
+      status: this.status,
+      trust: this.trust,
+    };
+  }
+
+  /**
+   * The config handed to CortexAgent.create(), so the mode is assertable
+   * without standing up a TUI and a sandbox.
+   */
+  private buildAgentConfig(): CortexAgentConfig {
+    return agentConfigFor(this.setupInputs());
   }
 
   // -------------------------------------------------------------------------

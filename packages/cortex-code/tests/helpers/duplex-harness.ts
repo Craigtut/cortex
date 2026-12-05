@@ -44,6 +44,12 @@ export interface ScriptedPi {
    * fire, but turn boundaries keep going past.
    */
   holdAfterTurn: boolean;
+  /**
+   * Run the installed beforeToolCall gate before each tool, where pi runs
+   * it. Off by default: the session suites drive a fake app that would be
+   * asked to show a prompt nobody answers.
+   */
+  gateTools: boolean;
   releaseRun: () => void;
   /** True between a run's start and its end. */
   running: boolean;
@@ -77,6 +83,7 @@ export function createScriptedPi(): ScriptedPi {
     defaultText: 'ok',
     hold: false,
     holdAfterTurn: false,
+    gateTools: false,
     running: false,
     streamChunks: [],
     promptCalls: [],
@@ -175,7 +182,16 @@ export function createScriptedPi(): ScriptedPi {
             }>).find((candidate) => candidate.name === call.name);
             let raw: unknown;
             let isError = false;
-            if (!tool) {
+            const gateHook = pi['beforeToolCall'] as
+              | ((ctx: unknown, signal?: AbortSignal) => Promise<{ block?: boolean; reason?: string } | undefined>)
+              | undefined;
+            const gate = pi.gateTools && gateHook
+              ? await gateHook({ toolCall: { name: call.name }, args: call.args ?? {} })
+              : undefined;
+            if (gate?.block) {
+              raw = { content: [{ type: 'text', text: gate.reason ?? 'Blocked by permission policy.' }] };
+              isError = true;
+            } else if (!tool) {
               raw = { content: [{ type: 'text', text: `Unknown tool: ${call.name}` }] };
               isError = true;
             } else {
@@ -328,6 +344,48 @@ export function testModel(): CortexModel {
   );
 }
 
+/**
+ * Make every AgentLoop.create() build a real loop over a scripted pi, with
+ * the real pi hooks from the assembled config (permission gate included),
+ * so whatever calls CortexAgent.create() (a Session, `cortex exec`) gets
+ * production wiring with no provider underneath. `onLoop` sees each loop as
+ * it is built, which is where a test scripts it.
+ */
+export function installScriptedLoops(
+  onLoop: (loopPath: string, loop: AgentLoop, pi: ScriptedPi) => void,
+): void {
+  const statics = AgentLoop as unknown as LoopStatics;
+  const LoopCtor = AgentLoop as unknown as LoopCtor;
+  vi.spyOn(AgentLoop, 'create').mockImplementation(async (loopConfig) => {
+    const pi = createScriptedPi();
+    const extras = loopConfig as {
+      tools?: unknown[];
+      enableSubAgentTool?: boolean;
+      enableLoadSkillTool?: boolean;
+      loopPath?: string;
+      initialBasePrompt?: string;
+    };
+    const loop = new LoopCtor(pi, loopConfig as unknown as Record<string, unknown>, extras.tools ?? [], {
+      enableSubAgentTool: extras.enableSubAgentTool ?? true,
+      enableLoadSkillTool: extras.enableLoadSkillTool ?? true,
+    });
+    const agentConfig = statics.buildPiAgentConfig({
+      cortexConfig: loopConfig as unknown as Record<string, unknown>,
+      cacheBreakpointState: { agentLoop: loop },
+    });
+    pi['afterToolCall'] = agentConfig['afterToolCall'];
+    pi['beforeToolCall'] = agentConfig['beforeToolCall'];
+    statics.wireManagedPiAgent(loop, pi);
+    // create() applies the base prompt after construction; without it the
+    // facade's assertPromptable() rejects every prompt as unconfigured.
+    if (typeof extras.initialBasePrompt === 'string') {
+      loop.setBasePrompt(extras.initialBasePrompt);
+    }
+    onLoop(extras.loopPath ?? 'main', loop, pi);
+    return loop;
+  });
+}
+
 export interface DuplexHarness {
   agent: CortexAgent;
   talkerLoop: AgentLoop;
@@ -354,38 +412,9 @@ export async function destroyHarnessAgents(): Promise<void> {
 export async function createDuplexAgent(
   config: Partial<CortexAgentConfig> = {},
 ): Promise<DuplexHarness> {
-  const statics = AgentLoop as unknown as LoopStatics;
-  const LoopCtor = AgentLoop as unknown as LoopCtor;
   const built = new Map<string, { loop: AgentLoop; pi: ScriptedPi }>();
 
-  vi.spyOn(AgentLoop, 'create').mockImplementation(async (loopConfig) => {
-    const pi = createScriptedPi();
-    const extras = loopConfig as {
-      tools?: unknown[];
-      enableSubAgentTool?: boolean;
-      enableLoadSkillTool?: boolean;
-      loopPath?: string;
-      initialBasePrompt?: string;
-    };
-    const loop = new LoopCtor(pi, loopConfig as unknown as Record<string, unknown>, extras.tools ?? [], {
-      enableSubAgentTool: extras.enableSubAgentTool ?? true,
-      enableLoadSkillTool: extras.enableLoadSkillTool ?? true,
-    });
-    const agentConfig = statics.buildPiAgentConfig({
-      cortexConfig: loopConfig as unknown as Record<string, unknown>,
-      cacheBreakpointState: { agentLoop: loop },
-    });
-    pi['afterToolCall'] = agentConfig['afterToolCall'];
-    pi['beforeToolCall'] = agentConfig['beforeToolCall'];
-    statics.wireManagedPiAgent(loop, pi);
-    // create() applies the base prompt after construction; without it the
-    // facade's assertPromptable() rejects every prompt as unconfigured.
-    if (typeof extras.initialBasePrompt === 'string') {
-      loop.setBasePrompt(extras.initialBasePrompt);
-    }
-    built.set(extras.loopPath ?? 'main', { loop, pi });
-    return loop;
-  });
+  installScriptedLoops((loopPath, loop, pi) => { built.set(loopPath, { loop, pi }); });
 
   const agent = await CortexAgent.create({
     model: testModel(),

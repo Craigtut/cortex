@@ -1,6 +1,10 @@
 /**
  * Hands one line of user input to the agent: steered into a conversation
  * that is already mid-turn, or started as a fresh turn.
+ *
+ * The turn path (records, environment refresh, pre_turn hooks, prompt) is
+ * the same with or without a TUI, so `cortex exec` submits through this too;
+ * with no app attached the rendering is simply skipped.
  */
 
 import type { CortexAgent } from '@animus-labs/cortex';
@@ -15,6 +19,17 @@ import type { SessionStatusView } from './status-view.js';
 import type { WorkTracker } from './work-tracker.js';
 
 export type TurnAgent = Pick<CortexAgent, 'conversationIdle' | 'steer' | 'prompt' | 'state'>;
+
+/**
+ * How a submission ended. `completed` means prompt() resolved, which under
+ * duplex is the talker having spoken, not the work being done: settlement
+ * is the facade's to report.
+ */
+export type TurnOutcome =
+  | { kind: 'completed' }
+  | { kind: 'steered' }
+  | { kind: 'failed'; error: unknown }
+  | { kind: 'no_agent' };
 
 export interface TurnRunnerDeps {
   getAgent: () => TurnAgent | null;
@@ -64,10 +79,10 @@ export class TurnRunner {
     this.lastTurnErrorHandled = true;
   }
 
-  async submit(text: string): Promise<void> {
+  async submit(text: string): Promise<TurnOutcome> {
     const agent = this.getAgent();
     const app = this.getApp();
-    if (!agent || !app) return;
+    if (!agent) return { kind: 'no_agent' };
 
     // If the CONVERSATION is already mid-turn, steer it with the new
     // message. Deliberately narrower than isRunning: under duplex the
@@ -77,11 +92,11 @@ export class TurnRunner {
     if (this.work.promptInFlight || !agent.conversationIdle) {
       log.info('Steering agent with user message', { text: text.slice(0, 100) });
       void this.activity.recordWorking();
-      app.transcript.addUserMessage(text);
+      app?.transcript.addUserMessage(text);
       this.transcriptWriter.addUserMessage(text);
       this.getTitleManager()?.recordUserPrompt(text);
       agent.steer(text);
-      return;
+      return { kind: 'steered' };
     }
 
     log.info('User prompt', { text: text.slice(0, 100) });
@@ -90,7 +105,7 @@ export class TurnRunner {
     this.retry.clear();
 
     // Add user message to transcript
-    app.transcript.addUserMessage(text);
+    app?.transcript.addUserMessage(text);
     this.transcriptWriter.addUserMessage(text);
     this.getTitleManager()?.recordUserPrompt(text);
 
@@ -98,7 +113,7 @@ export class TurnRunner {
     await this.status.refreshEnvironment();
 
     // Show spinner
-    app.showStatusSpinner(randomThinkingLabel());
+    app?.showStatusSpinner(randomThinkingLabel());
     this.work.beginPrompt();
     await this.activity.recordWorking();
 
@@ -111,6 +126,7 @@ export class TurnRunner {
     this.lastTurnErrorHandled = false;
     try {
       await agent.prompt(promptForAgent);
+      return { kind: 'completed' };
     } catch (err) {
       log.error('Prompt error', { error: err instanceof Error ? err.message : String(err) });
       void this.activity.recordError(err instanceof Error ? err : String(err));
@@ -121,6 +137,7 @@ export class TurnRunner {
       // error that must not surface as an error toast.
       const agentState = this.getAgent()?.state;
       if (
+        app &&
         agentState !== 'destroyed' &&
         agentState !== 'destroying' &&
         !this.lastTurnErrorHandled
@@ -134,6 +151,7 @@ export class TurnRunner {
           app.transcript.addNotification('Error', message, { severity: 'error' });
         }
       }
+      return { kind: 'failed', error: err };
     } finally {
       this.work.endPrompt();
       // The turn is NOT necessarily over: under duplex prompt() resolves

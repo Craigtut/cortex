@@ -1,5 +1,6 @@
 /**
- * The CortexAgentConfig an interactive session hands to CortexAgent.create().
+ * The CortexAgentConfig every Cortex Code front end hands to
+ * CortexAgent.create() (see session/agent-setup).
  */
 
 import type {
@@ -26,6 +27,12 @@ export interface AgentConfigInput {
   config: CortexCodeConfig;
   sessionId: string;
   sandbox: SandboxOptions | undefined;
+  /**
+   * A cost ceiling for this run, in USD, across every loop, sub-agent and
+   * utility call. Unset by the interactive session (see buildAgentConfig);
+   * `cortex exec --max-cost` sets it.
+   */
+  maxCostUsd?: number | undefined;
   resolvePermission: NonNullable<CortexAgentConfig['resolvePermission']>;
   /**
    * WebFetch's egress gate: the same decision function the sandbox egress
@@ -39,7 +46,8 @@ export interface AgentConfigInput {
 export function buildAgentConfig(input: AgentConfigInput): CortexAgentConfig {
   const diagnostics = buildDiagnosticsConfig(input.config);
   return {
-    // No `duplex.maxTotalCost`, deliberately. Without it the facade's
+    // No cost ceiling unless the run asks for one (`cortex exec --max-cost`).
+    // The interactive session never does, deliberately. Without it the facade's
     // aggregate guard is uncapped, so a duplex session (two resident loops,
     // sub-agents, lookups, doubled observational spend) has no session
     // ceiling. This CLI sets no `budgetGuard.maxCost` either, so a session cap
@@ -59,10 +67,29 @@ export function buildAgentConfig(input: AgentConfigInput): CortexAgentConfig {
     isAutoApprove: input.isAutoApprove,
     ...(input.sandbox ? { sandbox: input.sandbox } : {}),
     getAuth: input.getAuth,
+    ...costCeiling(input),
     contextWindowLimit: input.config.contextWindowLimit ?? null,
     persistResult: createToolResultPersistor(input.sessionId),
     logger: log,
     ...(diagnostics ? { diagnostics } : {}),
+  };
+}
+
+/**
+ * The same ceiling in either mode. Duplex has its own aggregate key; in
+ * passthrough the one loop's guard is made to span what that aggregate
+ * spans: the whole run, sub-agents and utility spend included.
+ */
+function costCeiling(input: AgentConfigInput): Partial<CortexAgentConfig> {
+  if (input.maxCostUsd === undefined) return {};
+  if (input.agentMode === 'duplex') return { duplex: { maxTotalCost: input.maxCostUsd } };
+  return {
+    budgetGuard: {
+      maxCost: input.maxCostUsd,
+      scope: 'lifetime',
+      includeChildUsage: true,
+      includeUtilityUsage: true,
+    },
   };
 }
 

@@ -1,6 +1,6 @@
 # Exec mode (`cortex exec`)
 
-> **STATUS: DESIGNED, NOT BUILT.** Agreed with Craig 2026-12-05.
+> **STATUS: BUILT (version 1), 2026-12-05.** Not yet run against a live provider or under Harbor.
 
 Run Cortex Code without the TUI: give it a task, let it work until it's done, get the answer and a machine-readable record, exit.
 
@@ -33,6 +33,8 @@ cortex exec [options] [prompt]
 
 The prompt comes from the argument, or from stdin when the argument is omitted or `-`. With no argument and a terminal on stdin, it's a usage error. It never waits for terminal input.
 
+A model named with `--model` is used or the run fails with exit code 2. The interactive fallback to the provider's default model (for a stored model id that was retired) applies only when the model came from config or stored defaults.
+
 | Option | Meaning |
 |---|---|
 | `--json` | Write the event stream to stdout as JSONL instead of the plain-mode output |
@@ -53,7 +55,9 @@ The prompt comes from the argument, or from stdin when the argument is omitted o
 ### Plain mode (default)
 
 - **stdout:** the final reply only, followed by a newline. `result=$(cortex exec "...")` captures exactly the answer.
-- **stderr:** progress for a person watching: earlier replies (in duplex, the talker's acknowledgment and progress updates), one line per tool call, errors and memory notices, and a closing summary line (status, duration, turns, cost).
+- **stderr:** progress for a person watching: replies as they arrive (in duplex, the talker's acknowledgment and progress updates), one line per tool call, errors and memory notices, and a closing summary line (status, duration, turns, cost).
+
+When stdout and stderr are the same terminal, the final reply has already been shown on stderr, so it isn't repeated on stdout. Whenever stdout is captured (a pipe, a file, `$(...)`) it gets the reply.
 
 This matches `claude -p` and `codex exec`, which both print only the final answer to stdout. Codex also sends its progress to stderr. It's the standard Unix split: stdout is the product, stderr is diagnostics. It also resolves the duplex question: the fast acknowledgment is visible immediately to anyone watching, and a script still gets a clean answer.
 
@@ -83,7 +87,7 @@ The stream is the Cortex [session stream](../cortex/session-stream.md), wrapped 
 | `exitCode` | The process exit code |
 | `finalReply` | The final reply text, or null |
 | `durationMs` | Wall time of the whole run |
-| `usage` | Total spend for the run, same shape as `settled.usage` |
+| `usage` | Total spend for the run: the run's `settled.usage`, or null if it never settled (an abort that didn't wind down within the grace period) |
 | `error?` | `{ category, message }` when status is `failed` |
 
 Between them come the session stream's events: `session.opened`, log entries, tool calls, memory events, and `settled`.
@@ -144,17 +148,22 @@ Today all agent setup happens inside `Session.start()`, interleaved with TUI set
 
 If exec assembled its agent through its own copy of those steps, the agent we benchmark would drift from the agent users run. So the setup moves out of `Session` into a builder that both front ends call:
 
-- `session/agent-setup.ts` (new) owns the agent's assembly in order: create the agent, apply slots and the environment block, connect extensions, reconcile effort. Its inputs are the collaborators it configures (sandbox, model selection, status view, trust gates), not the TUI.
+- `session/session-services.ts` builds the collaborators every session runs on (permission broker, sandbox state, trust gates, model selection, status view, checkpoints, transcript writer, activity reporter, turn runner). Both front ends call it, so what decides what the agent may do, and what is kept of it, can't drift.
+- `session/agent-setup.ts` owns the agent's assembly in order: load permission rules, resolve the sandbox, create the agent, apply slots and the environment block, connect MCP servers, load hooks, register skills, reconcile effort. Its inputs are the collaborators it configures, not the TUI.
+- `session/session-records.ts` wires the durable records (checkpoints, transcript, activity) to the agent's events. `session/agent-events.ts` wires only what the TUI shows.
+- `session/turn-runner.ts` is the turn path for both: transcript record, environment refresh, pre_turn hooks, prompt. With no app it skips rendering and reports how the turn ended.
+- `providers/launch-model.ts` resolves the starting provider, model, utility model and effort for both entry points.
 - `Session` keeps what is interactive: the TUI, the title manager, MCP hot reload, update prompts, slash commands, the input loop.
 - `exec/` holds the new front end.
 
-The session collaborators (permission broker, sandbox state, trust gates, model selection, status view, checkpoints, transcript writer, activity reporter) already work with no TUI attached: each reads the app through a getter and handles null. Exec reuses them as they are.
+The collaborators already worked with no TUI attached: each reads the app through a getter and handles null. With no app the permission broker blocks with a reason the model can act on, and trust gates skip without recording a decision.
 
 ### The exec front end
 
 | Module | Owns |
 |---|---|
 | `exec/args.ts` | Parsing and validating `cortex exec` flags |
+| `exec/launch.ts` | Everything resolved before anything runs: working directory, prompt, config, credentials, model, the session to resume. A failure here is exit code 2 |
 | `exec/run.ts` | The composition root for one run: builds the collaborators, calls the shared agent setup, restores on `--resume`, submits the prompt, waits for settlement, saves, decides status |
 | `exec/output.ts` | The two output modes: JSONL (session stream plus the exec envelope) and plain (stdout answer, stderr progress) |
 
@@ -162,7 +171,7 @@ The session collaborators (permission broker, sandbox state, trust gates, model 
 
 ### What stays out
 
-- No TUI module is imported by `exec/`.
+- `exec/` imports no TUI module itself. The shared collaborators still import a few TUI types and components (the trust gate's overlay, the spinner label), so they load but never render.
 - No exec-only agent behavior. If exec needs the agent to behave differently, that's a Cortex Code config option both front ends honor, or it doesn't happen.
 
 ## Testing
@@ -175,7 +184,7 @@ The session collaborators (permission broker, sandbox state, trust gates, model 
   - `--resume` continuing a session
   - permission asks blocked without `--yolo`
 - Duplex: replies stream before `exec.completed`, and `finalReply` is the talker's closing reply, not its acknowledgment.
-- Parity: the interactive session and exec hand `CortexAgent.create()` the same config and apply the same slots for the same inputs. That's the property the shared setup exists to protect, so it gets its own test.
+- Parity: the interactive session and exec hand `CortexAgent.create()` the same config for the same inputs (data and hooks). Everything after creation (slots, environment, extensions, effort) runs through the one shared `setUpAgent`, so it has no second copy to drift.
 
 ## Later
 

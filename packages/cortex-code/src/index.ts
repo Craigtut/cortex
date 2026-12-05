@@ -11,13 +11,14 @@ const { version: PKG_VERSION } = require('../package.json');
  *
  * Usage:
  *   cortex                          Start interactive session
+ *   cortex exec [options] [prompt]  Run headless: answer on stdout, exit
  *   cortex --resume [session-id]    Resume last (or specific) session
  *   cortex --model <model>          Override default model
  *   cortex --yolo                   Start in YOLO mode (bypass permissions)
  *   cortex --duplex                 Run the talker/reasoner duplex agent
  */
 
-import { ProviderManager, type ThinkingLevel } from '@animus-labs/cortex';
+import { ProviderManager } from '@animus-labs/cortex';
 import { parseArgs } from './cli-args.js';
 import { loadConfig } from './config/config.js';
 import { CredentialStore } from './config/credentials.js';
@@ -27,7 +28,7 @@ import type { Session as CortexCodeSession } from './session.js';
 /**
  * Set once the interactive session exists, so the process-level crash and
  * signal handlers can restore the terminal before exiting. Null during CLI
- * argument parsing, the `complete` subcommand, and first-run setup.
+ * argument parsing, the `complete` and `exec` subcommands, and first-run setup.
  */
 let activeSession: CortexCodeSession | null = null;
 
@@ -35,6 +36,23 @@ async function main(): Promise<void> {
   if (process.argv[2] === 'complete') {
     await runComplete(process.argv.slice(3), { version: PKG_VERSION });
     return;
+  }
+  if (process.argv[2] === 'exec') {
+    const { runExec } = await import('./exec/run.js');
+    const code = await runExec(process.argv.slice(3), {
+      version: PKG_VERSION,
+      cwd: process.cwd(),
+      stdin: process.stdin,
+      stdout: process.stdout,
+      stderr: process.stderr,
+    });
+    // MCP clients and the sandbox runtime can hold handles open after the
+    // agent is destroyed; the run is over, so the process is too. Pipe
+    // writes are asynchronous on some platforms, so flush before exiting or
+    // the end of the output (exec.completed) can be lost.
+    await Promise.all([process.stdout, process.stderr].map((stream) =>
+      new Promise<void>((resolve) => { stream.write('', () => resolve()); })));
+    process.exit(code);
   }
 
   const args = parseArgs(process.argv, PKG_VERSION);
@@ -47,14 +65,14 @@ async function main(): Promise<void> {
     { BUILD_MODE },
     { listSessions },
     { runFirstRunSetup },
-    { defaultModelFor, resolveConfiguredModel },
+    { resolveLaunchEffort, resolveLaunchModel, resolveLaunchUtilityModel },
     { resolveUpdateInfo },
   ] = await Promise.all([
     import('./session.js'),
     import('./modes/build.js'),
     import('./persistence/sessions.js'),
     import('./providers/setup-tui.js'),
-    import('./providers/model-resolution.js'),
+    import('./providers/launch-model.js'),
     import('./updates/checker.js'),
   ]);
 
@@ -67,53 +85,26 @@ async function main(): Promise<void> {
   // credentials through this store, under its cross-process file lock.
   const credentialStore = new CredentialStore();
   const providerManager = new ProviderManager({ credentials: credentialStore });
-  const hasProviders = await credentialStore.hasProviders();
 
-  let provider: string;
-  let modelId: string;
-  let model: Awaited<ReturnType<ProviderManager['resolveModel']>>;
-
-  if (!hasProviders) {
+  let launch: Awaited<ReturnType<typeof resolveLaunchModel>>;
+  if (!await credentialStore.hasProviders()) {
     // No credentials stored: run first-run setup
     const setupResult = await runFirstRunSetup(providerManager, credentialStore, config.ollama, config.contextWindowLimit);
-    provider = setupResult.provider;
-    modelId = setupResult.modelId;
-    model = setupResult.resolvedModel;
+    launch = { provider: setupResult.provider, modelId: setupResult.modelId, model: setupResult.resolvedModel };
   } else {
-    // Resolve from stored credentials
-    const defaults = await credentialStore.getDefaults();
-    const resolvedProvider = config.defaultProvider ?? defaults.provider;
-    if (!resolvedProvider) {
+    launch = await resolveLaunchModel({
+      config,
+      providerManager,
+      credentialStore,
+      modelId: args.model,
+      warn: (message) => console.warn(message),
+    });
+    if (!launch) {
       console.error('No provider configured. Run cortex to set up a provider.');
       process.exit(1);
     }
-    provider = resolvedProvider;
-    modelId = args.model ?? config.defaultModel ?? defaults.model ?? defaultModelFor(provider);
-
-    // Resolve local connections through the shared provider configuration.
-    const entry = await credentialStore.getProvider(provider);
-    if (entry?.method === 'custom' || provider === 'ollama') {
-      model = await resolveConfiguredModel(providerManager, provider, modelId, entry, config.ollama, config.contextWindowLimit);
-    } else {
-      try {
-        model = await providerManager.resolveModel(provider, modelId);
-      } catch (error) {
-        // A stored model id can stop existing under us: pi prunes retired
-        // models from its catalog on upgrade (0.80 -> 0.84 dropped 77 across
-        // the providers Cortex supports), and resolveModel throws by design on
-        // a catalog miss. Left uncaught that is a hard startup failure with no
-        // way back in, so fall back to the provider default and say so.
-        const fallbackId = defaultModelFor(provider);
-        if (fallbackId === modelId) throw error;
-        console.warn(
-          `Model "${modelId}" is no longer available for provider "${provider}". ` +
-          `Falling back to "${fallbackId}". Use /model to pick a different one.`,
-        );
-        model = await providerManager.resolveModel(provider, fallbackId);
-        modelId = fallbackId;
-      }
-    }
   }
+  const { provider, modelId, model } = launch;
 
   // Handle resume
   let resumeSessionId: string | undefined;
@@ -132,18 +123,8 @@ async function main(): Promise<void> {
     }
   }
 
-  const initialUtilityModelId = config.defaultUtilityModel
-    ?? await credentialStore.getDefaultUtilityModel(provider)
-    ?? undefined;
-
-  // Resolve initial effort: CLI config > persisted default > 'medium'
-  const VALID_EFFORTS: ThinkingLevel[] = ['off', 'minimal', 'low', 'medium', 'high', 'max'];
-  const persistedEffort = await credentialStore.getDefaultEffort();
-  const configEffort = config.defaultEffort as ThinkingLevel | undefined;
-  const rawEffort = configEffort ?? persistedEffort ?? 'medium';
-  const initialEffort: ThinkingLevel = VALID_EFFORTS.includes(rawEffort as ThinkingLevel)
-    ? rawEffort as ThinkingLevel
-    : 'medium';
+  const initialUtilityModelId = await resolveLaunchUtilityModel(config, credentialStore, provider);
+  const initialEffort = await resolveLaunchEffort(config, credentialStore);
 
   // Create and start session
   let session: CortexCodeSession | null = null;

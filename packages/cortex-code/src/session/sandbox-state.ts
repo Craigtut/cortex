@@ -39,6 +39,12 @@ export interface SessionSandboxDeps {
   getApp: () => SandboxApp | null;
   /** Called after a human rung change lands, so the model's view refreshes. */
   onRungChanged: () => Promise<void>;
+  /**
+   * The rung for this run only (`cortex exec --sandbox`): used instead of
+   * the workspace's remembered rung, and never remembered itself. 'off'
+   * starts no sandbox runtime at all.
+   */
+  rungOverride?: SandboxRung | undefined;
 }
 
 export class SessionSandbox {
@@ -64,6 +70,7 @@ export class SessionSandbox {
   private readonly getAgent: () => SandboxAgent | null;
   private readonly getApp: () => SandboxApp | null;
   private readonly onRungChanged: () => Promise<void>;
+  private readonly rungOverride: SandboxRung | undefined;
 
   constructor(deps: SessionSandboxDeps) {
     this.settings = new SandboxSettingsStore(deps.settingsPath);
@@ -72,6 +79,7 @@ export class SessionSandbox {
     this.getAgent = deps.getAgent;
     this.getApp = deps.getApp;
     this.onRungChanged = deps.onRungChanged;
+    this.rungOverride = deps.rungOverride;
   }
 
   getRung(): SandboxRung { return this.rung; }
@@ -88,12 +96,12 @@ export class SessionSandbox {
   }
 
   private async buildAgentOptions(): Promise<SandboxOptions | undefined> {
-    if (this.config.sandbox?.enabled === false) {
+    if (this.config.sandbox?.enabled === false || this.rungOverride === 'off') {
       this.rung = 'off';
       return undefined;
     }
     await this.settings.load();
-    this.rung = await this.resolveInitialRung();
+    this.rung = this.rungOverride ?? await this.resolveInitialRung();
     const cortexHome = path.join(homedir(), '.cortex');
     return {
       rung: this.rung,
