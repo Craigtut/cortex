@@ -44,6 +44,7 @@ import {
   createModels,
   createProvider,
   defaultProviderAuthContext,
+  InMemoryCredentialStore,
   normalizeContext,
 } from '@earendil-works/pi-ai';
 import { anthropicMessagesApi } from '@earendil-works/pi-ai/api/anthropic-messages.lazy';
@@ -195,6 +196,8 @@ export function authContextFor(ambientCredentials: boolean): AuthContext {
 /** One pi `Models` collection plus the providers Cortex registers on it. */
 export class ModelRuntime {
   readonly models: MutableModels;
+  /** The store `models` reads and refreshes credentials in: the caller's, or an in-memory one. */
+  readonly credentials: CredentialStore;
   /** Dispatches by `model.api`, for models whose provider pi does not know. */
   private readonly byApi: Provider;
   /** Provider ids Cortex registered itself, which serve any model given to them. */
@@ -208,9 +211,10 @@ export class ModelRuntime {
     private readonly ambientCredentials: boolean,
     credentials?: CredentialStore,
   ) {
+    this.credentials = credentials ?? new InMemoryCredentialStore();
     this.models = createModels({
       authContext: authContextFor(ambientCredentials),
-      ...(credentials ? { credentials } : {}),
+      credentials: this.credentials,
     });
     for (const provider of builtinProviders()) this.models.setProvider(provider);
     const own = [ollamaProvider(), customProvider()];

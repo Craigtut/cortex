@@ -29,7 +29,15 @@ import type {
 import { OAUTH_CALLBACK_ROUTES } from './provider-manager/oauth-callback-page.js';
 import type { OAuthCallbackRoute } from './provider-manager/oauth-callback-page.js';
 import { OAuthFlows } from './provider-manager/oauth-flows.js';
-import type { CredentialStore, ModelAuth } from '@earendil-works/pi-ai';
+import { errorMessageOf } from './error-classifier.js';
+import type { AuthOperationOptions, CredentialStore, ModelAuth } from '@earendil-works/pi-ai';
+import {
+  CredentialStatusTracker,
+  isAbort,
+  loginExpiryOf,
+  statusFromFailure,
+} from './provider-manager/credential-status.js';
+import type { CredentialStatus, CredentialStatusListener } from './provider-manager/credential-status.js';
 import { ModelRuntime } from './model-runtime.js';
 import { listProviderModels } from './provider-manager/model-catalog.js';
 import { validateProviderApiKey } from './provider-manager/api-key-validation.js';
@@ -55,6 +63,11 @@ export type {
   OAuthErrorCode,
 } from './provider-manager/oauth-types.js';
 export type { OAuthCallbackRoute } from './provider-manager/oauth-callback-page.js';
+export type {
+  CredentialStatus,
+  CredentialStatusListener,
+  CredentialType,
+} from './provider-manager/credential-status.js';
 export type {
   ApiKeyValidationResult,
   ApiKeyValidationStatus,
@@ -82,6 +95,9 @@ export interface IProviderManager {
   // Stored credentials
   getAuth(provider: string): Promise<ModelAuth | undefined>;
   logout(provider: string): Promise<void>;
+  checkCredential(provider: string, options?: AuthOperationOptions): Promise<CredentialStatus>;
+  getCredentialStatus(provider: string): CredentialStatus | undefined;
+  onCredentialStatusChange(listener: CredentialStatusListener): () => void;
 
   // API Key
   validateApiKey(provider: string, apiKey: string): Promise<ApiKeyValidationResult>;
@@ -130,6 +146,7 @@ export interface ProviderManagerOptions {
 export class ProviderManager implements IProviderManager {
   private readonly oauth: OAuthFlows;
   private readonly credentials: CredentialStore | undefined;
+  private readonly credentialStatus = new CredentialStatusTracker();
   private readonly ambientCredentials: boolean;
   private modelRuntime: ModelRuntime | null = null;
 
@@ -196,7 +213,10 @@ export class ProviderManager implements IProviderManager {
    *   network/token-exchange failures from pi-ai) propagate as-is.
    */
   async initiateOAuth(provider: string, callbacks: OAuthCallbacks): Promise<OAuthResult> {
-    return this.oauth.initiate(provider, callbacks);
+    const result = await this.oauth.initiate(provider, callbacks);
+    // A fresh login: reading it back needs no refresh, so this is local.
+    await this.checkCredential(provider).catch(() => undefined);
+    return result;
   }
 
   /**
@@ -228,12 +248,94 @@ export class ProviderManager implements IProviderManager {
    * new login. Shaped for AgentLoopConfig.getAuth.
    */
   async getAuth(provider: string): Promise<ModelAuth | undefined> {
-    return (await this.runtime().models.getAuth(provider))?.auth;
+    let result;
+    try {
+      result = await this.runtime().models.getAuth(provider);
+    } catch (error) {
+      // Only a refusal changes the status: a transient failure or a
+      // cancellation says nothing about the credential.
+      if (!isAbort(error)) {
+        const failed = statusFromFailure(provider, await this.storedType(provider), error);
+        if (failed.state === 'expired') this.credentialStatus.record(failed);
+      }
+      throw error;
+    }
+    if (result && this.credentialStatus.get(provider)?.state !== 'ok') {
+      // Upgrade to ok once (a new login, another process refreshed the
+      // store); while already ok, a request costs no extra store read.
+      const credential = await this.runtime().credentials.read(provider).catch(() => undefined);
+      this.credentialStatus.record({
+        state: 'ok',
+        provider,
+        type: credential?.type ?? 'api_key',
+        ...(result.source ? { source: result.source } : {}),
+        loginExpiresAt: loginExpiryOf(credential),
+      });
+    }
+    return result?.auth;
   }
 
   /** Remove a provider's stored credential. */
   async logout(provider: string): Promise<void> {
     await this.runtime().models.logout(provider);
+    this.credentialStatus.record({ state: 'missing', provider });
+  }
+
+  /**
+   * Find out whether a provider's credential works, for showing the user
+   * (startup, a provider switch, after a login): not before every request.
+   * Requests already keep the status current through `getAuth()`, which
+   * {@link onCredentialStatusChange} reports.
+   *
+   * Makes no model call. An OAuth token that expires soon is refreshed now,
+   * under the store's lock, which is the only way to learn whether the login
+   * still works; a token with time left is reported `ok` from the store
+   * alone. Resolves `unverified`, never rejects, when the refresh could not
+   * reach a verdict.
+   */
+  async checkCredential(provider: string, options?: AuthOperationOptions): Promise<CredentialStatus> {
+    const models = this.runtime().models;
+    const signal = options?.signal;
+    let configured;
+    try {
+      configured = await models.checkAuth(provider, signal ? { signal } : undefined);
+    } catch (error) {
+      if (isAbort(error)) throw error;
+      return this.credentialStatus.record({ state: 'unverified', provider, message: errorMessageOf(error) });
+    }
+    if (!configured) return this.credentialStatus.record({ state: 'missing', provider });
+    try {
+      await models.getAuth(provider, signal ? { signal } : undefined);
+    } catch (error) {
+      if (isAbort(error)) throw error;
+      return this.credentialStatus.record(statusFromFailure(provider, configured.type, error));
+    }
+    const credential = await this.runtime().credentials.read(provider).catch(() => undefined);
+    return this.credentialStatus.record({
+      state: 'ok',
+      provider,
+      type: configured.type,
+      ...(configured.source ? { source: configured.source } : {}),
+      loginExpiresAt: loginExpiryOf(credential),
+    });
+  }
+
+  /** The last status recorded for a provider, or undefined before any. */
+  getCredentialStatus(provider: string): CredentialStatus | undefined {
+    return this.credentialStatus.get(provider);
+  }
+
+  /**
+   * Hear each change in any provider's credential status, from requests and
+   * checks alike. Repeats are dropped: several calls failing on one dead
+   * token are one `expired`. Returns an unsubscribe function.
+   */
+  onCredentialStatusChange(listener: CredentialStatusListener): () => void {
+    return this.credentialStatus.subscribe(listener);
+  }
+
+  private async storedType(provider: string): Promise<'api_key' | 'oauth'> {
+    return (await this.runtime().credentials.read(provider).catch(() => undefined))?.type ?? 'oauth';
   }
 
   // -----------------------------------------------------------------------

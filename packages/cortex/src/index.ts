@@ -493,6 +493,9 @@ export type {
   CustomModelConfig,
   ApiKeyValidationStatus,
   ApiKeyValidationResult,
+  CredentialStatus,
+  CredentialStatusListener,
+  CredentialType,
 } from './provider-manager.js';
 export { forcedToolChoiceFor } from './tool-choice.js';
 
