@@ -14,6 +14,7 @@ Production-grade agent infrastructure built on `pi-agent-core`. Cortex wraps `@e
 /packages
   /cortex       - Core agent framework (published as @animus-labs/cortex)
   /cortex-code  - Coding agent built on Cortex (in development)
+  /cortex-inspector - Attachable debugger hub, web UI and MCP server for Cortex processes (in development)
 /docs           - Architecture docs, tool references, development plans
 ```
 
@@ -156,6 +157,7 @@ Detailed documentation lives in `/docs/cortex/`. Use `/doc-explorer <topic>` to 
 - **Context**: `docs/cortex/context-manager.md` (slots, prefix caching, ephemeral context)
 - **Compaction**: `docs/cortex/observational-memory-architecture.md` (observational memory), `docs/cortex/compaction-strategy.md` (the layers: memory, microcompaction, failsafe)
 - **Duplex (planned)**: `docs/cortex/duplex/` (talker/reasoner restructure: design decisions, architecture, migration plan)
+- **Inspector**: `docs/inspector/` (attachable debugger: in-process probe, protocol, hub with web UI and MCP; product design, architecture, security, build plan)
 - **Tool Result Persistence**: `docs/cortex/tool-result-persistence.md` (proactive bookend + persist for oversized tool results)
 - **Skills**: `docs/cortex/skill-system.md` (progressive disclosure, SKILL.md format, registry)
 - **Providers**: `docs/cortex/provider-manager.md` (discovery, OAuth, model resolution)

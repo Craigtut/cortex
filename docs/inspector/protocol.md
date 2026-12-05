@@ -1,0 +1,192 @@
+# Inspector protocol
+
+The contract between the probe and the hub. The types live in `packages/cortex/src/inspector/protocol/` and are exported as `@animus-labs/cortex/inspector`. This document is the reference. The TypeScript types are authoritative once they exist.
+
+## Versioning
+
+- `PROTOCOL_VERSION` is an integer, sent in the auth challenge.
+- **Additive changes** (a new record kind, a new optional field) don't bump it. Consumers of records ignore unknown kinds and fields.
+- **Breaking changes** bump it. The hub supports the current version and the one before it, and reports anything else as "update cortex-inspector" or "app's Cortex is too old".
+
+## Envelope
+
+```ts
+interface RecordEnvelope<K extends RecordKind = RecordKind> {
+  v: number;              // PROTOCOL_VERSION
+  seq: number;            // per process, monotonic, never reused
+  ts: number;             // epoch ms
+  hr: number;             // monotonic ns offset within the process, for ordering
+  kind: K;
+  scope: RecordScope;
+  data: RecordData[K];
+}
+
+interface RecordScope {
+  agentId: string | null; // null for process-level records and unscoped calls
+  loopPath?: string;
+  runId?: string;
+}
+
+type BlobRef = string;    // base64url SHA-256/128 of the canonical JSON
+```
+
+Blobs travel separately (see wire messages) and always arrive before the first record that refers to them.
+
+## Record kinds
+
+Fields listed are the important ones. Exact types are in the protocol module.
+
+### Process and topology
+
+| Kind | Data |
+|---|---|
+| `agent.registered` | `agentId, label, mode ('duplex' \| 'passthrough' \| 'standalone'), cortexVersion` |
+| `agent.disposed` | `agentId` |
+| `loop.created` | `loopPath, role ('talker' \| 'reasoner' \| 'main' \| 'subagent' \| 'lookup'), model, contextWindow, parentLoopPath?` |
+| `loop.disposed` | `loopPath` |
+| `probe.state` | `state ('attached' \| 'detached' \| 'recording')` |
+| `probe.error` | `message, site`: the recorder's own failures |
+| `stream.gap` | `dropped, fromSeq, toSeq, reason ('backpressure' \| 'disk_cap')` |
+
+### Loop and tools
+
+| Kind | Data |
+|---|---|
+| `loop.run_start` / `loop.run_end` | `runId, attempt, causeTags, outcome?` |
+| `loop.turn_start` / `loop.turn_end` | `turnIndex, callId?, stopReason?, textOutput?` |
+| `tool.call_start` | `toolCallId, toolName, args (BlobRef), callId (the LLM call that requested it)` |
+| `tool.call_update` | `toolCallId, partial?` |
+| `tool.call_end` | `toolCallId, result (BlobRef), isError, durationMs` |
+| `tool.persisted` | `toolCallId, mode ('persisted' \| 'bookended' \| 'persist_failed'), originalSize, keptSize` |
+| `tool.deferred_loaded` | `toolNames, newToolsHash` |
+
+### LLM calls
+
+| Kind | Data |
+|---|---|
+| `llm.request` | `callId, purpose, parentToolCallId?, provider, api, modelId, thinkingLevel?, cacheRetention?, system (BlobRef), messages (BlobRef[]), tools (BlobRef[]), manifestSeq?` |
+| `llm.payload` | `callId, payload (BlobRef)`: the provider-native request after Cortex's `onPayload` |
+| `llm.response_headers` | `callId, status, headers (redacted)` |
+| `llm.first_token` | `callId, msSinceRequest` |
+| `llm.response` | `callId, message (BlobRef), stopReason, errorMessage?, usage { input, output, cacheRead, cacheWrite, cacheWrite1h?, reasoning?, cost? }, durationMs` |
+
+### Context
+
+| Kind | Data |
+|---|---|
+| `context.manifest` | `callId?, segments[], breakpoints, removed, toolsHash, systemHash, preTransformCount` |
+
+```ts
+interface ManifestSegment {
+  kind: 'system' | 'slot' | 'observations' | 'history' | 'stable_injection'
+      | 'volatile_injection' | 'headline' | 'tick';
+  name?: string;               // slot name; injection label ('ephemeral', 'skill:<name>', 'background_tasks')
+  range: [start: number, end: number];
+  estTokens: number;
+}
+
+interface ManifestBreakpoints {
+  slotEnd: number;             // BP2 region end
+  boundary: number;            // BP3 region end (after stable injections)
+  api?: { bp2: number; bp3: number };  // stamped API indices, Anthropic only
+}
+
+interface ManifestRemoved {
+  swap?: { range: [number, number]; observationGeneration: number };
+  microcompacted: Array<{ index: number; action: 'trimmed' | 'cleared' | 'bookended'; savedTokens: number }>;
+  failsafe?: { range: [number, number] };
+  insertionCap: Array<{ index: number; savedTokens: number }>;
+}
+```
+
+### Observational memory
+
+All scoped to the loop that owns the memory manager.
+
+| Kind | Data |
+|---|---|
+| `memory.state` | `observations (BlobRef), observationTokens, generation, bufferedChunks[{ endIndex, tokensObserved, createdAt }], bufferWatermark, observedPrefix, thresholds { activation, reflection, reflectionBufferActivation, bufferInterval }, utilization`. Emitted after every change, and small apart from the observations blob, which dedupes |
+| `memory.observer_start` | `runId, trigger ('buffer' \| 'activation' \| 'idle' \| 'compact-now' \| 'observe-now'), inputRange, inputTokens, callId?` |
+| `memory.observer_end` | `runId, outcome ('ok' \| 'error' \| 'cancelled' \| 'stale'), chunk?, durationMs` |
+| `memory.reflector_start` | `runId, trigger, inputTokens, generation, compressionLevel` |
+| `memory.reflector_end` | `runId, outcome, previous (BlobRef), next (BlobRef), tokensBefore, tokensAfter` |
+| `memory.activation` | `chunksActivated, rangeObserved, sync` |
+| `memory.swap` | `trigger, removedRange, removedCount, tokensBefore, tokensAfter, utilization` |
+| `memory.error` / `memory.recovered` / `memory.gap` | the existing `MemoryErrorInfo`, `MemoryRecoveredInfo`, `MemoryGapInfo` |
+
+### Compaction
+
+| Kind | Data |
+|---|---|
+| `compaction.microcompact` | `actions[], savedTokens, cacheCold` |
+| `compaction.failsafe` | `range, reason` |
+| `compaction.overflow_drop` | `range, ratio` |
+
+### Duplex
+
+| Kind | Data |
+|---|---|
+| `duplex.log_entry` | the `SessionLogEntry` (content as BlobRef when large) |
+| `duplex.headline` | `callId, text (BlobRef), tokens` |
+| `duplex.dispatch` | `directiveSeq, kind ('spawn' \| 'steer' \| 'cancel' \| 'lookup' \| 'answer'), composed (BlobRef), flushedDeltas` |
+| `duplex.delivery_decision` | `logSeq, wake, decision ('delivered' \| 'held' \| 'degraded' \| 'absorbed' \| 'dropped'), reason` |
+| `duplex.router_state` | `interruptTokens, nextRefillMs, pendingDeliveries, dispatchesThisTurn, dispatchesThisExchange` |
+
+### Safety and permissions
+
+| Kind | Data |
+|---|---|
+| `safety.bash` | `toolCallId, command, decision ('allow' \| 'block' \| 'ask'), layer ('0' \| '1' … '7' \| '6.5'), reason, classifierCallId?` |
+| `safety.sandbox` | `toolCallId, kind ('file' \| 'network' \| 'exec'), detail` |
+| `permission.decision` | `toolCallId, toolName, mode ('off' \| 'ask' \| 'always_allow'), decision ('allow' \| 'deny'), decidedBy ('config' \| 'hook' \| 'user' \| 'broker' \| 'auto'), waitMs` |
+| `permission.ask` | `askId, kind ('tool' \| 'escalation' \| 'network'), toolCallId?, state ('opened' \| 'voiced' \| 'answered' \| 'timed_out' \| 'dropped')` |
+
+### Sub-agents, errors, budget, MCP, skills, logs
+
+| Kind | Data |
+|---|---|
+| `subagent.spawned` / `.completed` / `.failed` / `.dead_lettered` | `taskId, loopPath, tier, model, result?` |
+| `error.classified` | `category, message, retryable, callId?` |
+| `retry.scheduled` / `.succeeded` / `.exhausted` | `attempt, delayMs?, category` |
+| `budget.state` / `budget.breach` | `tokensUsed, costUsed, limits` |
+| `mcp.connection` | `server, state ('connecting' \| 'connected' \| 'failed' \| 'closed'), error?` |
+| `mcp.tools_changed` | `server, toolNames` |
+| `skill.loaded` / `skill.unloaded` | `name, tokens` |
+| `log.line` | `level, message, data?` |
+
+### Snapshots
+
+| Kind | Data |
+|---|---|
+| `state.snapshot` | `reason ('attach' \| 'command'), domain, data` |
+
+Domains: `topology`, `context` (per loop), `memory` (per loop), `duplex`, `subagents`, `queues`, `mcp`, `skills`, `budget`, `usage`, `resolution`.
+
+## Wire messages
+
+All messages are JSON text frames with a `t` field.
+
+**App to hub:**
+
+| `t` | Payload |
+|---|---|
+| `auth.challenge` | `v, nonceA` |
+| `auth.confirm` | `proofA` |
+| `hello` | `pid, appName, cortexVersion, platform, nodeVersion, startedAt, agents[], loops[], recording` |
+| `blobs` | `items: [{ hash, json }]` |
+| `records` | `items: RecordEnvelope[]` |
+| `command.result` | `id, ok, error?, data?` |
+
+**Hub to app:**
+
+| `t` | Payload |
+|---|---|
+| `auth.response` | `nonceH, proofH` |
+| `auth.ok` | `sessionId` |
+| `command` | `id, method ('enable' \| 'disable' \| 'snapshot' \| 'blobs.have'), params` |
+
+Ordering: auth, then `hello`, then idle. On `enable`: `blobs.have` (the hub lists hashes it may already hold), then the attach snapshot, then live records. On `disable`: the app flushes its queue and returns to CONNECTED.
+
+## Recording format
+
+A recording directory holds `meta.json` (the `hello` payload plus `recordingStartedAt`), `records.jsonl` (one envelope per line), and `blobs/` (`<hash[0:2]>/<hash>.json`). The hub's importer treats it exactly like a live session that has ended.
