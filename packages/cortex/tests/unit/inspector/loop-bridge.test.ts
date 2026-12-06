@@ -139,6 +139,12 @@ describe('loop inspector bridge', () => {
     expect(observerStart!.data.inputTokens).toBeGreaterThan(0);
 
     expect(ofKind(hub, 'memory.swap')[0]!.data).toMatchObject({ trigger: 'observe-now' });
+    // The observed chunk moved into the log, just ahead of the swap that reports it.
+    const [activation] = ofKind(hub, 'memory.activation');
+    expect(activation!.data).toMatchObject({ chunksActivated: 1, sync: true });
+    const [from, to] = activation!.data.rangeObserved!;
+    expect(to).toBeGreaterThan(from);
+    expect(activation!.seq).toBeLessThan(ofKind(hub, 'memory.swap')[0]!.seq);
     const state = ofKind(hub, 'memory.state').at(-1)!;
     expect(state.scope.loopPath).toBe('main');
     expect(text(hub, state.data.observations)).toContain('BRIDGE-OBSERVATION');
@@ -161,6 +167,9 @@ describe('loop inspector bridge', () => {
     const result = await loop.compactNow();
     expect(result).toMatchObject({ status: 'compacted', reflection: { status: 'reflected' } });
     await hub.waitFor(() => ofKind(hub, 'memory.reflector_end').length > 0);
+    expect(ofKind(hub, 'memory.activation').map((r) => r.data)).toEqual([
+      expect.objectContaining({ chunksActivated: 1, sync: true }),
+    ]);
 
     const [start] = ofKind(hub, 'memory.reflector_start');
     const [end] = ofKind(hub, 'memory.reflector_end');

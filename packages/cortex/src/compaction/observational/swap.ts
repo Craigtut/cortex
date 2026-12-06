@@ -51,6 +51,9 @@ export interface AppliedSwap {
   removed: AgentMessage[];
   /** The messages whose observations this swap moved into the log. */
   observed: AgentMessage[];
+  /** How many buffered chunks moved into the log, and the range they cover (pre-swap indices). */
+  activated: number;
+  observedRange: [number, number];
 }
 
 /**
@@ -76,5 +79,7 @@ export function applySwap(
     kept: keptAfter(history, swap),
     removed: removedBy(history, swap),
     observed: history.slice(priorPrefix, observedEnd),
+    activated: consumed.length,
+    observedRange: [priorPrefix, observedEnd],
   };
 }

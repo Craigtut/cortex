@@ -111,7 +111,7 @@ All scoped to the loop that owns the memory manager.
 | `memory.observer_end` | `runId, outcome ('ok' \| 'error' \| 'cancelled' \| 'stale'), callId?, observations?` (a `{ text }` blob)`, durationMs, error?`. `stale` means the call returned but was invalidated, so nothing landed. `callId` is the run's last `llm.request` (a retried run makes one per attempt); absent when no request was recorded |
 | `memory.reflector_start` | `runId, trigger, inputTokens, generation, compressionLevel` |
 | `memory.reflector_end` | `runId, outcome, callId?, previous?, next?, tokensBefore?, tokensAfter?, durationMs, error?`. `previous` is the log the reflector condensed and `tokensBefore` its estimated tokens (the start's `inputTokens`); `next` is the reflector's output and `tokensAfter` its estimated tokens. `callId` is the run's last `llm.request` (each compression level is its own request) |
-| `memory.activation` | `chunksActivated, rangeObserved, sync` |
+| `memory.activation` | `chunksActivated, rangeObserved, sync`. Buffered chunks moved into the observation log: by a swap (activation, `compact-now`, an overflow drop) or by `observe-now`. `rangeObserved` is the post-slot history range they cover, as it was just before; `sync` is whether memory calls ran while the caller waited. Emitted just before the `memory.swap` that reports the same change; a swap that only removes messages observed earlier has no activation |
 | `memory.swap` | `trigger, removedRange, removedCount, tokensBefore, tokensAfter, utilization` |
 | `memory.error` / `memory.recovered` / `memory.gap` | the existing `MemoryErrorInfo`, `MemoryRecoveredInfo`, `MemoryGapInfo` |
 

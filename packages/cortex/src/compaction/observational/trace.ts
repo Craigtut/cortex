@@ -1,7 +1,7 @@
 /**
  * Start and end of every observer and reflector call, whichever path made
  * it (a background buffer, an in-band catch-up, an async or a sync
- * reflection), for observability. The inspector is the consumer; with no
+ * reflection), and each activation of buffered chunks, for observability. The inspector is the consumer; with no
  * handler registered, tracing costs one length check per call.
  *
  * Distinct from the observation and reflection events, which report work
@@ -59,11 +59,21 @@ export type MemoryTraceEvent =
       /** A reflection's input, as on its start: the log it condensed and its tokens. */
       input?: string;
       inputTokens?: number;
+    }
+  | {
+      /** Buffered chunks moved into the log (a swap, observeNow, or an overflow drop). */
+      phase: 'activation';
+      chunksActivated: number;
+      /** Post-slot history range the activated chunks cover, as it was before the move. */
+      rangeObserved: [number, number];
+      /** Whether memory calls ran while the caller waited to observe for this activation. */
+      sync: boolean;
     };
 
 export type MemoryTraceHandler = (event: MemoryTraceEvent) => void;
 
 type StartEvent = Extract<MemoryTraceEvent, { phase: 'start' }>;
+type ActivationEvent = Extract<MemoryTraceEvent, { phase: 'activation' }>;
 type StartFields = StartEvent extends infer E ? (E extends StartEvent ? Omit<E, 'phase' | 'runId'> : never) : never;
 
 /** The open call a {@link MemoryTrace.start} returns; end it exactly once. */
@@ -124,6 +134,12 @@ export class MemoryTrace {
         });
       },
     };
+  }
+
+  /** Report buffered chunks moving into the log; nothing when none moved. */
+  activated(fields: Omit<ActivationEvent, 'phase'>): void {
+    if (this.handlers.length === 0 || fields.chunksActivated === 0) return;
+    this.dispatch({ phase: 'activation', ...fields });
   }
 
   private dispatch(event: MemoryTraceEvent): void {

@@ -46,7 +46,7 @@ import { historyTokens } from '../message-tokens.js';
 import { selectTail } from './tail.js';
 import { applySwap, removedBy, removesAny, swapCut } from './swap.js';
 import { OverflowDrop, truncateView } from './emergency.js';
-import type { SwapCut } from './swap.js';
+import type { AppliedSwap, SwapCut } from './swap.js';
 import { ObservationLog } from './log.js';
 
 // ---------------------------------------------------------------------------
@@ -345,6 +345,7 @@ export class ObservationalMemoryEngine {
       const before = this.log.tokenCount;
       const applied = applySwap(sourceHistory, swap, this.buffering.ledger, this.log);
       rewritten = setSourceHistory(applied.kept) !== false;
+      this.traceActivation(applied, sync);
 
       // Step 3: Report it (the pass is known live: stale returned above).
       const tokensBefore = Math.round(utilization * this.contextWindow);
@@ -411,6 +412,7 @@ export class ObservationalMemoryEngine {
     const rewrite = this.overflow.drop(source, budgetTokens);
     if (!rewrite) return null;
     const { swapped, dropped } = rewrite;
+    this.traceActivation(swapped, false);
     if (swapped.removed.length > 0) {
       const leftTokens = historyTokens(swapped.removed) + historyTokens(dropped);
       this.fireObservationEvent({
@@ -529,6 +531,7 @@ export class ObservationalMemoryEngine {
     const slotBefore = this.slotTokens();
     const applied = applySwap(history, swap, this.buffering.ledger, this.log);
     setSource(applied.kept);
+    this.traceActivation(applied, observe);
     const removedTokens = historyTokens(applied.removed);
     const tokensNow = (): number => Math.max(0, tokensBefore - removedTokens + this.slotTokens() - slotBefore);
     this.fireObservationEvent({
@@ -575,6 +578,7 @@ export class ObservationalMemoryEngine {
     const slotBefore = this.slotTokens();
     const merged = this.log.merge(absorbed);
     this.log.append(merged.observations, merged.hint);
+    this.traceActivation({ activated: absorbed.length, observedRange: [priorPrefix, ledger.observedPrefix] }, true);
     const observed = history.slice(priorPrefix, ledger.observedPrefix);
     const { tokensBefore } = options;
     this.fireObservationEvent({
@@ -792,6 +796,11 @@ export class ObservationalMemoryEngine {
   // -------------------------------------------------------------------------
   // Private: Event firing
   // -------------------------------------------------------------------------
+
+  /** Report chunks that just moved into the log to the trace (observability). */
+  private traceActivation(moved: Pick<AppliedSwap, 'activated' | 'observedRange'>, sync: boolean): void {
+    this.buffering.trace.activated({ chunksActivated: moved.activated, rangeObserved: moved.observedRange, sync });
+  }
 
   /**
    * Fire all observation handlers. Each handler is individually try/catch
