@@ -52,15 +52,16 @@ const {
   mockClientConnect,
   MockStdioClass,
   MockHttpClass,
-  getStdioOnclose,
-  setStdioOnclose,
+  getClientOnclose,
+  setClientOnclose,
 } = vi.hoisted(() => {
   const mockListTools = vi.fn();
   const mockCallTool = vi.fn();
   const mockClientClose = vi.fn();
   const mockClientConnect = vi.fn();
 
-  let _stdioOnclose: (() => void) | undefined;
+  // The manager listens on the Client's onclose; the SDK owns the transport's.
+  let _clientOnclose: (() => void) | undefined;
 
   class MockStdioClass {
     start = vi.fn();
@@ -68,10 +69,7 @@ const {
     send = vi.fn();
     get pid() { return 12345; }
     get stderr() { return null; }
-    set onclose(handler: (() => void) | undefined) {
-      _stdioOnclose = handler;
-    }
-    get onclose() { return _stdioOnclose; }
+    set onclose(_: unknown) { /* no-op */ }
     set onerror(_: unknown) { /* no-op */ }
     set onmessage(_: unknown) { /* no-op */ }
   }
@@ -96,8 +94,8 @@ const {
     mockClientConnect,
     MockStdioClass,
     MockHttpClass,
-    getStdioOnclose: () => _stdioOnclose,
-    setStdioOnclose: (v: (() => void) | undefined) => { _stdioOnclose = v; },
+    getClientOnclose: () => _clientOnclose,
+    setClientOnclose: (v: (() => void) | undefined) => { _clientOnclose = v; },
   };
 });
 
@@ -107,6 +105,8 @@ vi.mock('@modelcontextprotocol/sdk/client/index.js', () => ({
     close: mockClientClose,
     listTools: mockListTools,
     callTool: mockCallTool,
+    get onclose() { return getClientOnclose(); },
+    set onclose(handler: (() => void) | undefined) { setClientOnclose(handler); },
   })),
 }));
 
@@ -132,7 +132,7 @@ describe('McpClientManager', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    setStdioOnclose(undefined);
+    setClientOnclose(undefined);
     spawnedPids.length = 0;
     exitedPids.length = 0;
 
@@ -839,23 +839,46 @@ describe('McpClientManager', () => {
 
       expect(manager.isConnected('weather')).toBe(true);
 
-      // Simulate unexpected disconnect by calling the transport's onclose handler
-      // Manually set reconnectAttempts to the limit to test deregistration
-      const states = manager.getConnectionStates();
-      expect(states[0].connected).toBe(true);
+      vi.useFakeTimers();
+      try {
+        // An unexpected close reaches the manager through the client.
+        getClientOnclose()?.();
+        expect(manager.isConnected('weather')).toBe(false);
+        expect(exitedPids).toContain(12345);
 
-      // Trigger disconnect 3 times to exhaust reconnection attempts
-      // First call sets connected=false and increments to 1
-      const onclose = getStdioOnclose();
-      if (onclose) onclose();
+        // Each failed attempt schedules the next after a 1s delay.
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(manager.getConnectionStates()).toHaveLength(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
 
-      // Wait for async reconnect attempt to settle
-      await new Promise(resolve => setTimeout(resolve, 50));
+    it('listens on the client, leaving the transport onclose to the SDK', async () => {
+      await manager.connect('weather', { transport: 'stdio', command: 'node' });
+      // The SDK rejects in-flight requests from its own transport.onclose;
+      // overwriting it would leave calls to a dead server hanging.
+      expect(getClientOnclose()).toBeTypeOf('function');
+    });
 
-      // The reconnect attempt will fail, incrementing attempts.
-      // After 3 failures, the server should be deregistered.
-      // The exact timing depends on implementation, but after the test
-      // we verify the final state.
+    it('ignores a close after an intentional disconnect', async () => {
+      await manager.connect('weather', { transport: 'stdio', command: 'node' });
+      const onclose = getClientOnclose();
+      await manager.disconnect('weather');
+      mockClientConnect.mockClear();
+      onclose?.();
+      expect(mockClientConnect).not.toHaveBeenCalled();
+      expect(manager.getConnectionStates()).toHaveLength(0);
+    });
+  });
+
+  describe('cancellation', () => {
+    it('passes the turn abort signal to callTool', async () => {
+      await manager.connect('weather', { transport: 'stdio', command: 'node' });
+      const controller = new AbortController();
+      await manager.getTools()[0].execute({ location: 'NYC' }, { toolCallId: 't1', signal: controller.signal });
+      const options = mockCallTool.mock.calls[0]!.at(-1) as { signal?: AbortSignal };
+      expect(options.signal).toBe(controller.signal);
     });
   });
 

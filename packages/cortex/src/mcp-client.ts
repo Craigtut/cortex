@@ -27,6 +27,7 @@ import type {
   McpHttpConfig,
   McpToolCallProgress,
   CortexLogger,
+  ToolExecuteContext,
 } from './types.js';
 import type { CortexTool } from './tool-contract.js';
 import type { SandboxProvider } from './sandbox/types.js';
@@ -337,8 +338,11 @@ export class McpClientManager {
       pid,
     };
 
-    // Wire close handler for reconnect on unexpected disconnect
-    transport.onclose = () => {
+    // Reconnect on unexpected disconnect. On the client, not the transport:
+    // the SDK owns transport.onclose (installed during connect) and uses it to
+    // reject in-flight requests, so overwriting it would leave calls to a
+    // dead server hanging until their timeout.
+    client.onclose = () => {
       this.handleDisconnect(serverName);
     };
 
@@ -678,13 +682,17 @@ export class McpClientManager {
       // Marks this tool as MCP-sourced so AgentLoop's deferred-tool
       // partitioning can identify it without rechecking by name prefix.
       isMcp: true,
-      execute: async (args: unknown): Promise<unknown> => {
+      execute: async (args: unknown, context?: ToolExecuteContext): Promise<unknown> => {
         try {
           const hasTimeout = typeof toolTimeoutMs === 'number' && toolTimeoutMs > 0;
           const hasProgressCallback = this.toolCallProgressListeners.length > 0;
+          // Aborting the turn cancels the call (the SDK sends
+          // notifications/cancelled) instead of leaving the server working.
+          const signal = context?.signal;
           let result;
-          if (hasTimeout || hasProgressCallback) {
+          if (hasTimeout || hasProgressCallback || signal) {
             const callOptions: Parameters<typeof client.callTool>[2] = {};
+            if (signal) callOptions.signal = signal;
             if (hasTimeout) {
               callOptions.timeout = toolTimeoutMs;
               callOptions.resetTimeoutOnProgress = true;
@@ -879,8 +887,8 @@ export class McpClientManager {
       // toolTimeoutMs and other per-server settings carry across reconnects.
       const tools = await this.discoverTools(serverName, config, client);
 
-      // Wire close handler
-      transport.onclose = () => {
+      // On the client, not the transport (see connect()).
+      client.onclose = () => {
         this.handleDisconnect(serverName);
       };
 
