@@ -27,6 +27,12 @@ export interface LocationContext {
   tempDirs?: readonly string[];
   /** macOS file systems fold case by default, so `/ETC` is `/etc` there. */
   caseInsensitive?: boolean;
+  /**
+   * The user's home. A home inside a system directory (`/root` in a container,
+   * `/var/lib/jenkins` for a service account) is that user's own space, not
+   * the system.
+   */
+  home?: string;
 }
 
 /**
@@ -40,6 +46,7 @@ export interface LocationContext {
 const SYSTEM_ROOTS = [
   '/etc', '/usr', '/bin', '/sbin', '/lib', '/lib32', '/lib64', '/libx32', '/boot', '/efi',
   '/sys', '/proc', '/dev', '/var', '/run',
+  '/root', // the administrator's home: its startup files and keys act for root
   // macOS
   '/System', '/Library', '/cores',
 ];
@@ -98,8 +105,12 @@ export function classifyLocation(target: string, context: LocationContext): Writ
   const temp = longestMatch(normalized, [...roots(TEMP_ROOTS), ...roots(context.tempDirs ?? [])]);
   const systemRoot = longestMatch(normalized, roots(SYSTEM_ROOTS));
   const carveOut = longestMatch(normalized, roots(NOT_SYSTEM));
+  const home = context.home === undefined ? null : fold(path.normalize(context.home).replace(/(?<=.)\/+$/, ''));
+  // Home is a carve-out when it sits inside a system directory, or is `/root` itself.
+  const inOwnHome = home !== null && home !== '/' && isAtOrUnder(normalized, home)
+    && !roots(SYSTEM_ROOTS).some(root => root !== '/root' && isAtOrUnder(root, home));
   const system = normalized === '/'
-    || (systemRoot !== null && (carveOut === null || carveOut.length < systemRoot.length)
+    || (systemRoot !== null && !inOwnHome && (carveOut === null || carveOut.length < systemRoot.length)
       && (temp === null || temp.length < systemRoot.length));
 
   // A project checked out below a system root (`/usr/src/app`, `/var/lib/app`)

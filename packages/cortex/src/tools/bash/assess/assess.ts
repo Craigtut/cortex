@@ -16,7 +16,13 @@ import { literalValue, type ParsedCommand, type ParsedScript, type Word } from '
 import type { BashParser } from '../parse/parse-bash.js';
 import { commandBaseName } from '../parse/wrappers.js';
 import { classifyLocation, resolveWritePath, type LocationContext } from './locations.js';
-import { writeTargetsOf, writeTargetsOfRedirects, type WriteTarget } from './write-targets.js';
+import {
+  isRuntimeArgument,
+  writeTargetsOf,
+  writeTargetsOfFindFeeding,
+  writeTargetsOfRedirects,
+  type WriteTarget,
+} from './write-targets.js';
 
 export interface AssessContext {
   /** The shell's working directory when the command starts. */
@@ -64,6 +70,8 @@ const DECLARES = new Set(['export', 'declare', 'typeset', 'local', 'readonly']);
 const SPECIAL_VARIABLES = new Set(['HOME', 'PWD', 'OLDPWD', 'CDPATH', 'IFS']);
 /** Commands that write their input out unchanged and never run it. */
 const COPIES_STDIN = new Set(['cat', 'tee']);
+/** Commands that run the file named by their first operand. */
+const RUNS_A_FILE = /^(?:sh|bash|dash|ash|ksh|zsh|source|\.|python[\d.]*|node|perl|ruby|php)$/;
 const MAX_VALUES = 64;
 
 type Values = string[] | null;
@@ -101,6 +109,8 @@ class Assessment {
   private readonly cwds = new Map<number, Values>();
   private readonly variables = new Map<number, Map<string, Values>>();
   private readonly entered = new Set<number>();
+  /** Resolved paths this script downloads to (`curl -o`, `wget -O`). */
+  private readonly downloaded = new Set<string>();
   private readonly locations: LocationContext;
   private readonly realpath: ((target: string) => string) | undefined;
   /** False once something in the script may have changed variables behind our back. */
@@ -119,6 +129,7 @@ class Assessment {
       projectRoots: [...new Set([...roots, ...roots.map(root => resolveWritePath(root, this.realpath))])],
       tempDirs: context.tempDirs ?? [],
       caseInsensitive: (context.platform ?? process.platform) === 'darwin',
+      home: context.home,
     };
 
     const names = script.commands.map(effectiveBase);
@@ -136,14 +147,25 @@ class Assessment {
     }
     this.floor(this.floorView(this.command, 0), this.context.cwd);
 
+    let previous: ParsedCommand | null = null;
     for (const command of this.script.commands) {
       this.enter(command.scope);
       const via = command.wrapped?.via.find(wrapper => wrapper === 'sudo' || wrapper === 'doas');
       if (via) this.concern({ kind: 'elevated', via, humanOnly: false });
       const named = this.withReadableName(command);
       this.floorOnParsed(named);
-      for (const target of writeTargetsOf(named)) this.judge(target, command.scope);
+      this.noteDownloadedRun(named);
+      // `find ROOT … | xargs rm`: the arguments are what find hands over, so judge those.
+      const fedByFind = named.wrapped?.open === true && named.connector === '|'
+        && previous !== null && effectiveBase(previous) === 'find';
+      for (const target of writeTargetsOf(named)) {
+        if (!(fedByFind && isRuntimeArgument(target))) this.judge(target, command.scope);
+      }
+      if (fedByFind) {
+        for (const target of writeTargetsOfFindFeeding(previous!, named)) this.judge(target, previous!.scope);
+      }
       this.apply(named);
+      previous = named;
     }
 
     const concerns = [...this.concerns.values()];
@@ -226,6 +248,32 @@ class Assessment {
         : word.source;
     });
     this.floor(words.join(' '), this.cwd(command.scope));
+  }
+
+  /**
+   * `curl -o x.sh URL && bash x.sh`: download-and-run in two steps. What runs
+   * is whatever arrived, which nothing here has read.
+   */
+  private noteDownloadedRun(command: ParsedCommand): void {
+    if (this.downloaded.size === 0) return;
+    const name = command.wrapped?.name ?? command.name;
+    const base = effectiveBase(command);
+    const args = command.wrapped?.args ?? command.args;
+    const runsFile = base !== null && RUNS_A_FILE.test(base);
+    const candidates = [name, ...(runsFile ? args.filter(arg => !/^-/.test(literalValue(arg) ?? '')).slice(0, 1) : [])];
+    for (const word of candidates) {
+      if (!word) continue;
+      const expansion = this.expand(word, command.scope);
+      const cwd = this.cwd(command.scope);
+      if (!expansion.known || expansion.values.length !== 1) continue;
+      const value = expansion.values[0]!.value;
+      if (!value.includes('/') && word === name) continue; // A bare name is looked up on PATH.
+      if (!value.startsWith('/') && cwd === null) continue;
+      const real = resolveWritePath(value.startsWith('/') ? value : `${cwd}/${value}`, this.realpath);
+      if (this.downloaded.has(real)) {
+        this.concern({ kind: 'uncertain', detail: `it runs a file that it downloads first (${real})`, humanOnly: false });
+      }
+    }
   }
 
   /**
@@ -462,8 +510,19 @@ class Assessment {
     lexical: string,
     glob: { pattern: boolean; wholeDirectory: boolean },
   ): void {
-    if (target.effect === 'delete' && target.recursive && this.deletesProject(real, glob)) {
-      this.concern({ kind: 'deletes-project', path: real, humanOnly: true });
+    if (target.by === 'curl' || target.by === 'wget') this.downloaded.add(real);
+    if (target.effect === 'delete' && target.recursive) {
+      // The whole home directory: on the floor however the command spells it (`mv ~ x`, `git clean` there).
+      if (this.homes().includes(real) && (!glob.pattern || glob.wholeDirectory)) {
+        this.refusal ??= {
+          category: 'home-root',
+          reason: `Blocked: ${target.by} would remove the home directory '${real}'. `
+            + 'This cannot be approved or overridden. '
+            + 'If it is really needed, give the user the exact command to run themselves.',
+        };
+      } else if (this.deletesProject(real, glob)) {
+        this.concern({ kind: 'deletes-project', path: real, humanOnly: true });
+      }
     }
 
     const location = classifyLocation(lexical, this.locations) === 'system'
@@ -489,15 +548,19 @@ class Assessment {
 
   /** A recursive delete of a project root, anything above one, or a top-level folder of home. */
   private deletesProject(real: string, glob: { pattern: boolean; wholeDirectory: boolean }): boolean {
-    // Home under its own name and under the name its links resolve to.
-    const home = path.resolve(this.context.home);
-    const homes = [home, resolveWritePath(home, this.realpath)];
+    const homes = this.homes();
     // `dir/build*` removes some children of `dir`; only `dir/*` removes what is in it.
     if (glob.pattern && !glob.wholeDirectory) return homes.includes(real);
     if (this.locations.projectRoots.some(root => root === real || root.startsWith(real === '/' ? '/' : `${real}/`))) {
       return true;
     }
     return homes.includes(path.dirname(real));
+  }
+
+  /** Home under its own name and under the name its links resolve to. */
+  private homes(): string[] {
+    const home = path.resolve(this.context.home);
+    return [home, resolveWritePath(home, this.realpath)];
   }
 
   private concern(concern: Concern): void {

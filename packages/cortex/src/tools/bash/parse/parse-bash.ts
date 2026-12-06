@@ -10,7 +10,7 @@
 import type { Parser } from 'web-tree-sitter';
 import { readBashSyntax } from './bash-syntax.js';
 import { loadBashGrammar } from './grammar.js';
-import type { ParsedScript, Redirect } from './model.js';
+import { literalValue, type ParsedScript, type Redirect } from './model.js';
 import { nestedScriptOf } from './nested-scripts.js';
 import { unwrapCommand } from './wrappers.js';
 
@@ -49,6 +49,19 @@ interface Placement {
   kind: 'script' | 'nested-script' | 'substitution';
   parent: number | null;
   depth: number;
+}
+
+/** The text a plain `echo` or `printf '%s'` stage writes into the pipe, when every word is literal. */
+function echoedText(producer: ParsedScript['commands'][number] | undefined, consumerScope: number, script: ParsedScript): string | null {
+  if (!producer || producer.wrapped || producer.redirects.length > 0) return null;
+  // Both must be stages of the same pipeline.
+  if (script.scopes[producer.scope]?.parent !== script.scopes[consumerScope]?.parent) return null;
+  if (script.scopes[producer.scope]?.kind !== 'pipeline-stage') return null;
+  const name = literalValue(producer.name);
+  const args = producer.args.map(literalValue);
+  if (name !== 'echo' || args.some(arg => arg === null)) return null;
+  const words = (args as string[]).filter((arg, at) => !(at === 0 && /^-[neE]+$/.test(arg)));
+  return words.join(' ');
 }
 
 interface Limits {
@@ -117,8 +130,13 @@ function parseInto(parser: Parser, script: ParsedScript, source: string, at: Pla
       else script.uncertain.push({ reason: 'wrapper-options', detail: unwrapped.detail });
     }
 
-    const nested = nestedScriptOf(command);
+    let nested = nestedScriptOf(command);
     if (!nested) continue;
+    // `echo 'text' | sh`: the script is in the command after all.
+    if (nested.text === null && command.connector === '|') {
+      const fed = echoedText(script.commands[index - 1], command.scope, script);
+      if (fed !== null) nested = { text: fed, dynamic: null };
+    }
     if (nested.dynamic) script.uncertain.push({ reason: 'dynamic-script', detail: nested.dynamic });
     if (nested.text === null) continue;
     if (at.depth >= MAX_NESTING) {

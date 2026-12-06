@@ -9,6 +9,11 @@ import { commandBaseName } from './wrappers.js';
 
 /** Shells whose input is read with the bash grammar. */
 const SHELLS = new Set(['sh', 'bash', 'dash', 'ash', 'ksh', 'zsh']);
+/** Schedulers that run the shell commands they read on stdin, later. */
+const SCHEDULERS = new Set(['at', 'batch']);
+/** Interpreters that run a program read from stdin when given no script. */
+const INTERPRETERS = /^(?:python[\d.]*|node|nodejs|perl|ruby|php|lua|deno|bun)$/;
+const FIND_RUNS = new Set(['-exec', '-execdir', '-ok', '-okdir']);
 /** Shell options that take the next word as their value. */
 const SHELL_VALUED_OPTIONS = new Set(['-o', '+o', '-O', '+O', '--rcfile', '--init-file']);
 
@@ -25,8 +30,20 @@ export function nestedScriptOf(command: ParsedCommand): NestedScript | null {
   const args = command.wrapped?.args ?? command.args;
   const base = commandBaseName(name);
   if (base === 'eval') return fromEval(args);
+  if (base === 'source' || base === '.') {
+    // A literal file is a script on disk, like `bash file`. Anything else is produced when the command runs.
+    return args.length > 0 && literalValue(args[0]!) === null
+      ? { text: null, dynamic: `${base} runs a script produced when the command runs` }
+      : null;
+  }
+  if (base === 'find') return fromFind(args);
+  if (base !== null && SCHEDULERS.has(base)) return fromStdin(command, base, true);
+  if (base !== null && INTERPRETERS.test(base)) return fromPipeToInterpreter(command, base, args);
   if (base === null || !SHELLS.has(base)) return null;
+  return fromShell(command, base, args);
+}
 
+function fromShell(command: ParsedCommand, base: string, args: Word[]): NestedScript | null {
   let readsStdin = false;
   for (let index = 0; index < args.length; index++) {
     const arg = literalValue(args[index]!);
@@ -46,6 +63,29 @@ export function nestedScriptOf(command: ParsedCommand): NestedScript | null {
   }
 
   return fromStdin(command, base, readsStdin);
+}
+
+/** `find … -exec sh -c '…' …`: the shell text runs once per match. */
+function fromFind(args: Word[]): NestedScript | null {
+  for (let index = 0; index < args.length; index++) {
+    if (!FIND_RUNS.has(literalValue(args[index]!) ?? '')) continue;
+    const run = commandBaseName(args[index + 1] ?? null);
+    if (run === null || !SHELLS.has(run)) continue;
+    let end = index + 2;
+    while (end < args.length && ![';', '+'].includes(literalValue(args[end]!) ?? '')) end++;
+    const flag = args.slice(index + 2, end).findIndex(arg => /^-[A-Za-z]*c/.test(literalValue(arg) ?? ''));
+    if (flag !== -1) return fromWord(args[index + 2 + flag + 1], `find -exec ${run} -c`);
+  }
+  return null;
+}
+
+/** `curl … | python3`: the program is whatever arrives. A script operand or `-c` means stdin is only data. */
+function fromPipeToInterpreter(command: ParsedCommand, base: string, args: Word[]): NestedScript | null {
+  if (command.connector !== '|') return null;
+  const operands = args.map(literalValue).filter(arg => arg === null || arg === '-' || !arg.startsWith('-'));
+  const inline = args.some(arg => /^-[A-Za-z]*[ce]$/.test(literalValue(arg) ?? '') || literalValue(arg) === '-m');
+  if (inline || operands.some(arg => arg !== '-')) return null;
+  return { text: null, dynamic: `${base} runs a program read from a pipe` };
 }
 
 function fromEval(args: Word[]): NestedScript {
@@ -76,5 +116,5 @@ function fromStdin(command: ParsedCommand, shell: string, explicit: boolean): Ne
     if (redirect.effect === 'read') return null;
   }
   if (command.connector === '|') return { text: null, dynamic: `${shell} reads its script from a pipe` };
-  return explicit ? { text: null, dynamic: `${shell} -s reads a script that is not in the command` } : null;
+  return explicit ? { text: null, dynamic: `${shell} reads a script that is not in the command` } : null;
 }

@@ -29,6 +29,10 @@ export interface WriteTarget {
 /** A target supplied when the command runs (`xargs`), so it cannot be read here. */
 const RUNTIME_ARGUMENT: Word = { source: '<arguments from stdin>', parts: [{ kind: 'opaque', source: '<stdin>' }] };
 
+export function isRuntimeArgument(target: WriteTarget): boolean {
+  return target.word === RUNTIME_ARGUMENT;
+}
+
 interface Scanned {
   operands: Word[];
   /** Option name to its value word (or null for a flag), in the spelling the command used. */
@@ -116,14 +120,28 @@ const EXTRACTORS: Record<string, Extractor> = {
   rmdir: all([], 'delete'),
   shred: all(['-n', '-s', '--iterations', '--size', '--random-source']),
   // Moving a file removes it from where it was, so every operand is written.
+  // What is moved is gone from where it was, whole tree included.
   mv: (args, add) => {
     const scanned = scan(args, ['-t', '--target-directory', '-S', '--suffix']);
-    add(valueOf(scanned, '-t', '--target-directory'));
-    for (const operand of scanned.operands) add(operand);
+    const directory = valueOf(scanned, '-t', '--target-directory');
+    add(directory);
+    const sources = directory || scanned.operands.length < 2 ? scanned.operands : scanned.operands.slice(0, -1);
+    for (const source of sources) add(source, 'delete', true);
+    if (!directory && scanned.operands.length >= 2) add(scanned.operands.at(-1));
   },
   cp: destination(['-S', '--suffix']),
-  rsync: destination(['-e', '--rsh', '-f', '--filter', '--exclude', '--include', '--files-from', '--exclude-from',
-    '--include-from', '--link-dest', '--compare-dest', '--copy-dest', '--log-file', '--partial-dir', '-T', '--temp-dir']),
+  rsync: (args, add) => {
+    const scanned = scan(args, RSYNC_VALUED);
+    if (scanned.operands.length < 2) return;
+    // `--delete` removes whatever the destination has that the source lacks: everything, from an empty source.
+    const deletes = [...scanned.options.keys()].some(option => /^--(delete|del)(-|$)/.test(option) || option === '--remove-source-files');
+    add(scanned.operands.at(-1), deletes ? 'delete' : 'write', deletes);
+    if (scanned.options.has('--remove-source-files')) {
+      for (const source of scanned.operands.slice(0, -1)) add(source, 'delete', true);
+    }
+  },
+  sort: (args, add) => add(valueOf(scan(args, ['-o', '--output', '-k', '--key', '-t', '--field-separator', '-S',
+    '--buffer-size', '-T', '--temporary-directory', '--parallel', '--files0-from']), '-o', '--output')),
   install: (args, add) => {
     const scanned = scan(args, ['-t', '--target-directory', '-m', '--mode', '-o', '--owner', '-g', '--group', '-S', '--suffix']);
     if (has(scanned, '-d', '--directory')) {
@@ -216,6 +234,14 @@ const EXTRACTORS: Record<string, Extractor> = {
     add(valueOf(scanned, '-C'));
     add(valueOf(scanned, '--work-tree'));
     add(valueOf(scanned, '--git-dir'));
+    if (name === 'clean') {
+      // Removes everything git does not track under the paths given, for good.
+      // The options written after `clean` are its own, not git's.
+      const clean = scan(args.slice(args.indexOf(subcommand!) + 1), ['-e', '--exclude']);
+      if (!has(clean, '-f', '--force') || has(clean, '-n', '--dry-run')) return;
+      const paths = clean.operands.length > 0 ? clean.operands : [valueOf(scanned, '-C') ?? literalWord('.')];
+      for (const path of paths) add(path, 'delete', true);
+    }
     if (name === 'clone' || name === 'init') {
       const operands = scan(rest, ['-b', '--branch', '-o', '--origin', '--depth', '--reference', '--template',
         '-c', '--config', '-j', '--jobs', '--separate-git-dir', '--initial-branch']).operands;
@@ -287,6 +313,10 @@ const FIND_NOT_A_TEST = new Set([
   '-L', '-H', '-P', '-follow', '-noleaf', '-daystart',
 ]);
 
+const RSYNC_VALUED = ['-e', '--rsh', '-f', '--filter', '--exclude', '--include', '--files-from', '--exclude-from',
+  '--include-from', '--link-dest', '--compare-dest', '--copy-dest', '--log-file', '--partial-dir', '-T', '--temp-dir',
+  '--backup-dir', '--suffix', '--chmod', '--chown', '--bwlimit', '--max-size', '--min-size', '--timeout', '--port'];
+
 /** Git subcommands that only read the repository. A `-C` there names nothing written. */
 const GIT_READ_ONLY = new Set([
   'status', 'log', 'diff', 'show', 'blame', 'grep', 'ls-files', 'ls-tree', 'rev-parse', 'rev-list',
@@ -302,6 +332,17 @@ function redirectTargets(redirects: readonly Redirect[]): WriteTarget[] {
 /** Write targets of redirects on a group (`{ …; } > out`, `done > log`). */
 export function writeTargetsOfRedirects(redirects: readonly Redirect[]): WriteTarget[] {
   return redirectTargets(redirects);
+}
+
+/**
+ * `find ROOT … | xargs rm`: the files come from `find`, so the command reaches
+ * what `find ROOT … -exec rm {} +` would. Returns the targets of that reading.
+ */
+export function writeTargetsOfFindFeeding(find: ParsedCommand, consumer: ParsedCommand): WriteTarget[] {
+  if (!consumer.wrapped) return [];
+  const marker = literalWord('{}');
+  const exec = [literalWord('-exec'), consumer.wrapped.name, ...consumer.wrapped.args, marker, literalWord('+')];
+  return writeTargetsOf({ ...find, wrapped: null, redirects: [], args: [...find.args, ...exec] });
 }
 
 /** The write targets a command names: its redirects, and its operands when the command is known. */

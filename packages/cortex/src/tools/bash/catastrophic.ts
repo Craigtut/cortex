@@ -40,6 +40,7 @@
  */
 
 import * as nodePath from 'node:path';
+import { findDiskDestruction, isDiskTool } from './disk-tools.js';
 import { splitBashCommand } from './split-command.js';
 
 // ---------------------------------------------------------------------------
@@ -100,6 +101,9 @@ const DARWIN_SYSTEM_DIRS = [
 /** Windows well-known system directories (any drive letter), lowercased. */
 const WINDOWS_SYSTEM_DIR_NAMES = [
   'windows', 'program files', 'program files (x86)', 'programdata', 'users',
+  // Inside Windows: the parts the system cannot start or be repaired without.
+  'windows\\system32', 'windows\\syswow64', 'windows\\winsxs', 'windows\\boot',
+  'windows\\system32\\config', 'windows\\system32\\drivers',
 ];
 
 /** Raw block-device paths (writing to these destroys a disk). */
@@ -113,8 +117,12 @@ const WINDOWS_DEVICE_RE = /^\\\\[.?][\\/](physicaldrive\d+|volume\{)/i;
 const WINDOWS_DRIVE_ROOT_RE = /^[A-Za-z]:[\\/]*$/;
 
 /** Windows well-known system directory as a raw operand: C:\Windows etc. */
-const WINDOWS_SYSTEM_DIR_RE =
-  /^[A-Za-z]:[\\/]+(windows|program files|program files \(x86\)|programdata|users)[\\/]*$/i;
+const WINDOWS_SYSTEM_DIR_RE = new RegExp(
+  `^[A-Za-z]:[\\\\/]+(${WINDOWS_SYSTEM_DIR_NAMES
+    .map(name => name.replace(/[()]/g, '\\$&').replace(/\\/g, '[\\\\/]+'))
+    .join('|')})[\\\\/]*$`,
+  'i',
+);
 
 /** Wrappers that exec their remaining arguments as a command. */
 const EXEC_WRAPPERS = new Set([
@@ -161,7 +169,21 @@ const WINDOWS_DELETE_VERBS = new Set(['remove-item', 'ri', 'del', 'erase', 'rd']
 const WINDOWS_DELETE_VERBS_WIN_ONLY = new Set(['rm', 'rmdir']);
 
 /** Disk-destroying cmdlets/tools blocked on sight. */
-const WINDOWS_DISK_VERBS = new Set(['format-volume', 'clear-disk', 'remove-partition', 'diskpart']);
+const WINDOWS_DISK_VERBS = new Set(['format-volume', 'clear-disk', 'remove-partition', 'initialize-disk', 'diskpart']);
+/** PowerShell and cmd spellings of `cd`. */
+const WINDOWS_CD_VERBS = new Set(['set-location', 'sl', 'chdir', 'push-location']);
+/** PowerShell and cmd verbs that list a directory, whose output a piped delete then removes. */
+const WINDOWS_LIST_VERBS = new Set(['get-childitem', 'gci', 'ls', 'dir']);
+/** Pipeline stages that hand on some or all of what they are given, so a listing still reaches a later delete. */
+const WINDOWS_PASS_THROUGH_VERBS = new Set([
+  'where-object', 'where', '?', 'select-object', 'select', 'sort-object', 'sort', 'foreach-object', 'foreach', '%',
+  'get-item', 'gi', 'tee-object', 'tee',
+]);
+/** Verbs that write their input to the path they are given. */
+const WINDOWS_WRITE_VERBS = new Set(['set-content', 'add-content', 'clear-content', 'out-file', 'copy-item', 'copy', 'cpi', 'sc', 'ac']);
+/** `[IO.Directory]::Delete(path, $true)`: a recursive delete that names no command. */
+const DOTNET_RECURSIVE_DELETE_RE =
+  /\[(?:System\.)?IO\.Directory\]::Delete\(\s*(?:'([^']*)'|"([^"]*)"|([^,)]*?))\s*,\s*\$true\s*\)/i;
 
 /** Windows env vars we can expand statically. */
 function windowsEnvValue(name: string, home: string): string | null {
@@ -671,9 +693,11 @@ function matchProtectedChild(parentDir: string, segment: string, ec: EvalContext
   const parentNorm = caseFold ? parentDir.toLowerCase() : parentDir;
 
   if (win) {
-    if (/^[A-Za-z]:[\\/]$/.test(parentDir)) {
+    const drive = /^([A-Za-z]:)[\\/]/.exec(parentDir)?.[1];
+    if (drive !== undefined) {
       for (const name of WINDOWS_SYSTEM_DIR_NAMES) {
-        if (re.test(name)) return 'system-directory';
+        const full = pm.resolve(`${drive}\\`, name);
+        if (pm.dirname(full).toLowerCase() === parentNorm && re.test(pm.basename(full))) return 'system-directory';
       }
     }
   } else if (parentDir === '/') {
@@ -1149,6 +1173,8 @@ function checkWindowsFormat(words: ShellWord[], ec: EvalContext): CatastrophicFi
 interface ChainState {
   /** Effective cwd as `cd` commands are observed; null once unknown. */
   cwd: string | null;
+  /** Paths the previous command listed (`Get-ChildItem C:\ -Recurse`), for a delete it is piped into. */
+  listed?: { paths: ShellWord[]; recursive: boolean } | undefined;
 }
 
 function findShellCommandString(words: ShellWord[], powershell: boolean): ShellWord | null {
@@ -1172,7 +1198,9 @@ function trackCd(words: ShellWord[], state: ChainState, ctx: { home: string; pla
   const win = ctx.platform === 'win32';
   const pm = pathModFor(ctx.platform);
   const operand = words.slice(1).find(
-    (w) => w.substitution || w.unresolved || w.text === '-' || !w.text.startsWith('-'),
+    (w) => w.substitution || w.unresolved || w.text === '-'
+      // cmd's `cd /d` switches drive as well; PowerShell names the path with `-Path`.
+      || !(w.text.startsWith('-') || (win && /^\/d$/i.test(w.text))),
   );
   if (!operand) {
     state.cwd = ctx.home || null; // bare `cd` goes home
@@ -1215,10 +1243,83 @@ function inspectSimpleCommand(
   if (!head) return null;
   const verb = verbBaseName(head, ctx.platform);
   if (verb === null) return null;
-  const verbLower = verb.toLowerCase();
+  const verbLower = verb.toLowerCase().replace(/\.exe$/, '');
+  const listed = state.listed;
+  state.listed = undefined;
+
+  // A recursive delete through .NET names no command, so it is read from the text.
+  const dotnet = DOTNET_RECURSIVE_DELETE_RE.exec(sub);
+  if (dotnet) {
+    const literal = dotnet[1] ?? dotnet[2];
+    const word: ShellWord = literal === undefined
+      ? { ...newWord(), text: (dotnet[3] ?? '').trim(), unresolved: true }
+      : { ...newWord(), text: literal };
+    const result = evaluateDeleteTargets([word], ec, '[IO.Directory]::Delete');
+    if (result) return result;
+  }
+
+  if (win) {
+    const winWords = tokenizeWords(sub, { windows: true, home: ctx.home }).words;
+    const texts = winWords.map(word => word.text);
+
+    // cmd /c "<command>": inspect the command it runs.
+    if (verbLower === 'cmd') {
+      const at = texts.findIndex(text => /^\/[ck]$/i.test(text));
+      const inner = at === -1 ? '' : texts.slice(at + 1).join(' ').trim();
+      return inner ? inspectCommand(inner, ctx, depth + 1, state.cwd) : null;
+    }
+
+    // Remember what a listing names, for a delete it is piped into.
+    if (WINDOWS_LIST_VERBS.has(verbLower)) {
+      state.listed = {
+        paths: winWords.slice(1).filter(word => !/^[-/][A-Za-z]/.test(word.text) && word.text !== ''),
+        recursive: texts.some(text => PS_RECURSE_FLAG_RE.test(text) || /^\/s$/i.test(text)),
+      };
+      return null;
+    }
+
+    if (listed && WINDOWS_PASS_THROUGH_VERBS.has(verbLower)) {
+      state.listed = listed;
+      return null;
+    }
+
+    // A write onto a raw disk (`Set-Content \\.\PhysicalDrive0`).
+    if (WINDOWS_WRITE_VERBS.has(verbLower)) {
+      const device = texts.find(text => WINDOWS_DEVICE_RE.test(text.trim()));
+      if (device) return deviceFinding(device, device, verbLower);
+    }
+
+    // cipher /w overwrites all free space on the volume.
+    if (verbLower === 'cipher' && texts.some(text => /^\/w/i.test(text))) {
+      return finding('block-device',
+        'Catastrophic command blocked: cipher /w overwrites the free space of a whole volume, which is never allowed from this agent.');
+    }
+
+    // robocopy /MIR and /PURGE delete whatever the destination has that the source lacks.
+    if (verbLower === 'robocopy' && texts.some(text => /^\/(mir|purge)$/i.test(text))) {
+      const operands = winWords.slice(1).filter(word => !word.text.startsWith('/'));
+      if (operands[1]) {
+        const result = evaluateDeleteTargets([operands[1]], ec, 'robocopy /MIR');
+        if (result) return result;
+      }
+    }
+
+    // Taking ownership of, or regranting, a whole protected tree.
+    if (verbLower === 'takeown' && texts.some(text => /^\/r$/i.test(text))) {
+      const at = texts.findIndex(text => /^\/f$/i.test(text));
+      if (at !== -1 && winWords[at + 1]) {
+        const result = evaluateDeleteTargets([winWords[at + 1]!], ec, 'takeown /r');
+        if (result) return result;
+      }
+    }
+    if (verbLower === 'icacls' && texts.some(text => /^\/t$/i.test(text)) && winWords[1]) {
+      const result = evaluateDeleteTargets([winWords[1]], ec, 'icacls /t');
+      if (result) return result;
+    }
+  }
 
   // Track cd/pushd so relative targets later in the chain resolve correctly.
-  if (verbLower === 'cd' || verbLower === 'pushd') {
+  if (verbLower === 'cd' || verbLower === 'pushd' || (win && WINDOWS_CD_VERBS.has(verbLower))) {
     trackCd(words, state, ctx);
     return null;
   }
@@ -1251,7 +1352,15 @@ function inspectSimpleCommand(
   if (isWindowsDeleteVerb) {
     // Re-tokenize with the Windows dialect so C:\paths, %VAR% and `-escapes
     // parse correctly, then unwrap again.
-    const winWords = unwrapWords(tokenizeWords(sub, { windows: true, home: ctx.home }).words, ctx.platform).words;
+    let winWords = unwrapWords(tokenizeWords(sub, { windows: true, home: ctx.home }).words, ctx.platform).words;
+    // cmd spells "everything" as `*.*`.
+    winWords = winWords.map(word => (/[\\/]\*\.\*$/.test(word.text) ? { ...word, text: word.text.slice(0, -2) } : word));
+    // `Get-ChildItem C:\ -Recurse | Remove-Item -Force`: the delete names no path, the listing does.
+    const namesPath = winWords.slice(1).some(word => !/^[-/][A-Za-z]/.test(word.text) && word.text !== '');
+    if (listed && !namesPath && winWords.length > 0) {
+      const recurse: ShellWord[] = listed.recursive ? [{ ...newWord(), text: '-Recurse' }] : [];
+      winWords = [winWords[0]!, ...listed.paths, ...winWords.slice(1), ...recurse];
+    }
     const result = checkWindowsDelete(winWords.length > 0 ? winWords : words, ec);
     if (result) return result;
     // On win32 `rm`/`rmdir` may also be git-bash POSIX binaries; fall
@@ -1291,6 +1400,18 @@ function inspectSimpleCommand(
     return checkDiskFormatter(verbLower, words, ec);
   }
 
+  // Partition and disk tools whose danger depends on a subcommand or flag.
+  if (isDiskTool(verbLower)) {
+    const rest = words.slice(1);
+    const unreadable = rest.find(word => word.substitution || word.unresolved);
+    const destroyed = findDiskDestruction(verbLower, rest.map(word => word.text), isDeviceText);
+    if (destroyed) return deviceFinding(destroyed.target, destroyed.target, verbLower);
+    // A word that cannot be read could be the subcommand or the disk.
+    if (unreadable && rest.some(word => isDeviceText(word.text))) {
+      return unresolvedFinding(unreadable.text || '<dynamic>', verbLower);
+    }
+  }
+
   return null;
 }
 
@@ -1323,10 +1444,22 @@ function inspectCommand(
       'Catastrophic command blocked: this is a fork bomb, which would exhaust the process table and freeze the machine.');
   }
 
-  const state: ChainState = { cwd: startCwd };
-  for (const sub of splitBashCommand(expanded, { substitutionMarker: SUBSTITUTION_MARKER })) {
-    const result = inspectSimpleCommand(sub, ctx, state, depth);
-    if (result) return result;
+  const split = (text: string) => splitBashCommand(text, { substitutionMarker: SUBSTITUTION_MARKER });
+  const readings = [split(expanded)];
+  if (ctx.platform === 'win32') {
+    // PowerShell and cmd escape with a backtick or a caret, never a backslash:
+    // `cd C:\; del *` is two commands there. Read the command that way as
+    // well, by doubling each backslash for the splitter and restoring it in
+    // each piece. Both readings are checked, so neither shell's reading hides
+    // a command from the floor.
+    readings.unshift(split(expanded.replace(/\\/g, '\\\\')).map(piece => piece.replace(/\\\\/g, '\\')));
+  }
+  for (const pieces of readings) {
+    const state: ChainState = { cwd: startCwd };
+    for (const sub of pieces) {
+      const result = inspectSimpleCommand(sub, ctx, state, depth);
+      if (result) return result;
+    }
   }
   return null;
 }
