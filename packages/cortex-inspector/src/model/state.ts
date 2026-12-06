@@ -3,6 +3,7 @@
  * shapes in api/types.ts are built from these by the queries.
  */
 
+import type { ContextUsage } from '@animus-labs/cortex/inspector';
 import type {
   AgentInfo,
   CallPurpose,
@@ -124,6 +125,8 @@ export interface LoopState {
   disposed: boolean;
   callIds: string[];
   memory: MemorySnapshot | null;
+  /** Cortex's latest published usage for this loop (its `context.usage` record). */
+  contextUsage: (ContextUsage & { ts: number }) | null;
 }
 
 export interface MemorySnapshot {

@@ -4,9 +4,10 @@
  *
  * Raw sizes come from the blobs (bytes of each message's canonical JSON). The
  * scale is set so the estimates sum to the measured input (input + cache read
- * + cache write) once the response arrives, and to the manifest's own
- * estimate before that. Estimates are proportional, never exact: the UI marks
- * them as such.
+ * + cache write) once the response arrives, and before that to the manifest's
+ * estimate at the loop's calibration ratio (Cortex's context account, from
+ * its `context.usage` records). Estimates are proportional, never exact: the
+ * UI marks them as such.
  */
 
 import { createHash } from 'node:crypto';
@@ -32,6 +33,8 @@ export interface CalibrationInput {
   messages: readonly MessageSize[];
   segments: readonly ManifestSegment[] | null;
   usage: UsageData | null;
+  /** Provider tokens per estimated token for this loop (1 when unknown). */
+  ratio?: number;
 }
 
 export interface CalibratedPart {
@@ -62,7 +65,7 @@ export function calibrate(input: CalibrationInput): Calibration {
   const totalBytes = systemBytes + input.messages.reduce((sum, m) => sum + m.bytes, 0);
   const measured = measuredInput(input.usage);
   const manifestTotal = input.segments?.reduce((sum, s) => sum + s.estTokens, 0) ?? 0;
-  const target = measured ?? (manifestTotal > 0 ? manifestTotal : totalBytes / 4);
+  const target = measured ?? (manifestTotal > 0 ? manifestTotal * (input.ratio ?? 1) : totalBytes / 4);
   const scale = totalBytes > 0 ? target / totalBytes : 0;
 
   const messageTokens = input.messages.map((m) => m.bytes * scale);

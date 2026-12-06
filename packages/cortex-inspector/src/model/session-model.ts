@@ -201,6 +201,9 @@ export class SessionModel {
         this.alert(record, 'sandbox_denial', 'warning', `Sandbox denied ${record.data.kind}: ${record.data.detail}`, record.data.toolCallId ? { type: 'tool', id: record.data.toolCallId } : null);
         return;
       }
+      case 'context.usage':
+        if (record.scope.loopPath) this.loopFor(record.scope.loopPath).contextUsage = { ...record.data, ts: record.ts };
+        return;
       case 'memory.state':
         return this.memoryState(record);
       case 'memory.observer_retry': {
@@ -296,6 +299,7 @@ export class SessionModel {
         disposed: false,
         callIds: [],
         memory: null,
+        contextUsage: null,
       };
       if (!info && loopPath.includes('/')) loop.info.parentLoopPath = loopPath.slice(0, loopPath.lastIndexOf('/'));
       this.loops.set(loopPath, loop);
@@ -601,11 +605,15 @@ export class SessionModel {
   }
 
   private calibrateCall(call: CallState) {
+    // In flight, the manifest's raw estimate at the loop's learned ratio:
+    // Cortex publishes it on building the request, before llm.request.
+    const ratio = call.loopPath ? this.loops.get(call.loopPath)?.contextUsage?.ratio : undefined;
     return calibrate({
       system: call.systemRef ? this.sizeOf(call.systemRef) : null,
       messages: call.messageRefs.map((ref) => this.sizeOf(ref)),
       segments: call.manifest?.segments ?? null,
       usage: call.usage,
+      ...(ratio !== undefined ? { ratio } : {}),
     });
   }
 

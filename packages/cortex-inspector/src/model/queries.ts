@@ -131,7 +131,8 @@ export class SessionQueries {
       label: loopLabel(info.loopPath, info.role),
       calls: loop.callIds.length,
       costUsd,
-      lastContextTokens: latestTurn?.calibration?.total ?? null,
+      lastContextTokens: loop.contextUsage?.tokens ?? latestTurn?.calibration?.total ?? null,
+      contextBasis: loop.contextUsage?.basis ?? null,
       lastParts: latestTurn ? partTokens(latestTurn) : [],
       cacheReadShare: all > 0 ? read / all : null,
       inFlight,
@@ -147,7 +148,8 @@ export class SessionQueries {
     const runs = [...this.model.memoryRuns.values()].filter((r) => r.loopPath === path);
     const moments = this.model.memoryMoments.filter((m) => m.loopPath === path);
     const window = loop.info.contextWindow;
-    const utilization = state.utilization ?? (window && latestTurn?.calibration ? latestTurn.calibration.total / window : null);
+    const utilization = state.utilization ?? loop.contextUsage?.utilization
+      ?? (window && latestTurn?.calibration ? latestTurn.calibration.total / window : null);
     const running = runs.find((r) => r.endedAt === null);
     return {
       observationTokens: state.observationTokens,

@@ -69,8 +69,14 @@ export interface LoopSummary {
   label: string;
   calls: number;
   costUsd: number;
-  /** Tokens in the latest turn call's context. */
+  /**
+   * How full the loop's context is: Cortex's published figure (its next
+   * request's size), or the latest turn call's context before Cortex has
+   * published one.
+   */
   lastContextTokens: number | null;
+  /** Where Cortex's figure came from; null when it is the latest call's instead. */
+  contextBasis: 'measured' | 'anchored' | 'estimate' | null;
   lastParts: PartTokens[];
   cacheReadShare: number | null;
   inFlight: boolean;

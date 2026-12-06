@@ -106,6 +106,7 @@ function Header({ summary }: { summary: SessionSummary }) {
         label={`context${fullest && !single ? ` · ${fullest.loop.label.toLowerCase()}` : ''}`}
         value={fullest ? `${tokens(fullest.loop.lastContextTokens)} · ${pct(fullest.share)}` : '·'}
         tone={fullest && fullest.share > 0.85 ? 'warn' : undefined}
+        hint={fullest ? contextHint(fullest.loop.contextBasis) : undefined}
         to="context"
         sessionId={s.id}
       />
@@ -146,7 +147,17 @@ function AttachToggle({ sessionId, attached }: { sessionId: string; attached: bo
   );
 }
 
-function Kpi({ label, value, tone, to, sessionId }: { label: string; value: string; tone?: 'warn' | undefined; to?: 'context' | 'story'; sessionId?: string }) {
+/** Where the context figure came from, in the words the header tooltip uses. */
+function contextHint(basis: LoopSummary['contextBasis']): string {
+  switch (basis) {
+    case 'measured': return 'The next request, as the provider measured it';
+    case 'anchored': return "The next request: the provider's last measurement plus what changed since, estimated";
+    case 'estimate': return 'The next request, estimated (nothing measured since history changed)';
+    default: return "The latest call's context, estimated from its size";
+  }
+}
+
+function Kpi({ label, value, tone, to, sessionId, hint }: { label: string; value: string; tone?: 'warn' | undefined; to?: 'context' | 'story'; sessionId?: string; hint?: string | undefined }) {
   const body = (
     <>
       <span className={cx(mono, css({ fontSize: '11px', color: 'faint' }))}>{label}</span>
@@ -154,13 +165,13 @@ function Kpi({ label, value, tone, to, sessionId }: { label: string; value: stri
     </>
   );
   const box = css({ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', lineHeight: 1.25, borderRadius: '4px', paddingX: '1.5', paddingY: '0.5' });
-  if (!to || !sessionId) return <div className={box}>{body}</div>;
+  if (!to || !sessionId) return <div className={box} title={hint}>{body}</div>;
   return (
     <Link
       to={to === 'context' ? '/s/$sessionId/context' : '/s/$sessionId'}
       params={{ sessionId }}
       search={(prev: Record<string, unknown>) => prev}
-      title={to === 'context' ? 'open the context view' : 'open the story'}
+      title={[hint, to === 'context' ? 'open the context view' : 'open the story'].filter(Boolean).join('. ')}
       className={cx(box, css({ _hover: { background: 'hover', '& span:first-child': { color: 'muted' } } }))}
     >
       {body}
