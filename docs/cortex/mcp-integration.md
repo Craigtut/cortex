@@ -60,7 +60,7 @@ function wrapMcpTool(serverName: string, mcpTool: McpTool, client: Client): Agen
   return {
     name: `${serverName}__${mcpTool.name}`,
     description: mcpTool.description,
-    parameters: Type.Unsafe(mcpTool.inputSchema),  // JSON Schema wrapped as TypeBox
+    parameters: mcpTool.inputSchema ?? { type: 'object', properties: {} },
     execute: async (args) => {
       const result = await client.callTool({
         name: mcpTool.name,        // Original name (no prefix)
@@ -206,21 +206,11 @@ Key details:
 - Permission entries use the namespaced tool name (e.g., `domain__search_memories`, `weather__get_forecast`)
 - Built-in tools also pass through this hook
 
-## Schema Conversion
+## Tool schemas
 
-MCP tools provide JSON Schema for their parameters. Pi-agent-core requires TypeBox schemas.
+Cortex passes the MCP server’s input JSON Schema directly to Pi, including local `$defs` and references. Pi validates and coerces arguments before the permission check and tool execution. For example, a scalar string `"42"` can become `[42]` for an integer-array parameter.
 
-The conversion path:
-
-```
-MCP tool.inputSchema (JSON Schema)
-  -> Type.Unsafe(jsonSchema)  (TypeBox wrapper)
-  -> pi-agent-core validates at runtime
-```
-
-`Type.Unsafe()` wraps the raw JSON Schema as a TypeBox type without transformation. Pi-agent-core validates tool arguments at runtime.
-
-This is the same conversion used for Zod-defined tools (Zod -> JSON Schema -> TypeBox via `Type.Unsafe()`), just skipping the Zod step since MCP already provides JSON Schema directly.
+For Cortex-authored tools, `...zodToolParameters(schema)` provides the JSON Schema and a synchronous Zod parser. The parser runs before Pi validation, so permission checks and execution receive the same normalized arguments. Use a Zod object schema with a JSON-representable output. Existing TypeBox tools and the public `zodToTypebox()` conversion helper remain supported.
 
 ## Error Handling
 

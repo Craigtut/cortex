@@ -1,8 +1,14 @@
 # Pi 1.8 upgrade review
 
-Reviewed December 5, 2026. Cortex pins both `@earendil-works/pi-ai` and `@earendil-works/pi-agent-core` to 1.1.0. The latest npm release for both was 1.8.0, published December 3. Cortex Code already pins pi-tui to 1.8.0. This review covers the ten intervening releases through 1.8.0 inclusive. [pi-ai changelog](https://github.com/earendil-works/pi/blob/v1.8.0/packages/ai/CHANGELOG.md) · [agent-core changelog](https://github.com/earendil-works/pi/blob/v1.8.0/packages/agent/CHANGELOG.md)
+Reviewed December 5, 2026. At review time Cortex pinned both `@earendil-works/pi-ai` and `@earendil-works/pi-agent-core` to 1.1.0. The latest npm release for both was 1.8.0, published December 3. Cortex Code already pins pi-tui to 1.8.0. This review covers the ten intervening releases through 1.8.0 inclusive. [pi-ai changelog](https://github.com/earendil-works/pi/blob/v1.8.0/packages/ai/CHANGELOG.md) · [agent-core changelog](https://github.com/earendil-works/pi/blob/v1.8.0/packages/agent/CHANGELOG.md)
 
-Recommend upgrading the two pins together. The production packages compile against 1.8.0 as written. The two failures in the unmodified suite have small fixes. The larger migration decision is what Cortex promises a consumer about tool argument validation. Long conversations with an unchanged prefix can send smaller requests. The frequency of that benefit in Cortex depends on context edits.
+## Implementation status
+
+Cortex now pins both Pi packages to 1.8.0. Provider discovery, Luna selection, account-scoped OpenRouter chat catalogs and native classifier discovery and dispatch are integrated. Standalone classifier calls return their own usage. Pi attribution is the default and callers can override it. Cortex configures no Pi telemetry exporter.
+
+Independent one-shot requests preserve the main Anthropic thread. The Inspector records ordered HTTP attempts and labels provider-reported cost. The MCP adapter passes JSON Schema directly, and Zod-authored tools can retain their runtime parser. The official MCP SDK remains in use. Paid idle warming and a Bash classifier policy remain future decisions.
+
+The findings below describe the pre-upgrade code and the experiments behind the implementation.
 
 ## What the upgrade changes in Cortex
 

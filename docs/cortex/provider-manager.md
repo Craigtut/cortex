@@ -498,99 +498,19 @@ class ProviderManager implements IProviderManager {
 }
 ```
 
-### Provider Registry (Static Metadata)
+### Provider and model discovery
 
-Pi-ai provides provider and model information programmatically, but some UX-relevant metadata (key prefixes, documentation URLs) is not available from the library. ProviderManager maintains a static registry for this:
+`listProviders()` derives chat provider IDs, names and auth capabilities from the installed Pi registry. Cortex adds setup hints for key names and URLs and excludes login flows it cannot complete. The OpenAI ChatGPT flow requires a host-provided device ID. OpenAI Codex supports subscription login.
 
-```typescript
-const PROVIDER_REGISTRY: ProviderInfo[] = [
-  {
-    id: 'anthropic',
-    name: 'Anthropic',
-    authMethods: ['oauth', 'api_key'],
-    envVar: 'ANTHROPIC_API_KEY',
-    keyPrefix: 'sk-ant-',
-    keyUrl: 'console.anthropic.com/settings/keys',
-  },
-  {
-    id: 'openai',
-    name: 'OpenAI',
-    authMethods: ['api_key'],
-    envVar: 'OPENAI_API_KEY',
-    keyPrefix: 'sk-proj-',
-    keyUrl: 'platform.openai.com/api-keys',
-  },
-  {
-    id: 'openai-codex',
-    name: 'OpenAI Codex',
-    authMethods: ['oauth'],
-    // No API key; requires ChatGPT Plus/Pro subscription OAuth
-  },
-  {
-    id: 'google',
-    name: 'Google',
-    authMethods: ['api_key'],
-    envVar: 'GEMINI_API_KEY',
-    keyUrl: 'aistudio.google.com/apikey',
-  },
-  {
-    id: 'github-copilot',
-    name: 'GitHub Copilot',
-    authMethods: ['oauth'],
-    // Copilot subscription OAuth
-  },
-  {
-    id: 'mistral',
-    name: 'Mistral',
-    authMethods: ['api_key'],
-    envVar: 'MISTRAL_API_KEY',
-    keyUrl: 'console.mistral.ai/api-keys',
-  },
-  {
-    id: 'groq',
-    name: 'Groq',
-    authMethods: ['api_key'],
-    envVar: 'GROQ_API_KEY',
-    keyUrl: 'console.groq.com/keys',
-  },
-  {
-    id: 'cerebras',
-    name: 'Cerebras',
-    authMethods: ['api_key'],
-    envVar: 'CEREBRAS_API_KEY',
-    keyUrl: 'cloud.cerebras.ai',
-  },
-  {
-    id: 'xai',
-    name: 'xAI',
-    authMethods: ['api_key'],
-    envVar: 'XAI_API_KEY',
-    keyUrl: 'console.x.ai',
-  },
-  {
-    id: 'openrouter',
-    name: 'OpenRouter',
-    authMethods: ['api_key'],
-    envVar: 'OPENROUTER_API_KEY',
-    keyUrl: 'openrouter.ai/keys',
-  },
-  // Additional providers can be added as needed
-];
-```
+For OpenRouter, call `listModels('openrouter', { accountSpecific: true })` to fetch the current key’s available chat models, limits and prices. Both Cortex Code pickers request this. Subsequent `resolveModel()` calls on the same manager use that snapshot, including automatic utility selection on the returned model. The bundled catalog works offline. Changing the credential invalidates access to the previous snapshot. `refreshModels(provider, { signal })` exposes refresh failures to callers that need to distinguish them.
 
-This registry is maintained manually. When pi-ai adds a new provider, a corresponding entry is added here. Providers not in the registry can still be used via `resolveModel()` and `createCustomModel()` with direct API keys; they just won't appear in the discovery UI.
+### Native classifiers
+
+`listClassifierModels(provider?)` returns classifiers for configured providers. Call `classify(provider, modelId, { state, questions }, options?)` on the same manager. Questions can request a bool, a choice or a score. Check `stopReason` before using an answer. Pi returns `error` or `aborted` for unsuccessful requests. An unknown classifier ID rejects before dispatch. Usage is optional, and belongs to the caller of this standalone operation. Cortex does not invoke a classifier for Bash permissions.
 
 ### OAuth Provider Registry
 
-`ProviderManager.initiateOAuth()` dynamically imports `@earendil-works/pi-ai/oauth` and resolves the provider through pi-ai's OAuth registry. Cortex no longer hardcodes login function names.
-
-```typescript
-const oauthModule = await loadPiAiOAuth();
-const oauthProvider = oauthModule.getOAuthProvider?.(provider);
-if (!oauthProvider) throw new Error(`Provider "${provider}" does not support OAuth`);
-
-const rawCredentials = await oauthProvider.login(callbacks);
-```
+`ProviderManager.initiateOAuth()` resolves the provider’s OAuth implementation through Pi and stores the resulting credential. Device-code callbacks include Pi’s browser-open and clipboard preferences when supplied.
 
 ### OAuth Callback Page Customization
 

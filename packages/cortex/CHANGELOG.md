@@ -2,6 +2,13 @@
 
 All notable changes to `@animus-labs/cortex` are documented here.
 
+## Unreleased
+
+- Upgrade pi-ai and pi-agent-core to 1.8.0. Provider discovery follows Pi. OpenAI API and Codex select the newest eligible Luna for automatic utility work.
+- Add credential-scoped OpenRouter catalogs and native classifier operations on ProviderManager. The model picker and utility selection use the refreshed account’s limits and prices.
+- Preserve Anthropic continuation across observer and reflector calls. Cortex forwards client identity overrides and uses Pi attribution by default.
+- Expose provider-reported spend in usage and HTTP attempts in Inspector. MCP accepts JSON Schema directly, and `zodToolParameters()` retains runtime checks for Zod tools. Pi’s schema validator may coerce a scalar to a one-element array before execution.
+
 ## 0.7.0
 
 - npm installs Microsoft's MXC sandbox SDK with Cortex on Windows, and never on macOS or Linux. Each release also publishes `@animus-labs/cortex@<version>-win32` under the `win32` dist-tag: package.json only, `"os": ["win32"]`, depending on `@microsoft/mxc-sdk` `1.0.0` exactly. The published package lists it as the optional dependency `@animus-labs/cortex-win32` (an npm alias). Cortex has no `@microsoft/mxc-sdk` peer dependency, and nothing needs installing by hand. Cortex finds the SDK from its own location first (an SDK the project installed itself wins), then through `@animus-labs/cortex-win32`, so npm's nested and linked install strategies and pnpm work too. If the SDK is missing (optional dependencies omitted, or `node_modules` or a lockfile from another OS), the sandbox status says so and says to run `npm install` on the Windows machine.

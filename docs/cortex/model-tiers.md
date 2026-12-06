@@ -40,20 +40,16 @@ const agent = await CortexAgent.create({
 
 ### `utilityModel` options:
 
-- **`'default'`**: Cortex selects from a built-in mapping based on the primary model's provider. This is the recommended setting.
+- **`'default'`**: Cortex infers a model from the primary provider’s catalog. This is the recommended setting.
 - **Explicit `Model` object**: The consumer specifies exactly which model to use. Must be from the same provider as the primary model (avoids needing multiple API keys).
 
-### Provider Default Inference
+### Provider default inference
 
-Cortex infers the utility model from the provider's pi-ai catalog (`utility-model-inference.ts`): among the models whose names mark them as a small tier (mini, nano, haiku, flash, lite, small, 8B and similar), the newest wins, then the cheapest. "Newest" compares versions when both models have one, so a dated snapshot of an older version (`claude-haiku-4-5-20251001`) does not outrank a newer version without a date (`claude-haiku-5-5`), and compares release dates otherwise. `UTILITY_MODEL_OVERRIDES` pins a model for a provider when inference picks badly. The defaults follow pi-ai releases; with pi-ai 1.1.0 they include:
+OpenAI API and OpenAI Codex prefer the newest eligible general-purpose Luna. Pi 1.8.0 lists `gpt-6-luna` on both. A future `gpt-6.1-luna` would win automatically once it appears in the catalog. An explicit utility model takes precedence.
 
-| Provider | Default Utility Model | Model ID | Price (input/output per 1M tokens) |
-|----------|----------------------|----------|-------|
-| Anthropic | Claude Haiku 5.5 | `claude-haiku-5-5` | $0.10/$0.50 |
-| OpenAI | GPT-5.4 nano | `gpt-5.4-nano` | $0.20/$1.25 |
-| Google | Gemini 3.8 Flash | `gemini-3.8-flash` | $0.75/$3.75 |
-| Groq | Llama 3.1 8B | `llama-3.1-8b-instant` | $0.05/$0.08 |
-| Mistral | Mistral Small 4 | `mistral-small-2603` | $0.15/$0.60 |
+When Luna is unavailable, Cortex uses its ordinary utility selection. It filters out disabled and specialized models and checks text input and context capacity. It then ranks recognized small-model families by recency and Pi’s prices. OpenRouter handles resolved from a refreshed account catalog select their utility model from the same account snapshot.
+
+Pi supplies per-model catalog rates. Runtime accounting uses Pi’s `usage.cost.total`, including the provider-reported amount when available. `SessionUsage.providerReportedCost` gives the billed portion of a mixed session in USD. The older provider cache-price multipliers remain available for compatibility.
 
 A duplex talker without a pinned model runs on this utility model. For providers whose models cannot be enumerated (Ollama, custom endpoints), the primary model is used as the utility model. Utility calls then cost the same as primary calls, but everything still works.
 
