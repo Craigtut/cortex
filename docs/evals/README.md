@@ -67,11 +67,23 @@ The stream is what we score and aggregate. The recording is what we open when a 
 
 Cortex Code must never set `inspector: { enabled: false }` in exec mode, or it overrides the environment switch.
 
+## Budget and permission
+
+$200 a month covers every eval run, so no single run may take most of it. Every run needs Craig's explicit go-ahead (see the project CLAUDE.md). The goal is a rough placement against published harnesses and a baseline to compare Cortex changes against, not publishable results.
+
+| Run | Size | Cost on Opus (from the smoke run's ~$0.39 a task) | For |
+|---|---|---|---|
+| `tb2-smoke` | 5 tasks × 1 | ~$2 | Checking the setup after harness changes |
+| Dev subset (not yet defined) | ~20 tasks × 1 | ~$8 | A Cortex change against the baseline |
+| `tb2-baseline` | 89 × 1 | ~$35 | Rough leaderboard placement (about ±5 points), occasionally |
+
+The dev subset comes from the baseline: tasks that always pass or always fail can't tell two versions apart, so it keeps the ones that vary. A cheaper model (Sonnet, Haiku) suits day-to-day comparisons; Opus is for the placement number. Compare runs per task on the same tasks, not by headline average.
+
 ## First run: Terminal-Bench
 
 Terminal-Bench 2.0 (`terminal-bench@2.0` in Harbor's registry, 89 tasks) with Cortex Code on a model the leaderboard already has entries for. Match the published run conditions (dataset version, trial count, timeouts) so the number sits on the same scale as the listed harnesses. Record the result with its full configuration (see Reading the results).
 
-This needs only `cortex exec` and the Harbor adapter. No live runs of other harnesses. `evals/configs/tb2-smoke.yaml` runs 5 tasks once; `tb2-full.yaml` runs all 89 five times (445 trials). Check its sample count and timeouts against the leaderboard's submission rules before a run we mean to compare.
+This needs only `cortex exec` and the Harbor adapter. No live runs of other harnesses. `evals/configs/tb2-smoke.yaml` runs 5 tasks once; `tb2-baseline.yaml` runs all 89 once. The smoke run (2026-12-05, Opus 5.5, passthrough) passed 4 of 5 for $1.96; the fifth was an Anthropic cyber-safeguard refusal on the first call.
 
 ## Reading the results
 
@@ -86,7 +98,7 @@ This needs only `cortex exec` and the Harbor adapter. No live runs of other harn
 2. The session stream in Cortex. Done.
 3. `cortex exec`. Done.
 4. `evals/` at the repo root: the Harbor adapter, the pack script and the job configs. Outside `packages/` because it targets the Cortex Code CLI and isn't published. Done.
-5. The first Terminal-Bench run: the smoke config, then the full one.
+5. The first Terminal-Bench run. Smoke run done. The baseline pass waits for Craig's go-ahead.
 
 ## Later
 

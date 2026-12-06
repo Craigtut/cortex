@@ -85,6 +85,10 @@ npm run test:run    # Single run
 npm run test:coverage
 ```
 
+### Evals need explicit permission
+
+Never run a benchmark eval (a Harbor job, a Terminal-Bench trial, anything in `evals/` that calls a model) without Craig's explicit go-ahead for that specific run. Smoke runs included. Not to verify a fix, not because an earlier run was approved: approval covers one run. Ask with the config, task count and estimated cost. The eval budget is $200 a month in total. Building the adapter and its unit tests (`uv run pytest` in `evals/`) needs no permission.
+
 ### Code Style
 
 - Use TypeScript strict mode

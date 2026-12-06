@@ -1,5 +1,6 @@
-# A few Terminal-Bench 2.0 tasks to shake out the plumbing before a full run.
-# From evals/:  uv run harbor run -c configs/tb2-smoke.yaml
+# A few Terminal-Bench 2.0 tasks to shake out the plumbing (~$2 on Opus).
+# Needs Craig's explicit go-ahead, like every eval run.
+# From evals/:  uv run harbor run --env-file .env -c configs/tb2-smoke.yaml
 job_name: tb2-smoke
 jobs_dir: jobs
 n_samples: 1
