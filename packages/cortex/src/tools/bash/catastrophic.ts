@@ -1332,6 +1332,24 @@ function inspectCommand(
 }
 
 /**
+ * Which protected set a destroy target falls in, or null when it is outside
+ * all of them. `target` is the operand as the shell would pass it (dequoted,
+ * expanded); a trailing glob counts as its parent directory. Lets a caller ask
+ * about a worst case, such as a target with its unknown parts left empty.
+ */
+export function classifyDestroyTarget(
+  target: string,
+  ctx: CatastrophicContext,
+): Exclude<CatastrophicCategory, 'fork-bomb' | 'unresolved-target'> | null {
+  const platform = ctx.platform ?? process.platform;
+  const pm = pathModFor(platform);
+  const cwd = ctx.cwd && ctx.cwd.trim() !== '' ? pm.resolve(ctx.cwd) : null;
+  const home = ctx.home && ctx.home.trim() !== '' ? pm.resolve(ctx.home) : '';
+  const result = evaluateTargetText(target, { home, platform, cwd });
+  return result.status === 'protected' ? result.category : null;
+}
+
+/**
  * Inspect a shell command for catastrophic, irreversible operations.
  *
  * Returns a finding (hard block: no rule, mode, or approval may override it)

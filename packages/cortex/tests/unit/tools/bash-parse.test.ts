@@ -70,7 +70,7 @@ describe('bash parser', () => {
       const [write, heredoc] = find(script, 'cat').redirects;
       expect(write).toMatchObject({ effect: 'write', operator: '>' });
       expect(value(write!.target)).toEqual(known('a.c'));
-      expect(heredoc!.heredoc).toEqual({ expands: false, body: 'int main(){ return 1/2; } // rm -rf / in /etc\n' });
+      expect(heredoc!.heredoc).toMatchObject({ expands: false, body: 'int main(){ return 1/2; } // rm -rf / in /etc\n' });
     });
 
     it('reads a heredoc fed to a shell as commands', () => {
@@ -271,6 +271,15 @@ describe('bash parser', () => {
       expect(group.kind).toBe('group');
       expect(group.redirects).toMatchObject([{ effect: 'write' }]);
       expect(script.scopes.find(s => s.redirects.some(r => r.effect === 'read'))).toBeDefined();
+    });
+
+    it('gives a redirect after a list or pipeline to its last command', () => {
+      const script = parser.parse('cd /etc && echo x > hosts; cat a | tee b > c');
+      expect(find(script, 'cd').redirects).toEqual([]);
+      expect(find(script, 'echo').redirects).toMatchObject([{ effect: 'write' }]);
+      expect(find(script, 'cat').redirects).toEqual([]);
+      expect(find(script, 'tee').redirects).toMatchObject([{ effect: 'write' }]);
+      expect(script.scopes.every(scope => scope.redirects.length === 0)).toBe(true);
     });
 
     it('records a redirect with no command', () => {

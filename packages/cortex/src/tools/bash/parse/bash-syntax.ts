@@ -56,6 +56,7 @@ export function readBashSyntax(
 ): void {
   const reader = new SyntaxReader(source, script);
   const scope = reader.newScope(kind, parent);
+  if (kind === 'nested-script') script.scopes[scope]!.source = source;
   reader.statements(root, scope, null);
   if (root.hasError && !script.uncertain.some(u => u.reason === 'syntax-error')) {
     reader.uncertain('syntax-error', 'the command is not complete shell syntax');
@@ -63,13 +64,16 @@ export function readBashSyntax(
 }
 
 class SyntaxReader {
+  /** Redirects waiting for the statement they belong to, by syntax node id. */
+  private readonly deferred = new Map<number, Redirect[]>();
+
   constructor(
     private readonly source: string,
     private readonly script: ParsedScript,
   ) {}
 
   newScope(kind: ScopeKind, parent: number | null, loop: Scope['loop'] = null): number {
-    this.script.scopes.push({ kind, parent, redirects: [], loop });
+    this.script.scopes.push({ kind, parent, redirects: [], loop, source: null });
     return this.script.scopes.length - 1;
   }
 
@@ -106,6 +110,12 @@ class SyntaxReader {
   }
 
   private statement(node: Node, scope: number, connector: Connector): void {
+    const deferred = this.deferred.get(node.id);
+    if (deferred) {
+      this.deferred.delete(node.id);
+      this.withRedirects(node, deferred, scope, connector);
+      return;
+    }
     switch (node.type) {
       case 'comment':
         return;
@@ -216,25 +226,43 @@ class SyntaxReader {
     }
   }
 
-  private redirected(node: Node, scope: number, connector: Connector): void {
+  private redirected(node: Node, scope: number, connector: Connector, outer: Redirect[] = []): void {
     const body = node.childForFieldName('body');
     const read = this.redirects(node.children.filter((c): c is Node => !!c && REDIRECT_TYPES.has(c.type)), scope);
+    const redirects = [...read.redirects, ...outer];
     const bodyScope = read.piped ? this.newScope('pipeline-stage', scope) : scope;
 
-    if (!body) {
-      // A bare redirect (`> file`) still creates or truncates its target.
-      this.push(node, bodyScope, connector, { redirects: read.redirects });
-    } else if (body.type === 'command') {
-      this.command(body, bodyScope, connector, read.redirects);
-    } else {
-      const group = this.newScope('group', bodyScope);
-      this.script.scopes[group]!.redirects.push(...read.redirects);
-      this.statement(body, group, connector);
-    }
+    // A bare redirect (`> file`) still creates or truncates its target.
+    if (!body) this.push(node, bodyScope, connector, { redirects });
+    else this.withRedirects(body, redirects, bodyScope, connector);
 
     for (const trailing of read.trailing) {
       if (trailing.node.type === 'pipeline') this.pipeline(trailing.node, scope, '|');
       else this.statement(trailing.node, scope, trailing.connector);
+    }
+  }
+
+  /** Attach redirects to the statement they apply to. */
+  private withRedirects(body: Node, redirects: Redirect[], scope: number, connector: Connector): void {
+    if (body.type === 'command') {
+      this.command(body, scope, connector, redirects);
+    } else if (body.type === 'redirected_statement') {
+      this.redirected(body, scope, connector, redirects);
+    } else if (body.type === 'list' || body.type === 'pipeline') {
+      // The grammar hangs the redirect on the whole of `a && b > f`; the shell
+      // gives it to `b`, after `a` has run. Hand it to the last statement.
+      let last = body;
+      while (last.type === 'list' || last.type === 'pipeline') {
+        const next = last.namedChildren.filter((child): child is Node => !!child).at(-1);
+        if (!next) break;
+        last = next;
+      }
+      this.deferred.set(last.id, redirects);
+      this.statement(body, scope, connector);
+    } else {
+      const group = this.newScope('group', scope);
+      this.script.scopes[group]!.redirects.push(...redirects);
+      this.statement(body, group, connector);
     }
   }
 
@@ -326,6 +354,7 @@ class SyntaxReader {
     const operator = node.child(0)?.type ?? '<<';
     let start = '';
     let body = '';
+    let range: [number, number] = [node.endIndex, node.endIndex];
     let connector: Connector = ';';
     for (const child of node.children) {
       if (!child) continue;
@@ -339,6 +368,7 @@ class SyntaxReader {
           break;
         case 'heredoc_body':
           body = child.text;
+          range = [child.startIndex, child.endIndex];
           // An unquoted heredoc runs the substitutions written in its body.
           this.substitutionsWithin(child, scope);
           break;
@@ -369,6 +399,7 @@ class SyntaxReader {
       heredoc: {
         expands: !/['"\\]/.test(start),
         body: operator === '<<-' ? body.replace(/^\t+/gm, '') : body,
+        range,
       },
     });
   }

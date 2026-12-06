@@ -31,6 +31,8 @@ export interface Heredoc {
   /** False when the delimiter is quoted, so the body is taken as written. */
   expands: boolean;
   body: string;
+  /** Where the body sits in the text it was parsed from: [start, end). */
+  range: [number, number];
 }
 
 export type RedirectEffect =
@@ -106,6 +108,8 @@ export interface Scope {
   redirects: Redirect[];
   /** For a `for` loop: the variable and the words it takes in turn. */
   loop: { variable: string; values: Word[] } | null;
+  /** For a nested script: its text, as handed to the other shell. */
+  source: string | null;
 }
 
 export type UncertaintyReason =
