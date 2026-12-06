@@ -130,8 +130,10 @@ describe('PermissionRuleManager', () => {
       expect(await manager.matchRule('Bash', { command: 'rm -rf /home/..' })).toBe('deny');
       expect(await manager.matchRule('Bash', { command: 'rm -rf /*/' })).toBe('deny');
       expect(await manager.matchRule('Bash', { command: 'rm -rf ~' })).toBe('deny');
-      expect(await manager.matchRule('Bash', { command: 'rm -rf "$TARGET"' })).toBe('deny');
-      expect(await manager.matchRule('Bash', { command: 'rm -rf $(cat file)' })).toBe('deny');
+      // A target that cannot be worked out is not on the floor, so the rules no longer
+      // deny it. Preflight asks a person before any rule is consulted.
+      expect(await manager.matchRule('Bash', { command: 'rm -rf "$TARGET"' })).not.toBe('deny');
+      expect(await manager.matchRule('Bash', { command: 'rm -rf $(cat file)' })).not.toBe('deny');
       expect(await manager.matchRule('Bash', { command: '\\rm -rf /' })).toBe('deny');
       expect(await manager.matchRule('Bash', { command: 'command rm -rf /' })).toBe('deny');
     });

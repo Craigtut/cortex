@@ -226,6 +226,7 @@ export class App {
     toolName: string,
     toolArgs: unknown,
     externalDecision?: Promise<'allow' | 'deny'>,
+    reasons: { notes?: readonly string[]; onceOnly?: boolean } = {},
   ): Promise<PermissionResult> {
     return new Promise<PermissionResult>((resolve) => {
       let settled = false;
@@ -237,7 +238,7 @@ export class App {
         resolve(result);
       };
 
-      prompt = new PermissionPromptComponent(toolName, toolArgs, this.cwd, finish);
+      prompt = new PermissionPromptComponent(toolName, toolArgs, this.cwd, finish, reasons);
       this.showPrompt(prompt);
 
       // An external process (e.g. a companion app) can answer the request

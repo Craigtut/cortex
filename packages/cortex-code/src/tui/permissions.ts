@@ -39,6 +39,8 @@ export class PermissionPromptComponent implements Component {
     private toolArgs: unknown,
     private cwd: string,
     private callback: PermissionCallback,
+    /** Why the user is being asked, and whether the answer covers this call only. */
+    reasons: { notes?: readonly string[]; onceOnly?: boolean } = {},
   ) {
     this.suggestedPattern = extractPattern(toolName, toolArgs);
     const argsSummary = this.getArgsSummary();
@@ -63,6 +65,10 @@ export class PermissionPromptComponent implements Component {
       this.box.addChild(new Text(colors.bold(toolName)));
     }
     this.box.addChild(new Text(colors.white(argsSummary)));
+    // The notes quote paths from the command, which the model controls.
+    for (const note of reasons.notes ?? []) {
+      this.box.addChild(new Text(colors.accent(sanitizeTerminalLine(`! ${note}`))));
+    }
     this.box.addChild(new Text('')); // spacing
 
     // Build options. Escalation is per-command by design: allow-once or deny,
@@ -71,8 +77,9 @@ export class PermissionPromptComponent implements Component {
       { value: 'allow', label: isEscalation ? 'Allow once (outside the sandbox)' : 'Allow' },
     ];
 
-    if (isEscalation) {
-      // No always-scope options for escalation.
+    if (isEscalation || reasons.onceOnly) {
+      // No always-scope options: escalation, and anything only a person may
+      // approve, is a fresh decision every time.
     } else if (isEditInProject) {
       // For Edit/Write within the project, offer project-wide edit access
       items.push({

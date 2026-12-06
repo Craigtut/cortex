@@ -343,7 +343,10 @@ export class PermissionRuleManager {
    * - Otherwise null (prompt).
    */
   private matchBashCommand(command: string): PermissionDecision | null {
-    if (findCatastrophicCommand(command, { cwd: this.cwd, home: homedir() })) return 'deny';
+    // A destructive command whose target cannot be worked out is not on the
+    // floor: preflight puts it in front of a person or the classifier.
+    const finding = findCatastrophicCommand(command, { cwd: this.cwd, home: homedir() });
+    if (finding && finding.category !== 'unresolved-target') return 'deny';
 
     let allAllowed = true;
     for (const sub of splitBashCommand(command)) {

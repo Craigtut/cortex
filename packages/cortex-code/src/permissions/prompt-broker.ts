@@ -182,7 +182,10 @@ export class PermissionBroker {
           ? { decision: 'block', reason: preAfterWait.reason }
           : { decision: 'block' };
       }
-      return await this.promptTool(app, toolName, toolArgs, context);
+      return await this.promptTool(app, toolName, toolArgs, context, {
+        ...(preAfterWait.notes ? { notes: preAfterWait.notes } : {}),
+        ...(preAfterWait.onceOnly ? { onceOnly: true } : {}),
+      });
     } finally {
       releaseLock();
     }
@@ -194,6 +197,7 @@ export class PermissionBroker {
     toolName: string,
     toolArgs: unknown,
     context: ToolPermissionRequestContext | undefined,
+    reasons: { notes?: string[]; onceOnly?: boolean } = {},
   ): Promise<boolean | CortexToolPermissionResult> {
     const abortSignal = context?.signal;
     const permission = this.deps.activity.recordPermissionRequested(
@@ -248,7 +252,7 @@ export class PermissionBroker {
     }
 
     try {
-      const result = await app.showPermissionPrompt(toolName, toolArgs, externalDecision);
+      const result = await app.showPermissionPrompt(toolName, toolArgs, externalDecision, reasons);
       if (abortDismissed) {
         permissionResolution = 'cancelled';
         return {

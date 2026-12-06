@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { BASH_ESCALATION_PERMISSION_NAME } from '@animus-labs/cortex';
+import { BASH_ESCALATION_PERMISSION_NAME, type CommandAssessment, type Concern } from '@animus-labs/cortex';
 import { preflightPermission, type PreflightDeps } from '../../src/permissions/preflight.js';
 import { PermissionRuleManager } from '../../src/permissions/rules.js';
 
@@ -21,6 +21,66 @@ describe('preflightPermission', () => {
   it('blocks a catastrophic Bash command ahead of everything, even yolo', async () => {
     const out = await preflightPermission('Bash', { command: 'rm -rf /' }, deps({ yoloMode: true }));
     expect(out.decision).toBe('block');
+  });
+
+  // Reading a command is Cortex's job and is tested there. These tests hand the
+  // flow a ready-made assessment and check only who gets to approve it.
+  describe('who approves what a Bash assessment reports', () => {
+    const refusal = { category: 'system-directory-write', reason: 'Blocked: fixture refusal.' };
+    const ordinary: Concern = { kind: 'write-outside-project', path: '/elsewhere/notes.txt', by: 'cp', humanOnly: false };
+    const personOnly: Concern = { kind: 'deletes-project', path: '/workspace', humanOnly: true };
+    const assessed = (assessment: Partial<CommandAssessment>, overrides: Partial<PreflightDeps> = {}) =>
+      preflightPermission('Bash', { command: 'fixture' }, deps({
+        assessBash: async () => ({ refusal: null, concerns: [], humanOnly: false, ...assessment }),
+        ...overrides,
+      }));
+    const modes: Array<[string, Partial<PreflightDeps>]> = [
+      ['by default', {}],
+      ['in yolo', { yoloMode: true }],
+      ['in the sandbox', { sandboxBashEnforced: true }],
+      ['under an allow rule', { matchRule: async () => 'allow' }],
+    ];
+
+    it.each(modes)('blocks a refusal %s', async (_mode, overrides) => {
+      expect(await assessed({ refusal }, overrides)).toEqual({ decision: 'block', reason: refusal.reason });
+    });
+
+    it('blocks a refusal when the command asks to leave the sandbox', async () => {
+      const out = await preflightPermission(BASH_ESCALATION_PERMISSION_NAME, { command: 'fixture' }, deps({
+        assessBash: async () => ({ refusal, concerns: [], humanOnly: false }),
+      }));
+      expect(out.decision).toBe('block');
+    });
+
+    it.each(modes)('asks a person about a person-only concern %s, for this call only', async (_mode, overrides) => {
+      const out = await assessed({ concerns: [personOnly], humanOnly: true }, overrides);
+      expect(out).toMatchObject({ decision: 'prompt', onceOnly: true });
+      expect(out.decision === 'prompt' && out.notes).toEqual([expect.stringContaining('/workspace')]);
+    });
+
+    it('lets a deny rule block a person-only concern without asking', async () => {
+      const out = await assessed({ concerns: [personOnly], humanOnly: true }, { matchRule: async () => 'deny' });
+      expect(out.decision).toBe('block');
+    });
+
+    it('leaves an ordinary concern to the usual flow, and tells the prompt why it is asking', async () => {
+      const out = await assessed({ concerns: [ordinary] });
+      expect(out).toEqual({ decision: 'prompt', notes: [expect.stringContaining('/elsewhere/notes.txt')] });
+      expect((await assessed({ concerns: [ordinary] }, { yoloMode: true })).decision).toBe('allow');
+      expect((await assessed({ concerns: [ordinary] }, { sandboxBashEnforced: true })).decision).toBe('allow');
+      expect((await assessed({ concerns: [ordinary] }, { matchRule: async () => 'allow' })).decision).toBe('allow');
+      expect((await assessed({ concerns: [ordinary] }, { matchRule: async () => 'deny' })).decision).toBe('block');
+    });
+
+    it('asks plainly when the assessment found nothing', async () => {
+      expect(await assessed({})).toEqual({ decision: 'prompt' });
+    });
+
+    it('does not let a command with a concern ride the read-only shortcut', async () => {
+      const readOnly = { isReadOnlyInProject: async () => true };
+      expect((await assessed({}, readOnly)).decision).toBe('allow');
+      expect((await assessed({ concerns: [ordinary] }, readOnly)).decision).toBe('prompt');
+    });
   });
 
   it('yolo allows non-catastrophic calls', async () => {

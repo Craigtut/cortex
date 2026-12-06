@@ -2,16 +2,25 @@ import { realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve, sep } from 'node:path';
 import {
+  assessBashCommand,
   BASH_ESCALATION_PERMISSION_NAME,
-  findCatastrophicCommand,
+  describeConcern,
   resolveThroughExistingAncestorSync,
+  type CommandAssessment,
+  type Concern,
 } from '@animus-labs/cortex';
 import type { PermissionDecision } from './rules.js';
 
 export type PreflightOutcome =
   | { decision: 'allow' }
   | { decision: 'block'; reason?: string }
-  | { decision: 'prompt' };
+  | {
+      decision: 'prompt';
+      /** Why a person is being asked, in plain language, for the prompt to show. */
+      notes?: string[];
+      /** True when the answer covers this one call only: no "always allow" is offered. */
+      onceOnly?: boolean;
+    };
 
 export interface PreflightDeps {
   yoloMode: boolean;
@@ -22,6 +31,12 @@ export interface PreflightDeps {
   isReadOnlyInProject: (toolName: string, toolArgs: unknown) => Promise<boolean>;
   /** Home directory override; defaults to os.homedir(). Injectable for tests. */
   home?: string;
+  /**
+   * What a Bash command would do, as Cortex reads it. Defaults to Cortex's
+   * `assessBashCommand`. Reading commands is Cortex's job and is tested there;
+   * this flow only decides who approves what the assessment reports.
+   */
+  assessBash?: (command: string) => Promise<CommandAssessment>;
   /**
    * True when the OS sandbox is enforcing filesystem containment for shell
    * commands. A Bash call that clears the catastrophic floor and any deny rule
@@ -270,16 +285,22 @@ function sandboxPolicyFileDenial(
 /**
  * Deterministic pre-prompt permission decision, ordered by trust floor:
  *
- *   1. Catastrophic Bash command  -> block   (never overridable; covers escalation too)
+ *   1. Refused Bash command       -> block   (never overridable; covers escalation too:
+ *                                             the catastrophic floor and any parsed
+ *                                             write into a system directory)
  *   1b. Write to Cortex config    -> block   (never overridable)
  *   1c. Sandbox policy deny path  -> block   (in-process file tool on a denyWrite/denyRead path)
  *   1c-bis. Write outside roots   -> rule|prompt (in-process write leaving the writable roots)
  *   1d. Sandbox escalation        -> prompt  (Bash deny rules still block; nothing auto-approves)
- *   2. Yolo mode                  -> allow
+ *   1e. Person-only Bash concern  -> prompt  (deleting the project, a destructive command
+ *                                             whose target could be a protected directory;
+ *                                             yolo, the sandbox and allow rules never approve it)
+ *   2. Yolo mode                  -> allow   (other Bash concerns go to the Bash tool's classifier)
  *   3. Explicit deny rule         -> block   (beats the read-only auto-approve)
  *   3b. Sandboxed Bash            -> allow   (the OS boundary is the control)
  *   4. Read-only tool             -> allow   (anywhere under full sandbox enforcement,
- *                                             minus denyRead; else within project only)
+ *                                             minus denyRead; else within project only;
+ *                                             never a Bash command with a concern)
  *   5. Explicit allow rule        -> allow
  *   6. Otherwise                  -> prompt
  *
@@ -297,13 +318,19 @@ export async function preflightPermission(
   //    ahead of yolo mode, the read-only bypass, and any allow rule. Applies
   //    equally to escalation requests: a catastrophic command can never leave
   //    the sandbox, whoever asks.
+  //    The assessment also reports concerns: facts about the command that
+  //    someone has to judge. This flow is that judge (the Bash tool is told so
+  //    with `bash.concernsGated`), so each rung below decides who approves them.
+  let concerns: Concern[] = [];
   if (toolName === 'Bash' || toolName === BASH_ESCALATION_PERMISSION_NAME) {
-    const finding = findCatastrophicCommand(
-      String((toolArgs as Record<string, unknown>)['command'] ?? ''),
-      { cwd: deps.cwd, home: deps.home ?? homedir() },
-    );
-    if (finding) return { decision: 'block', reason: finding.reason };
+    const command = String((toolArgs as Record<string, unknown>)['command'] ?? '');
+    const assessment = deps.assessBash
+      ? await deps.assessBash(command)
+      : await assessBashCommand(command, { cwd: deps.cwd, projectRoots: [deps.cwd], home: deps.home ?? homedir() });
+    if (assessment.refusal) return { decision: 'block', reason: assessment.refusal.reason };
+    concerns = assessment.concerns;
   }
+  const notes = concerns.length > 0 ? { notes: concerns.map(describeConcern) } : {};
 
   // 1b. Protected in-process writes: never let a file tool write Cortex's own
   //     config, permission rules, network grants, or credentials. The OS sandbox
@@ -358,10 +385,24 @@ export async function preflightPermission(
   if (toolName === BASH_ESCALATION_PERMISSION_NAME) {
     const bashRule = await deps.matchRule('Bash', toolArgs);
     if (bashRule === 'deny') return { decision: 'block', reason: 'Denied by permission rule' };
-    return { decision: 'prompt' };
+    return { decision: 'prompt', ...notes };
   }
 
-  // 2. Yolo mode auto-approves everything below the catastrophic floor.
+  // 1e. A concern only a person may approve: recursively deleting the project,
+  //     a folder above it or a top-level home folder, or a destructive command
+  //     whose target could turn out to be a protected directory. The sandbox
+  //     does not contain these (the project is writable inside it), and a
+  //     classifier's allow is not enough, so yolo, the sandbox auto-run and
+  //     allow rules never approve one. With no one to ask, the call is blocked.
+  if (concerns.some(concern => concern.humanOnly)) {
+    const bashRule = await deps.matchRule('Bash', toolArgs);
+    if (bashRule === 'deny') return { decision: 'block', reason: 'Denied by permission rule' };
+    return { decision: 'prompt', ...notes, onceOnly: true };
+  }
+
+  // 2. Yolo mode auto-approves everything below the floors above. A Bash
+  //    command with other concerns still meets the Bash tool's classifier,
+  //    which runs on every command in yolo.
   if (deps.yoloMode) return { decision: 'allow' };
 
   // 3. Explicit deny wins over the read-only-in-project auto-approve.
@@ -391,11 +432,12 @@ export async function preflightPermission(
   if (deps.sandboxReadsBroad && SANDBOX_BROAD_READ_TOOLS.has(toolName)) {
     return { decision: 'allow' };
   }
-  if (await deps.isReadOnlyInProject(toolName, toolArgs)) return { decision: 'allow' };
+  //    A Bash command with a concern is not read-only, whatever its name says.
+  if (concerns.length === 0 && await deps.isReadOnlyInProject(toolName, toolArgs)) return { decision: 'allow' };
 
   // 5. Explicit allow rule.
   if (rule === 'allow') return { decision: 'allow' };
 
   // 6. No rule applied: ask.
-  return { decision: 'prompt' };
+  return { decision: 'prompt', ...notes };
 }

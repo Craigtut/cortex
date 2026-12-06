@@ -2,6 +2,10 @@
 
 All notable changes to `@animus-labs/cortex-code` are documented here.
 
+## Unreleased
+
+- Bash commands are judged by Cortex's new command assessment (macOS and Linux). A parsed write into a system directory is blocked in every mode, like the catastrophic floor. A recursive delete of the project, a folder above it or a top-level home folder (`rm -rf .`, `find . -delete`, `rm -rf ~/Documents`), and a destructive command whose target could turn out to be a protected directory (`rm -rf "$DIR"`), always ask a person, for that one call: yolo, the sandbox auto-run and allow rules never approve them, and `cortex exec` blocks them because no one can answer. Before, the first group ran unasked in yolo and the second was refused outright. The permission prompt now says why it is asking (a write outside the project, a command that could not be analysed, `sudo`). A write outside the project can be approved at the prompt and then runs; before, the Bash tool refused it even after approval. A command with any concern no longer counts as read-only.
+
 ## 0.7.0
 
 - A local endpoint's model sends its own connection key: the session's `getAuth` answers nothing for `custom` and `ollama`, and Cortex sends the key the model was created with (or a placeholder for a keyless server). The session no longer borrows a key from its current provider's entry, which handed a duplex talker still on a custom endpoint the placeholder instead of its key after `/model` moved the session to a cloud provider.

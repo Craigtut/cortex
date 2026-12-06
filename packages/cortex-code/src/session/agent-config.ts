@@ -64,6 +64,9 @@ export function buildAgentConfig(input: AgentConfigInput): CortexAgentConfig {
     resolvePermission: input.resolvePermission,
     resolveNetworkAccess: input.resolveNetworkAccess,
     isAutoApprove: input.isAutoApprove,
+    // The permission flow assesses each Bash command and decides who approves
+    // what the assessment finds (permissions/preflight.ts).
+    bash: { concernsGated: true },
     ...(input.sandbox ? { sandbox: input.sandbox } : {}),
     getAuth: input.getAuth,
     ...costCeiling(input),
