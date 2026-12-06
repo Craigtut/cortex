@@ -69,7 +69,7 @@ Cortex Code must never set `inspector: { enabled: false }` in exec mode, or it o
 
 ## Budget and permission
 
-$200 a month covers every eval run, so no single run may take most of it. Every run needs Craig's explicit go-ahead (see the project CLAUDE.md). The goal is a rough placement against published harnesses and a baseline to compare Cortex changes against, not publishable results.
+Eval spend comes out of a limited monthly budget, so runs are sized to fit it. Every run needs Craig's explicit go-ahead (see the project CLAUDE.md). The goal is a rough placement against published harnesses and a baseline to compare Cortex changes against, not publishable results.
 
 | Run | Size | Cost on Opus (from the smoke run's ~$0.39 a task) | For |
 |---|---|---|---|

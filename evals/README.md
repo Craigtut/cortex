@@ -4,7 +4,7 @@ Harbor adapter and job configs for benchmarking Cortex Code. The strategy, and w
 
 ## Running
 
-Needs Docker and [uv](https://docs.astral.sh/uv/). Every run that calls a model needs Craig's explicit go-ahead first (see the project CLAUDE.md); the budget is $200 a month.
+Needs Docker and [uv](https://docs.astral.sh/uv/). Every run that calls a model needs Craig's explicit go-ahead first (see the project CLAUDE.md).
 
 Keys go in `evals/.env` (ignored by git; copy `.env.example` to start). One per provider, named after the provider in `model_name`: `CORTEX_EVAL_ANTHROPIC_API_KEY` for `anthropic/...`, `CORTEX_EVAL_OPENAI_API_KEY` for `openai/...`, with `CORTEX_EVAL_API_KEY` as a fallback. Cortex Code itself never reads them; the adapter writes the run's key into each container's credential store.
 
