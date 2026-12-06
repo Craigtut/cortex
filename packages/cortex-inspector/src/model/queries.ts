@@ -292,6 +292,11 @@ export class SessionQueries {
     return tool ? this.toolItem(tool) : null;
   }
 
+  /** Every tool call in start order. */
+  tools(): ToolCallItem[] {
+    return [...this.model.tools.values()].sort((a, b) => a.startedAt - b.startedAt).map((t) => this.toolItem(t));
+  }
+
   toolItem(tool: ToolState): ToolCallItem {
     const bits = [`${tool.toolName}`];
     if (tool.durationMs !== null) bits.push(`ran ${formatDuration(tool.durationMs)}`);

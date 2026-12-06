@@ -67,6 +67,7 @@ export function createApi(deps: ApiDeps): (req: IncomingMessage, res: ServerResp
     if (!call) throw new HttpError(404, `No call ${params['callId']}`);
     return call;
   });
+  route('GET', '/api/sessions/:id/tools', ({ params }) => session(params['id']).queries.tools());
   route('GET', '/api/sessions/:id/tools/:toolCallId', ({ params }) => {
     const tool = session(params['id']).queries.tool(params['toolCallId']!);
     if (!tool) throw new HttpError(404, `No tool call ${params['toolCallId']}`);

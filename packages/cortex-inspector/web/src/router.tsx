@@ -8,9 +8,9 @@ import { SessionShell } from './components/shell/SessionShell';
 import { StoryView } from './views/StoryView';
 import { ContextView } from './views/ContextView';
 import { MemoryView } from './views/MemoryView';
-import { PendingView } from './views/PendingView';
 import { CacheView } from './views/CacheView';
 import { GatesView } from './views/GatesView';
+import { TimelineView } from './views/TimelineView';
 
 export interface SessionSearch {
   loop?: string;
@@ -38,7 +38,7 @@ export const sessionRoute = createRoute({
 });
 
 const storyRoute = createRoute({ getParentRoute: () => sessionRoute, path: '/', component: StoryView });
-const timelineRoute = createRoute({ getParentRoute: () => sessionRoute, path: 'timeline', component: () => <PendingView name="Timeline" /> });
+const timelineRoute = createRoute({ getParentRoute: () => sessionRoute, path: 'timeline', component: TimelineView });
 const contextRoute = createRoute({ getParentRoute: () => sessionRoute, path: 'context', component: ContextView });
 const memoryRoute = createRoute({ getParentRoute: () => sessionRoute, path: 'memory', component: MemoryView });
 const cacheRoute = createRoute({ getParentRoute: () => sessionRoute, path: 'cache', component: CacheView });

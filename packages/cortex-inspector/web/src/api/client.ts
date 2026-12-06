@@ -10,6 +10,7 @@ import type {
   Alert,
   CallDetail,
   CacheReport,
+  DuplexLogEntry,
   GatesReport,
   CallListItem,
   Exchange,
@@ -105,6 +106,14 @@ export function useLogs(id: string) {
 
 export function useAlerts(id: string) {
   return useQuery({ queryKey: keys.part(id, 'alerts'), queryFn: () => request<Alert[]>(`/api/sessions/${id}/alerts`) });
+}
+
+export function useTools(id: string) {
+  return useQuery({ queryKey: keys.part(id, 'tools'), queryFn: () => request<ToolCallItem[]>(`/api/sessions/${id}/tools`) });
+}
+
+export function useDuplexLog(id: string) {
+  return useQuery({ queryKey: keys.part(id, 'duplex-log'), queryFn: () => request<DuplexLogEntry[]>(`/api/sessions/${id}/duplex-log`) });
 }
 
 export function useGates(id: string) {

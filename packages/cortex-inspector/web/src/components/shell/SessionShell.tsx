@@ -208,7 +208,7 @@ const VIEWS = [
   { to: '/s/$sessionId', label: 'story', exact: true, built: true },
   { to: '/s/$sessionId/context', label: 'context', built: true },
   { to: '/s/$sessionId/memory', label: 'memory', built: true },
-  { to: '/s/$sessionId/timeline', label: 'timeline', built: false },
+  { to: '/s/$sessionId/timeline', label: 'timeline', built: true },
   { to: '/s/$sessionId/cache', label: 'cache', built: true },
   { to: '/s/$sessionId/gates', label: 'gates', built: true },
 ] as const;

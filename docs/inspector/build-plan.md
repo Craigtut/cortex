@@ -56,7 +56,7 @@ Check the WeakMap hash cache assumption at step 1: find every site that mutates 
 
 Scaffold (Vite, Panda, TanStack Router and Query, Zustand), API client and live feed, the shell (header, tabs, drawer, palette), then the design pass (D14), then the views. Overview, timeline and call inspector come first, then memory, context, cache, safety, duplex, state and console.
 
-Built so far: the shell, Story, Context, Memory, Cache (`analysis/cache-report.ts`: turn calls per loop, breaks by cause, cost by loop and purpose, never-cached and expiry hints) and Gates (`analysis/gates.ts`: the tool call funnel, decisions grouped per tool call, asks that waited for a person). Timeline, compare, handoff trail, the command palette and console search are next.
+Built so far: the shell, Story, Context, Memory, Cache (`analysis/cache-report.ts`: turn calls per loop, breaks by cause, cost by loop and purpose, never-cached and expiry hints) Gates (`analysis/gates.ts`: the tool call funnel, decisions grouped per tool call, asks that waited for a person) and Timeline (`components/timeline/`: lanes per loop with tool calls and memory runs, a side-calls lane, directive and delivery edges, wall time or call order, wheel zoom and drag pan). Context compare, the handoff trail, brushing the overview, the command palette and console search are next.
 
 ### F. Consumer integration
 
