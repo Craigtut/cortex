@@ -188,6 +188,8 @@ The collaborators already worked with no TUI attached: each reads the app throug
 
 ## Later
 
+Tracked in [open-work.md](../open-work.md).
+
 - **Stream input (`--input jsonl`).** Keep the process alive and read user messages from stdin, for embedding. Output is unchanged. Duplex asks already work through conversation (the client answers with a user message). Passthrough needs an explicit permission-response message, and Cortex Code's resolver would return `ask` in that mode so asks route to the client.
 - **`reply.delta` streaming**, once Cortex has a user-facing delta stream in both modes (see the session stream doc).
 - **Structured final answers** (like Codex's `--output-schema`), using Cortex's structured completion.

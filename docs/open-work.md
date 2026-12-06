@@ -1,0 +1,39 @@
+# Open work
+
+Work we've decided to do later, in one place. Each item says what it is, what would trigger it, and where its design lives. Detail belongs in the linked doc, not here. When something starts, move it to its design doc's build order and delete it from this list.
+
+## In progress
+
+- **Evals: first Terminal-Bench run.** A live smoke run of `cortex exec`, then the Harbor adapter under `evals/`, then a small task subset before a full run. See [evals/README.md](./evals/README.md).
+
+## Headless and embedding (Cortex Code)
+
+- **Host interface for interactive prompts.** Today a front end with no UI blocks permission asks, denies network asks and skips trust prompts. A host app (Reverie, an IDE) wants to show and answer them itself. What we know about the shape:
+  - Three kinds of prompt: tool permission, network access, and project trust (MCP servers, hooks, skills). Notices and status updates go the same direction but take no answer.
+  - The permission broker already serializes tool and network prompts and records each ask in the activity stream so a companion app can answer out-of-band.
+  - Likely interface: a host object with `ask(request) -> Promise<decision>` over a typed union of those kinds, plus `notify` and `status`, replacing the `getApp: () => App | null` the collaborators take now. The TUI, exec and an embedding app each implement it.
+  - Trigger: Reverie needing it, or stream input below (its first real consumer).
+- **Stream input (`cortex exec --input jsonl`).** Keep the process alive and read user messages and permission answers from stdin, for hosts in other languages. Built on the host interface. See [exec-mode.md](./cortex-code/exec-mode.md#later).
+- **Cortex Code core as its own package.** The coding-agent layer (session services, agent setup, records, turn runner, launch resolution) is split from the TUI inside `packages/cortex-code`. Make it a package a host can install once a second consumer exists and the host interface has settled.
+- **`reply.delta` streaming.** Live user-facing text in the session stream, in both modes. Needs a facade-level sanitized delta stream in passthrough (duplex has `talker_delta`); the TUI should then use it instead of stripping working tags itself. See [session-stream.md](./cortex/session-stream.md#streaming-text-later).
+- **Status on the session stream.** Context usage, model and sandbox state, which the TUI footer shows and an embedding UI would too.
+- **Structured final answers** (like Codex's `--output-schema`), using Cortex's structured completion.
+- **`--max-turns`** for exec, once a turn cap has a clear meaning across talker and reasoner.
+
+## Evals (after the first run)
+
+See [evals/README.md](./evals/README.md#later) for each:
+
+- Memory pressure: the same benchmark with a squeezed context window.
+- Memory quality: a private suite of multi-step tasks whose constraints live only in conversation.
+- Duplex vs passthrough on the same tasks.
+
+## Security and hardening
+
+- **Credential storage.** Extend macOS Keychain integration to OAuth credential blobs, not just API keys. Add Linux secure storage (libsecret/Secret Service) so credentials aren't plaintext JSON there. Investigate Windows Credential Manager.
+- **Logging.** Sensitivity-level configuration for what gets logged, optional redaction of prompt content in local logs, and an opt-in diagnostics mode that captures extra context.
+- **File permissions.** Enforce `0o600` on every sensitive file (`~/.cortex/credentials.json`, `settings.json`, `trusted-mcp.json`), on creation and update, and tighten pre-existing files retroactively. Warn at startup when a sensitive file is broader than `0o600`.
+
+## Housekeeping
+
+- **MXC launcher tests need Node 24.** `tests/unit/sandbox/mxc-launcher.test.ts` executes the launcher's `.ts` file directly, which Node 22 can't do, so those three tests fail on a Node 22 machine. The repo requires Node 24; local machines on 22 see them fail.
