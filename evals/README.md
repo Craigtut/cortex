@@ -6,7 +6,7 @@ Harbor adapter and job configs for benchmarking Cortex Code. The strategy, and w
 
 Needs Docker and [uv](https://docs.astral.sh/uv/). Every run that calls a model needs Craig's explicit go-ahead first (see the project CLAUDE.md).
 
-Terminal-Bench task images are large: a full run pulls about 40 GB of them, and Harbor keeps pulled images after each trial. The first baseline filled Docker Desktop's disk two thirds of the way through. Before a full run, free the space (`docker images 'alexgshaw/*' -q | xargs docker rmi`) or raise Docker Desktop's disk limit.
+Terminal-Bench task images are large: a full run pulls about 40 GB of them, and Harbor keeps pulled images after each trial. The first baseline filled Docker Desktop's disk twice, the second time at 27 images (34 GB). Before a full run, free the space (`docker images 'alexgshaw/*' -q | xargs docker rmi`) or raise Docker Desktop's disk limit.
 
 Keys go in `evals/.env` (ignored by git; copy `.env.example` to start). One per provider, named after the provider in `model_name`: `CORTEX_EVAL_ANTHROPIC_API_KEY` for `anthropic/...`, `CORTEX_EVAL_OPENAI_API_KEY` for `openai/...`, with `CORTEX_EVAL_API_KEY` as a fallback. Cortex Code itself never reads them; the adapter writes the run's key into each container's credential store.
 

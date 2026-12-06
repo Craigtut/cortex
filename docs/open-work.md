@@ -4,7 +4,7 @@ Work we've decided to do later, in one place. Each item says what it is, what wo
 
 ## In progress
 
-- **Evals: first Terminal-Bench run.** `cortex exec` has run live in both modes and the Harbor adapter in `evals/` has run a trial in Docker. The 5-task smoke run is done. The `tb2-baseline` pass scored 56 of 89 before Docker's disk filled. Next: resume the 33 lost tasks (~$12, with Craig's go-ahead), then pick a dev subset from the full results. See [evals/README.md](./evals/README.md).
+- **Evals: first Terminal-Bench run.** `cortex exec` has run live in both modes and the Harbor adapter in `evals/` has run a trial in Docker. The 5-task smoke run is done. The `tb2-baseline` pass has 71 of 89 validly scored (46%); Docker's disk filled twice. Next: raise Docker Desktop's disk limit, resume the 18 lost tasks (~$7, with Craig's go-ahead), then pick a dev subset from the full results. See [evals/README.md](./evals/README.md).
 
 ## Headless and embedding (Cortex Code)
 
