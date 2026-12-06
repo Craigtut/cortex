@@ -163,6 +163,13 @@ export function buildPiAgentConfig(params: {
     return agent.finalizer.finalize(ctx);
   };
 
+  // Before each follow-up turn in a run, ahead of pi declaring tool changes:
+  // also covers turns continued by steering, where no tool call ran.
+  agentConfig['prepareNextTurnWithContext'] = (turn: unknown) => {
+    host()?.syncActiveLoopTools(turn);
+    return undefined;
+  };
+
   agentConfig['onPayload'] = async (payload: Record<string, unknown>, model: Record<string, unknown>) => {
     const agent = host();
     if (!agent) return undefined;

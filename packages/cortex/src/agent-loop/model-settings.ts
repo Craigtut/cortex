@@ -18,6 +18,9 @@ import { catalogForHandle } from '../provider-manager/account-catalog.js';
 import { inferUtilityModel } from '../utility-model-inference.js';
 import type { CacheRetention, PiModel } from './pi-agent.js';
 
+/** The Anthropic beta pi needs for mid-conversation `tool_addition` / `tool_removal` blocks. */
+const INLINE_TOOLS_BETA = 'inline-tools-2026-09-15';
+
 type CompactionTarget = Pick<CompactionManager, 'setModelContextWindow' | 'setContextWindow' | 'setCacheInfo' | 'account'> & {
   memory: Pick<ObservationalMemory, 'setUtilityModelContextWindow'>;
 };
@@ -42,6 +45,7 @@ export class ModelSettings {
   // Last "configured:effective" pair warned about, so the override notice
   // fires once per distinct outcome rather than on every recompute.
   private warnedContextWindowOverride: string | null = null;
+  private readonly betaWarned = new Set<string>();
   // Resolved by the consumer (resolveCacheRetention); null means pi-ai uses
   // its own default. Updated on interval changes (sleep/wake transitions).
   private retention: CacheRetention | null = null;
@@ -110,7 +114,30 @@ export class ModelSettings {
 
   /** Point pi's agent state at the current primary model. */
   applyToAgent(): void {
+    this.warnOnBetaOverride(this.primaryPiModel);
     this.ports.writeAgentModel(this.primaryPiModel);
+  }
+
+  /**
+   * An explicit `anthropic-beta` header replaces pi's automatic beta list, so
+   * on a model with native tool changes pi would send `tool_addition` blocks
+   * without the beta that enables them. Say so once per model.
+   */
+  private warnOnBetaOverride(model: PiModel): void {
+    const compat = (model as { compat?: { supportsMidConvoSystemMessages?: boolean; supportsMidConvoToolChanges?: boolean } }).compat;
+    if (!compat?.supportsMidConvoSystemMessages || !compat.supportsMidConvoToolChanges) return;
+    const headers = (model as { headers?: Record<string, string | null> }).headers ?? {};
+    const entry = Object.entries(headers).find(([name]) => name.toLowerCase() === 'anthropic-beta');
+    if (!entry) return;
+    const betas = (entry[1] ?? '').split(',').map((beta) => beta.trim());
+    if (betas.includes(INLINE_TOOLS_BETA)) return;
+    const key = `${model.provider}/${model.id}`;
+    if (this.betaWarned.has(key)) return;
+    this.betaWarned.add(key);
+    this.ports.logger.warn(`model headers set anthropic-beta without ${INLINE_TOOLS_BETA}; mid-conversation tool changes will fail on this model. Add it to the header.`, {
+      model: key,
+      anthropicBeta: entry[1],
+    });
   }
 
   /** What auto-resolution would pick for the current primary, without applying it. */

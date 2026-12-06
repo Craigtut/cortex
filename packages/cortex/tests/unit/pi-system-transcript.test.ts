@@ -160,6 +160,70 @@ describe('system transcript at the provider boundary', () => {
     }
   });
 
+  it('declares and runs a tool added during a tool call within the same run', async () => {
+    const requests: Sent[] = [];
+    let call = 0;
+    vi.spyOn(getModelRuntime().models.getProvider('anthropic')!, 'streamSimple').mockImplementation((rawModel, context) => {
+      requests.push(structuredClone(context.messages) as unknown as Sent);
+      call += 1;
+      const toolName = call === 1 ? 'first_probe' : call === 2 ? 'second_probe' : undefined;
+      const message: AssistantMessage = {
+        role: 'assistant',
+        content: toolName
+          ? [{ type: 'toolCall', id: `call_${call}`, name: toolName, arguments: {} }]
+          : [{ type: 'text', text: 'Done' }],
+        api: rawModel.api,
+        provider: rawModel.provider,
+        model: rawModel.id,
+        usage: {
+          input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+        },
+        stopReason: toolName ? 'toolUse' : 'stop',
+        timestamp: Date.now(),
+      };
+      const events = createAssistantMessageEventStream();
+      events.push({ type: 'start', partial: message });
+      events.push({ type: 'done', reason: toolName ? 'toolUse' : 'stop', message });
+      return events;
+    });
+    const manager = new ProviderManager();
+    const catalog = await manager.listModels('anthropic');
+    const model = await manager.resolveModel('anthropic', catalog[0]!.id);
+    let secondRan = false;
+    // Deferred tools off: the tool arrives the way a live MCP update does.
+    const loop = await AgentLoop.create({
+      model,
+      workingDirectory: process.cwd(),
+      initialBasePrompt: 'You are the probe host.',
+      getApiKey: async () => 'unused-test-key',
+      disableTools: Object.values(TOOL_NAMES),
+      enableSubAgentTool: false,
+      enableLoadSkillTool: false,
+      retryPolicy: { enabled: false },
+      tools: [{
+        ...probe('first_probe'),
+        execute: async () => {
+          loop.addConsumerTool({
+            ...probe('second_probe'),
+            execute: async () => { secondRan = true; return { content: [{ type: 'text' as const, text: 'ok' }] }; },
+          });
+          return { content: [{ type: 'text' as const, text: 'ok' }] };
+        },
+      }],
+    });
+    try {
+      await loop.prompt('Use the tools.');
+
+      expect(requests).toHaveLength(3);
+      expect(toolNames(requests[1]!)).toEqual(['first_probe', 'second_probe']);
+      expect(requests[1]![0]).toEqual(requests[0]![0]);
+      expect(secondRan).toBe(true);
+    } finally {
+      await loop.destroy();
+    }
+  });
+
   it('sends a prompt change after an answer as a section patch, leaving the head intact', async () => {
     const requests: Sent[] = [];
     const loop = await createLoop(requests);

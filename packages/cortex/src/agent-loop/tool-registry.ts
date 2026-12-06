@@ -150,12 +150,12 @@ export class ToolRegistry {
   }
 
   /**
-   * Pi 0.74 snapshots the agent state when prompt() starts. When ToolSearch
-   * loads deferred tools mid-run, keep the active loop context in sync so the
-   * next automatic provider call sees the newly loaded schemas.
+   * Pi snapshots the tool list when prompt() starts. Any tool change during a
+   * run (ToolSearch loading a deferred tool, an MCP server adding tools, a
+   * consumer addTool) is copied into the run's live context so the next
+   * request in the same run declares and can execute it.
    */
   syncActiveLoopTools(ctx: unknown): void {
-    if (!this.deferredEnabled) return;
     if (!ctx || typeof ctx !== 'object') return;
     const context = (ctx as { context?: { tools?: unknown[] } }).context;
     if (!context || !Array.isArray(context.tools)) return;
