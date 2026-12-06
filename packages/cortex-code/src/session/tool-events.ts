@@ -193,7 +193,10 @@ export function wireActivityRecords(bridge: EventBridge, ports: ActivityRecordPo
       args,
       ...(event.childTaskId ? { childTaskId: event.childTaskId } : {}),
     });
-    ports.transcriptWriter.addToolCall(toolCallId, toolName, args);
+    ports.transcriptWriter.addToolCall(toolCallId, toolName, args, {
+      loopPath: event.loopPath ?? 'reasoner',
+      ...(event.childTaskId ? { childTaskId: event.childTaskId } : {}),
+    });
   });
 
   bridge.on('tool_call_end', (event: CortexEvent) => {
@@ -209,6 +212,6 @@ export function wireActivityRecords(bridge: EventBridge, ports: ActivityRecordPo
     const output = isError && error
       ? error
       : extractToolResultText(result);
-    ports.transcriptWriter.addToolResult(toolCallId, isError, output);
+    ports.transcriptWriter.addToolResult(toolCallId, isError, output, durationMs);
   });
 }

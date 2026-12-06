@@ -168,18 +168,20 @@ export class TranscriptWriter {
     });
   }
 
-  addToolCall(toolCallId: string, name: string, args: unknown): void {
+  addToolCall(toolCallId: string, name: string, args: unknown, origin?: { loopPath: string; childTaskId?: string }): void {
     this.record('tool_call', async (payload) => {
       payload['toolCallId'] = toolCallId;
       payload['name'] = name;
+      if (origin) Object.assign(payload, origin);
       await this.embedText(payload, 'args', stringifyArgs(args));
     });
   }
 
-  addToolResult(toolCallId: string, isError: boolean, output: string): void {
+  addToolResult(toolCallId: string, isError: boolean, output: string, durationMs?: number): void {
     this.record('tool_result', async (payload) => {
       payload['toolCallId'] = toolCallId;
       payload['isError'] = isError;
+      if (durationMs !== undefined) payload['durationMs'] = durationMs;
       await this.embedText(payload, 'output', output);
     });
   }
@@ -225,11 +227,13 @@ export class TranscriptWriter {
   addSubAgent(
     taskId: string,
     status: SubAgentStatus,
-    detail?: { summary?: string | undefined; error?: string | undefined; background?: boolean | undefined },
+    detail?: { summary?: string | undefined; error?: string | undefined; background?: boolean | undefined; outcome?: string; usage?: unknown },
   ): void {
     this.record('sub_agent', async (payload) => {
       payload['taskId'] = taskId;
       payload['status'] = status;
+      if (detail?.outcome) payload['outcome'] = detail.outcome;
+      if (detail?.usage) payload['usage'] = detail.usage;
       if (detail?.background !== undefined) payload['background'] = detail.background;
       if (detail?.summary) await this.embedText(payload, 'summary', detail.summary);
       if (detail?.error) await this.embedText(payload, 'error', detail.error);
@@ -379,6 +383,9 @@ export class TranscriptWriter {
       raw = await readFile(this.transcriptPath, 'utf8');
     } catch {
       return null;
+    }
+    if (raw && !raw.endsWith('\n')) {
+      await appendFile(this.transcriptPath, '\n');
     }
     const trimmed = raw.trimEnd();
     if (!trimmed) return null;

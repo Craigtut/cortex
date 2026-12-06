@@ -74,8 +74,8 @@ export function wireSessionRecords(agent: CortexAgent, ports: SessionRecordPorts
   agent.onSubAgentSpawned((taskId, instructions, background) => {
     ports.transcriptWriter.addSubAgent(taskId, 'spawned', { summary: instructions, background });
   });
-  agent.onSubAgentCompleted((taskId, result) => {
-    ports.transcriptWriter.addSubAgent(taskId, 'completed', { summary: result });
+  agent.onSubAgentCompleted((taskId, result, outcome, usage) => {
+    ports.transcriptWriter.addSubAgent(taskId, 'completed', { summary: result, outcome, usage });
   });
   agent.onSubAgentFailed((taskId, error) => {
     ports.transcriptWriter.addSubAgent(taskId, 'failed', { error });

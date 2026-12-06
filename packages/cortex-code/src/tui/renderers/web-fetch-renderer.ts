@@ -41,7 +41,7 @@ const webFetchRenderer: ToolRenderer = {
 
   renderResult(_result: unknown, details: unknown, _context: ToolRenderContext): ToolResultDisplay {
     const d = details as WebFetchDetails | undefined;
-    const domain = d ? extractDomain(d.finalUrl) : '';
+    const domain = extractDomain(d?.finalUrl ?? String(_context.args['url'] ?? ''));
     const status = d ? `${d.statusCode}` : '';
     const size = d ? formatBytes(d.markdownSize || d.rawSize) : '';
     const cacheHit = d?.cacheHit ? ' cached' : '';

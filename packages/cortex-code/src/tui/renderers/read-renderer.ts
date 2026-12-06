@@ -27,9 +27,9 @@ const readRenderer: ToolRenderer = {
     };
   },
 
-  renderResult(_result: unknown, details: unknown, _context: ToolRenderContext): ToolResultDisplay {
+  renderResult(_result: unknown, details: unknown, context: ToolRenderContext): ToolResultDisplay {
     const d = details as ReadDetails | undefined;
-    const filePath = d?.filePath ?? '';
+    const filePath = d?.filePath ?? String(context.args['file_path'] ?? context.args['path'] ?? '');
     const shortPath = shortenPath(filePath);
     const linkedPath = fileLink(filePath, shortPath);
 

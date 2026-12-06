@@ -1,3 +1,5 @@
+import { buildToolDisplayArgs } from '../tui/tool-display-args.js';
+
 /**
  * Subset of the transcript API that message replay needs. Kept narrow so the
  * replay logic can be unit-tested against a simple fake.
@@ -18,6 +20,10 @@ interface ContentBlock {
 }
 
 interface HistoryMessage {
+  toolCallId?: string;
+  toolName?: string;
+  details?: unknown;
+  isError?: boolean;
   role: string;
   content: unknown;
 }
@@ -70,7 +76,10 @@ function extractToolResultText(content: unknown): string {
 export function replayHistoryToTranscript(
   history: unknown[],
   transcript: ReplayTranscript,
+  utterances: ReadonlySet<string> = new Set(),
+  loggedSpawns: ReadonlyMap<string, string> = new Map(),
 ): void {
+  const backgroundSpawns = new Map<string, string>();
   const pendingToolCalls = new Set<string>();
 
   for (const raw of history) {
@@ -78,14 +87,33 @@ export function replayHistoryToTranscript(
     if (!msg) continue;
 
     if (msg.role === 'user') {
+      const text = extractToolResultText(msg.content);
+      if (!utterances.has(text) && replayBackgroundResults(text, backgroundSpawns, loggedSpawns, transcript)) continue;
       replayUserMessage(msg.content, transcript, pendingToolCalls);
     } else if (msg.role === 'assistant') {
       replayAssistantMessage(msg.content, transcript, pendingToolCalls);
+    } else if (msg.role === 'toolResult' && typeof msg.toolCallId === 'string') {
+      const id = msg.toolCallId;
+      const output = extractToolResultText(msg.content);
+      if (msg.toolName === 'SubAgent') {
+        const task = /^Sub-agent spawned in background\. Task ID: (\S+)/.exec(output);
+        if (task?.[1]) {
+          backgroundSpawns.set(task[1], id);
+          pendingToolCalls.delete(id);
+          continue;
+        }
+      }
+      if (msg.isError) transcript.failToolCall(id, output || 'Tool error.', 0);
+      else transcript.completeToolCall(id, output, msg.details, 0);
+      pendingToolCalls.delete(id);
     }
   }
 
   // Tool calls with no matching result: session ended mid-tool. Render as
   // interrupted so the UI doesn't show them as still-running spinners.
+  for (const id of backgroundSpawns.values()) {
+    transcript.failToolCall(id, 'Interrupted before the sub-agent completed.', 0);
+  }
   for (const toolCallId of pendingToolCalls) {
     transcript.failToolCall(toolCallId, 'Interrupted before the tool completed.', 0);
   }
@@ -158,16 +186,34 @@ function replayAssistantMessage(
       }
       transcript.appendAssistantChunk(text);
       assistantText += text;
-    } else if (block['type'] === 'tool_use') {
+    } else if (block['type'] === 'tool_use' || block['type'] === 'toolCall') {
       flushAssistant();
       const id = typeof block['id'] === 'string' ? block['id'] : '';
       const name = typeof block['name'] === 'string' ? block['name'] : 'unknown';
-      const input = isRecord(block['input']) ? block['input'] : {};
+      const input = block['type'] === 'toolCall' ? block['arguments'] : block['input'];
       if (!id) continue;
-      transcript.startToolCall(id, name, input);
+      transcript.startToolCall(id, name, buildToolDisplayArgs(name, isRecord(input) ? input : {}));
       pendingToolCalls.add(id);
     }
   }
 
   flushAssistant();
+}
+
+/** Older model histories lack provenance. Require a matching recorded spawn as well as the delivery envelope. */
+function replayBackgroundResults(
+  text: string, spawns: Map<string, string>, loggedSpawns: ReadonlyMap<string, string>, transcript: ReplayTranscript,
+): boolean {
+  const envelopes = [...text.matchAll(/(?:^|\n\n---\n\n)\[Background sub-agent ([^\s\]]+) (completed|failed|timed out; partial output below)\] \(\d+ turns, \$[\d.]+, [\d.]+s\)\n\n/g)];
+  if (envelopes[0]?.index !== 0 || !envelopes.every(match => spawns.has(match[1]!) || loggedSpawns.has(match[1]!))) return false;
+  for (const [index, match] of envelopes.entries()) {
+    const task = match[1]!;
+    const id = spawns.get(task) ?? task;
+    if (!spawns.has(task)) transcript.startToolCall(id, 'SubAgent', { instructions: loggedSpawns.get(task), background: true });
+    spawns.delete(task);
+    const output = text.slice(match.index + match[0].length, envelopes[index + 1]?.index);
+    if (match[2] === 'completed') transcript.completeToolCall(id, output, { status: 'completed' }, 0);
+    else transcript.failToolCall(id, output || match[2]!, 0);
+  }
+  return true;
 }

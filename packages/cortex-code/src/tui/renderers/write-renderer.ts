@@ -41,7 +41,7 @@ const writeRenderer: ToolRenderer = {
 
   renderResult(result: unknown, details: unknown, context: ToolRenderContext): ToolResultDisplay {
     const d = details as WriteDetails | undefined;
-    const filePath = d?.filePath ?? '';
+    const filePath = d?.filePath ?? String(context.args['file_path'] ?? context.args['path'] ?? '');
     const shortPath = shortenPath(filePath);
 
     // A refused write (critical path, read-before-write, or stale-mtime) returns

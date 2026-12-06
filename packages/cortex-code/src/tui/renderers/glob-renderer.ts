@@ -29,13 +29,13 @@ const globRenderer: ToolRenderer = {
     const pattern = String(context.args['pattern'] ?? '');
     const searchPath = String(context.args['path'] ?? '');
     const shortPath = searchPath ? shortenPath(searchPath) : '';
-    const count = d?.totalCount ?? 0;
+    const count = d?.totalCount;
     const truncInfo = d?.truncated ? ' (truncated)' : '';
 
     return {
       headerText: sanitizeTerminalLine(`glob ${pattern}${shortPath ? ` in ${shortPath}` : ''}`),
       contentLines: [],
-      footerText: `${count} files${truncInfo}`,
+      footerText: count === undefined ? '' : `${count} files${truncInfo}`,
     };
   },
 };

@@ -84,7 +84,7 @@ const editRenderer: ToolRenderer = {
 
   renderResult(result: unknown, details: unknown, context: ToolRenderContext): ToolResultDisplay {
     const d = details as EditDetails | undefined;
-    const filePath = d?.filePath ?? '';
+    const filePath = d?.filePath ?? String(context.args['file_path'] ?? context.args['path'] ?? '');
 
     // Detect read-before-edit rejection: replacementCount 0 with no diff
     // means the edit was rejected, not applied. Show as a warning.

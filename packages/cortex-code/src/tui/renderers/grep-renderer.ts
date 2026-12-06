@@ -32,13 +32,13 @@ const grepRenderer: ToolRenderer = {
     const pattern = String(_context.args['pattern'] ?? '');
     const searchPath = String(_context.args['path'] ?? '');
     const shortPath = searchPath ? shortenPath(searchPath) : '';
-    const matchCount = d?.totalMatches ?? 0;
+    const matchCount = d?.totalMatches;
     const noMatches = matchCount === 0;
 
     return {
       headerText: sanitizeTerminalLine(`grep /${pattern}/${shortPath ? ` in ${shortPath}` : ''}`),
       contentLines: noMatches ? [chalk.hex(_context.theme.muted)('(no matches)')] : [],
-      footerText: noMatches ? '' : `${matchCount} matches`,
+      footerText: !matchCount ? '' : `${matchCount} matches`,
     };
   },
 };
