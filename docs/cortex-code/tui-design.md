@@ -317,29 +317,30 @@ The "(auto)" label in the top-level view indicates the utility model was auto-se
 
 The footer updates immediately to reflect the new primary model.
 
-## Context Window Selector
+## Context window selector
 
-`/context-window`. Opens an overlay with selectable context window thresholds based on the current model's maximum:
+`/context-window` opens a picker with the default budget and explicit budgets in 10% increments of the active model's capacity.
 
 ```
   ┌─────────────────────────────────────────┐
   │  Context Window Limit                   │
   │                                         │
+  │  ▸ Default ← current                    │
   │    20k   (10%)                          │
   │    40k   (20%)                          │
   │    60k   (30%)                          │
   │    80k   (40%)                          │
-  │  ▸ 100k  (50%)                          │
+  │    100k  (50%)                          │
   │    120k  (60%)                          │
   │    140k  (70%)                          │
   │    160k  (80%)                          │
   │    180k  (90%)                          │
-  │    200k  (100%) ← current              │
+  │    200k  (100%)                         │
   │                                         │
   └─────────────────────────────────────────┘
 ```
 
-Cortex supports artificial context window limiting. This overlay provides 10 threshold options at 10% increments of the active model's context window. The footer's token usage display updates to reflect the new limit.
+The default is the lesser of 500,000 tokens and model capacity. Select 100% to use the full window for this session, or select Default to restore the cap. The footer shows the effective budget.
 
 ## Error Recovery
 

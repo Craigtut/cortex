@@ -196,7 +196,7 @@ Loop configuration, routed for you:
 | `slots` | Optional ordered persistent context slots | both loops, identical content |
 | `workingTags.enabled` | Defaults to `false`; controls `<working>` response parsing guidance. Claude 5 models refuse it (working-tags.md) | both loops |
 | `budgetGuard.maxTurns` / `maxCost` | Per-prompt safety limits. Your values reach the reasoner only; the talker runs a facade-built guard with a hard turn cap and no cost cap of yours | reasoner, plus `duplex.maxTotalCost` as the session aggregate |
-| `contextWindowLimit` | Optional compaction budget below the model's real window | per loop: the same number on both, clamped separately against each loop's own model window |
+| `contextWindowLimit` | Compaction budget in tokens. Defaults to 500,000 before clamping | per loop, clamped separately against each loop's model capacity |
 | `disableTools` | Built-in tool names to exclude | reasoner and sub-agents |
 | `resolvePermission` | Optional permission gate for tool calls | facade broker in duplex, direct in passthrough |
 | `resolveNetworkAccess` | Optional network gate (sandbox) | facade broker, same pipeline |

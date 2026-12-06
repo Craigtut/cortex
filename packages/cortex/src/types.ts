@@ -531,7 +531,7 @@ export interface AgentLoopConfig {
    * Limit the effective context window for compaction calculations.
    * Positive integer, clamped to backend capacity without a minimum budget floor.
    * This is a compaction budget. Set OllamaModelConfig.contextWindowLimit to also cap server allocation.
-   * null or undefined = use the model's full context window.
+   * null or undefined uses the lesser of 500,000 tokens and model capacity.
    */
   contextWindowLimit?: number | null;
 

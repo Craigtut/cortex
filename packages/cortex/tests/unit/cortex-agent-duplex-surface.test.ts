@@ -255,10 +255,12 @@ describe('duplex contextWindowLimit routing', () => {
     expect(reasonerLoop.effectiveContextWindow).toBe(40_000);
     expect(talkerLoop.effectiveContextWindow).toBe(40_000);
 
+    facade.setContextWindowLimit(talkerLoop.modelContextWindow);
+    expect(talkerLoop.effectiveContextWindow).toBe(talkerLoop.modelContextWindow);
+
     facade.setContextWindowLimit(null);
-    // Back to the talker's own window: its auto-resolved model, not the reasoner's.
-    expect(talkerLoop.effectiveContextWindow).toBe(talkerLoop.getModel().contextWindow);
-    expect(reasonerLoop.effectiveContextWindow).toBe(testModel().contextWindow);
+    expect(talkerLoop.effectiveContextWindow).toBe(Math.min(500_000, talkerLoop.modelContextWindow));
+    expect(reasonerLoop.effectiveContextWindow).toBe(Math.min(500_000, reasonerLoop.modelContextWindow));
   });
 });
 

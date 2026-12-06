@@ -11,7 +11,7 @@ export interface CortexCodeConfig {
   defaultModel?: string;
   /** Default provider override. */
   defaultProvider?: string;
-  /** Artificial context window limit. */
+  /** Compaction budget in tokens. Defaults to the lesser of 500,000 and model capacity. */
   contextWindowLimit?: number | null;
   /** Max cost budget per agentic loop. */
   maxCost?: number;

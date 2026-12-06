@@ -9,7 +9,7 @@
 // Static catalog reads come from pi-ai's durable `providers/all` entrypoint.
 import { getBuiltinModel as getPiModel, getBuiltinModels as getPiModels } from '@earendil-works/pi-ai/providers/all';
 import type { CompactionManager, ObservationalMemory } from '../compaction/index.js';
-import { resolveContextBudget } from '../context-budget.js';
+import { resolveContextBudget, type ContextBudget } from '../context-budget.js';
 import { unwrapModel, wrapModel } from '../model-wrapper.js';
 import type { CortexModel } from '../model-wrapper.js';
 import { UTILITY_MODEL_OVERRIDES } from '../provider-registry.js';
@@ -85,6 +85,10 @@ export class ModelSettings {
 
   get contextWindowLimit(): number | null {
     return this.limit;
+  }
+
+  get contextBudget(): ContextBudget {
+    return resolveContextBudget(this.primaryModel.contextWindow, this.limit);
   }
 
   get cacheRetention(): CacheRetention | null {
@@ -220,7 +224,7 @@ export class ModelSettings {
    * and the user-configured limit.
    */
   private updateEffectiveContextWindow(compaction: CompactionTarget): void {
-    const budget = resolveContextBudget(this.primaryModel.contextWindow, this.limit);
+    const budget = this.contextBudget;
     // Hard overflow protection uses backend capacity. Proactive compaction uses
     // the loop budget. Neither value changes the provider's runtime allocation.
     compaction.setModelContextWindow(budget.capacity);

@@ -272,7 +272,7 @@ export function assembleLoop(params: {
     model: () => ({
       modelId: models.primary.modelId,
       provider: models.primary.provider,
-      contextWindow: models.contextWindowLimit ?? models.primary.contextWindow,
+      contextWindow: models.contextBudget.effective,
     }),
   });
   const completionPorts: ConstructorParameters<typeof DirectCompletions>[0] = {
@@ -423,10 +423,7 @@ export function assembleLoop(params: {
     ...(config.subAgentPools ? { pools: config.subAgentPools } : {}),
   });
   const skills = new SkillBinding({
-    contextWindow: () => parts?.compactionManager?.contextWindow ?? Math.min(
-      models.primary.contextWindow,
-      models.contextWindowLimit ?? models.primary.contextWindow,
-    ),
+    contextWindow: () => parts?.compactionManager.contextWindow ?? models.contextBudget.effective,
     refreshTools: () => host.refreshTools(),
     logger,
     sandbox: config.sandbox,
@@ -537,7 +534,7 @@ export function assembleLoop(params: {
     runner,
     errorHandlers,
     compaction: () => compactionManager,
-    contextWindow: () => models.primary.contextWindow,
+    contextWindow: () => compactionManager.contextWindow,
     slots: () => contextManager.slots.map((name) => ({ name, content: contextManager.getSlot(name) ?? '' })),
     ephemeral: () => contextManager.getEphemeral(),
     subAgents,

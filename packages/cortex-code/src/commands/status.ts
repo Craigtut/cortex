@@ -22,7 +22,7 @@ export const statusCommand: Command = {
 
     const agent = session.getAgent();
     const contextStatus = agent
-      ? `\nContext: requested ${agent.contextWindowLimit ?? 'model capacity'}, budget ${agent.effectiveContextWindow}, capacity ${agent.modelContextWindow} tokens`
+      ? `\nContext: requested ${agent.contextWindowLimit ?? 'default'}, budget ${agent.effectiveContextWindow}, capacity ${agent.modelContextWindow} tokens`
       : '';
     const runtime = agent ? getOllamaRuntimeInfo(agent.getModel()) : null;
     const runtimeStatus = runtime

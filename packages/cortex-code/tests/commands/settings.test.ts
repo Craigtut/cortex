@@ -60,6 +60,7 @@ describe('Model tab', () => {
       getUtilityModel: () => ({ modelId: 'small-1' }),
       isUtilityModelOverridden: () => false,
       contextWindowLimit: 100_000,
+      effectiveContextWindow: 100_000,
       modelContextWindow: 200_000,
     };
     const items = buildModelItems({
@@ -76,6 +77,23 @@ describe('Model tab', () => {
       ['contextWindow', '100k of 200k'],
     ]);
     for (const item of items) expect(item.values).toEqual([item.currentValue]);
+  });
+
+  it('shows the effective default budget on a large model', () => {
+    const agent = {
+      getUtilityModel: () => ({ modelId: 'small-1' }),
+      isUtilityModelOverridden: () => false,
+      contextWindowLimit: null,
+      effectiveContextWindow: 500_000,
+      modelContextWindow: 1_000_000,
+    };
+    const items = buildModelItems({
+      getAgent: () => agent as never,
+      getProvider: () => 'anthropic',
+      getModelId: () => 'big-1',
+      getEffectiveEffort: () => 'high',
+    });
+    expect(items.find(item => item.id === 'contextWindow')?.currentValue).toBe('500k of 1000k (default)');
   });
 });
 

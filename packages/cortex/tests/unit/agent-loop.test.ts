@@ -1651,6 +1651,26 @@ You have 12 emotions.`;
   // -----------------------------------------------------------------------
 
   describe('effective context window', () => {
+    it('applies the default cap, restores it after an override, and follows model changes', () => {
+      const model = makeModel({ provider: 'anthropic', contextWindow: 1_000_000 } as PiModel);
+      const agent = createTestAgentLoop(piAgent, { ...config, model });
+
+      expect(agent.contextWindowLimit).toBeNull();
+      expect(agent.effectiveContextWindow).toBe(500_000);
+      expect(agent.modelContextWindow).toBe(1_000_000);
+      expect(agent.getModel().contextWindow).toBe(1_000_000);
+
+      agent.setContextWindowLimit(1_000_000);
+      expect(agent.effectiveContextWindow).toBe(1_000_000);
+      agent.setContextWindowLimit(null);
+      expect(agent.effectiveContextWindow).toBe(500_000);
+
+      agent.setModel(makeModel({ provider: 'anthropic', contextWindow: 200_000 } as PiModel));
+      expect(agent.effectiveContextWindow).toBe(200_000);
+      agent.setModel(model);
+      expect(agent.effectiveContextWindow).toBe(500_000);
+    });
+
     function loggerStub() {
       return { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
     }

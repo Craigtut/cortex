@@ -12,21 +12,20 @@ export const contextWindowCommand: Command = {
     if (!agent || !app) return;
 
     const maxWindow = agent.modelContextWindow;
-    const currentLimit = agent.contextWindowLimit;
+    const currentValue = agent.contextWindowLimit === null ? 'default' : String(agent.effectiveContextWindow);
 
-    // Build 10% increment options
-    const items: SelectItem[] = [];
+    const items: SelectItem[] = [{ value: 'default', label: 'Default' }];
     for (let pct = 10; pct <= 100; pct += 10) {
       const tokens = Math.round((maxWindow * pct) / 100);
       const label = `${(tokens / 1000).toFixed(0)}k  (${pct}%)`;
-      const isCurrent = currentLimit !== null && Math.abs(tokens - currentLimit) < 1000;
-      items.push({
-        value: String(tokens),
-        label: isCurrent ? `${label} \u2190 current` : label,
-      });
+      items.push({ value: String(tokens), label });
     }
 
-    const list = new SelectList(items, 10, selectListTheme);
+    const currentIndex = items.findIndex(item => item.value === currentValue);
+    const current = items[currentIndex];
+    if (current) current.label += ' \u2190 current';
+    const list = new SelectList(items, items.length, selectListTheme);
+    if (current) list.setSelectedIndex(currentIndex);
     const overlayBox = new OverlayBox(list, 'Context Window Limit');
     const handle = app.tui.showOverlay(overlayBox, {
       anchor: 'center',
@@ -35,11 +34,10 @@ export const contextWindowCommand: Command = {
     });
 
     list.onSelect = (item) => {
-      const limit = parseInt(item.value, 10);
+      const limit = item.value === 'default' ? null : Number(item.value);
       agent.setContextWindowLimit(limit);
       handle.hide();
-      // The footer's token counter shows the new limit.
-      app.updateStatus({ contextTokenLimit: limit });
+      app.updateStatus({ contextTokenLimit: agent.effectiveContextWindow });
     };
 
     list.onCancel = () => {

@@ -264,7 +264,10 @@ const agent = new Agent({
 Cortex keeps backend capacity separate from each loop's compaction budget.
 `CortexModel.contextWindow` is the capacity that hard overflow protection uses.
 `contextWindowLimit` is an optional positive integer for proactive compaction.
-Its effective value is `min(limit, capacity)`, or capacity when no limit is set.
+The default budget is the lesser of 500,000 tokens and backend capacity. An
+explicit limit replaces the default cap and is clamped to backend capacity.
+Set the limit to the model's capacity to use the full window, or pass `null` to
+`setContextWindowLimit()` to return to the default.
 Explicit limits below 16K are honored across providers. `MINIMUM_CONTEXT_WINDOW`
 remains a legacy fallback for unknown capacity, not a floor on a known budget.
 A budget does not guarantee every request fits it: system instructions and an
@@ -283,6 +286,8 @@ loop configuration. The native provider sends the resolved allocation as
 `options.num_ctx` on every request, independently of the output-token limit.
 Cortex Code `/status` reports requested budget, effective budget, and backend
 capacity for every provider, plus allocation details for Ollama.
+Use `/context-window` to change the budget for the current session, or set
+`contextWindowLimit` in `config.json` to use an explicit budget on startup.
 
 Compaction's recent-history protection is capped at half the budget, and the
 observer batch minimum cannot exceed its utility model's capacity-based cap.

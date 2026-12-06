@@ -113,21 +113,19 @@ export interface LoopModelApi {
   getSessionId(): string | null;
 
   /**
-   * Set the context window size (from model metadata).
-   * If a contextWindowLimit is set, the effective value will be
-   * min(limit, contextWindow).
+   * Set the model's context capacity and recompute the effective window.
    */
   setContextWindow(contextWindow: number): void;
 
   /**
    * Set a user-configured limit on the context window.
-   * The effective context window becomes min(limit, model.contextWindow)
-   * without increasing explicit limits. This does not resize server allocation.
-   * Pass null to remove the limit and use the model's full context window.
+   * Positive token limits are clamped to model capacity. Pass the model's
+   * capacity to use its full window, or null to restore the 500,000-token default cap.
+   * Server allocation is managed separately.
    */
   setContextWindowLimit(limit: number | null): void;
 
-  /** Get the raw user-configured context window limit (null = no limit). */
+  /** Get the raw user-configured context window limit (null uses the default). */
   readonly contextWindowLimit: number | null;
 
   /** Get the effective context window after clamping the limit to backend capacity. */

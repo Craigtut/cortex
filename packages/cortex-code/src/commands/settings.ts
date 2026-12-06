@@ -157,8 +157,10 @@ export function buildModelItems(session: ModelSession): SettingItem[] {
     id, label, description, currentValue: value, values: [value],
   });
   const utility = agent?.getUtilityModel();
-  const limit = agent?.contextWindowLimit ?? null;
-  const max = agent?.modelContextWindow;
+  const contextWindow = agent
+    ? `${formatTokens(agent.effectiveContextWindow)} of ${formatTokens(agent.modelContextWindow)}`
+      + (agent.contextWindowLimit === null ? ' (default)' : '')
+    : 'default';
   return [
     row('provider', 'Provider', session.getProvider(), 'Switch provider and model. Opens the /provider picker.'),
     row('model', 'Model', session.getModelId(), 'Switch the primary model. Opens the /model picker.'),
@@ -172,7 +174,7 @@ export function buildModelItems(session: ModelSession): SettingItem[] {
     row(
       'contextWindow',
       'Context window',
-      limit !== null ? `${formatTokens(limit)} of ${formatTokens(max ?? limit)}` : max ? `full (${formatTokens(max)})` : 'full',
+      contextWindow,
       'Cap how much of the model\'s context window the session uses. Opens the /context-window picker.',
     ),
   ];

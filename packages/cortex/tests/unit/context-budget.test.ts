@@ -8,6 +8,10 @@ describe('provider-independent context budgets', () => {
     { capacity: 8192, limit: null, effective: 8192 },
     { capacity: 8192, limit: 32000, effective: 8192 },
     { capacity: 8192, limit: 4096, effective: 4096 },
+    { capacity: 500_000, limit: null, effective: 500_000 },
+    { capacity: 750_000, limit: null, effective: 500_000 },
+    { capacity: 1_000_000, limit: 1_000_000, effective: 1_000_000 },
+    { capacity: 1_000_000, limit: 2_000_000, effective: 1_000_000 },
   ])('keeps backend capacity separate from compaction policy: %j', ({ capacity, limit, effective }) => {
     expect(resolveContextBudget(capacity, limit)).toMatchObject({ capacity, effective });
   });
