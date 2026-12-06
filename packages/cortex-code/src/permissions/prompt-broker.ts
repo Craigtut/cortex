@@ -58,14 +58,12 @@ export class PermissionBroker {
   /** One prompt on screen at a time, tool and network asks alike. */
   private readonly promptLock = new PromptLock();
   private readonly cwd: string;
-  private readonly activity: PermissionBrokerDeps['activity'];
   private readonly sandbox: PermissionBrokerDeps['sandbox'];
   private readonly getApp: PermissionBrokerDeps['getApp'];
   private readonly getYoloMode: () => boolean;
 
-  constructor(deps: PermissionBrokerDeps) {
+  constructor(private readonly deps: PermissionBrokerDeps) {
     this.cwd = deps.cwd;
-    this.activity = deps.activity;
     this.sandbox = deps.sandbox;
     this.getApp = deps.getApp;
     this.getYoloMode = deps.getYoloMode;
@@ -195,7 +193,7 @@ export class PermissionBroker {
     context: ToolPermissionRequestContext | undefined,
   ): Promise<boolean | CortexToolPermissionResult> {
     const abortSignal = context?.signal;
-    const permission = this.activity.recordPermissionRequested(
+    const permission = this.deps.activity.recordPermissionRequested(
       toolName,
       toolArgs,
       context?.askId !== undefined ? { askId: context.askId } : undefined,
@@ -210,7 +208,7 @@ export class PermissionBroker {
     // resolved.
     const externalController = new AbortController();
     const fileDecision = watchDecisionFile(
-      this.activity.decisionPath(permission.id),
+      this.deps.activity.decisionPath(permission.id),
       externalController.signal,
     );
 
@@ -269,14 +267,14 @@ export class PermissionBroker {
       return result.decision === 'allow' ? true : { decision: 'block' };
     } catch (error) {
       permissionResolution = 'error';
-      void this.activity.recordError(error instanceof Error ? error : String(error));
+      void this.deps.activity.recordError(error instanceof Error ? error : String(error));
       throw error;
     } finally {
       if (abortSignal && onAbort) {
         abortSignal.removeEventListener('abort', onAbort);
       }
       externalController.abort();
-      await this.activity.recordPermissionResolved(permission.id, toolName, permissionResolution);
+      await this.deps.activity.recordPermissionResolved(permission.id, toolName, permissionResolution);
     }
   }
 
@@ -316,7 +314,7 @@ export class PermissionBroker {
     app: Pick<App, 'showNetworkPrompt'>,
     req: NetworkAccessRequest,
   ): Promise<NetworkPromptChoice> {
-    const permission = this.activity.recordPermissionRequested('NetworkAccess', {
+    const permission = this.deps.activity.recordPermissionRequested('NetworkAccess', {
       host: req.host,
       via: req.via,
       ...(req.url ? { url: req.url } : {}),
@@ -326,7 +324,7 @@ export class PermissionBroker {
 
     const externalController = new AbortController();
     const externalDecision = watchDecisionFile(
-      this.activity.decisionPath(permission.id),
+      this.deps.activity.decisionPath(permission.id),
       externalController.signal,
     );
 
@@ -336,11 +334,11 @@ export class PermissionBroker {
       return choice;
     } catch (error) {
       permissionResolution = 'error';
-      void this.activity.recordError(error instanceof Error ? error : String(error));
+      void this.deps.activity.recordError(error instanceof Error ? error : String(error));
       throw error;
     } finally {
       externalController.abort();
-      await this.activity.recordPermissionResolved(permission.id, 'NetworkAccess', permissionResolution);
+      await this.deps.activity.recordPermissionResolved(permission.id, 'NetworkAccess', permissionResolution);
     }
   }
 

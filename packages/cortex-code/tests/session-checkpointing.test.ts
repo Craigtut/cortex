@@ -193,3 +193,89 @@ describe('a resumed session keeps its artifact', () => {
       .toContain('rename the payments module');
   });
 });
+
+describe('interactive session switching', () => {
+  it('redirects checkpoints, transcript, activity and tool result files together', async () => {
+    const source = await createPassthroughSession(cwd);
+    const sourceId = source.internals.sessionId;
+    await source.internals.handleInput('source only');
+    const destination = await createPassthroughSession(cwd);
+    const destinationId = destination.internals.sessionId;
+    await destination.internals.handleInput('destination only');
+    await destination.internals.checkpoints.writeInitial();
+    // Capture the callback a running agent received before selecting another session.
+    const persist = source.internals.buildAgentConfig().persistResult!;
+    await source.session.resume(destinationId);
+    expect(source.internals.sessionId).toBe(destinationId);
+    expect(source.app.calls).toContain('clearTranscript');
+    expect(source.app.transcript['addUserMessage']).toHaveBeenLastCalledWith('destination only');
+    await source.internals.handleInput('continue destination');
+    await source.internals.checkpoints.writeInitial();
+    const savedFile = await persist('large output', { toolName: 'Read', category: 'non-reproducible', toolCallId: 'after-switch' });
+    expect(path.dirname(savedFile)).toBe(path.join(sessionDir(destinationId), 'tool-results'));
+
+    // Switching back drains all writes, including pending debounced saves.
+    await source.session.resume(sourceId);
+    const sourceState = JSON.stringify(readState(sourceId));
+    expect(sourceState).toContain('source only');
+    expect(sourceState).not.toContain('continue destination');
+    const destinationState = JSON.stringify(readState(destinationId));
+    expect(destinationState).toContain('continue destination');
+    expect(destinationState).not.toContain('source only');
+    function prompts(id: string) {
+      return fs.readFileSync(path.join(sessionDir(id), 'transcript.jsonl'), 'utf8').trim().split('\n')
+        .map(line => JSON.parse(line)).filter(record => record.type === 'user_message').map(record => record.payload.text);
+    }
+    expect(prompts(sourceId)).toEqual(['source only']);
+    expect(prompts(destinationId)).toEqual(['destination only', 'continue destination']);
+    const activity = JSON.parse(fs.readFileSync(path.join(sessionDir(destinationId), 'activity/state.json'), 'utf8'));
+    expect(activity).toMatchObject({ sessionId: destinationId, status: 'done' });
+    const events = fs.readFileSync(path.join(sessionDir(destinationId), 'activity/events.jsonl'), 'utf8')
+      .trimEnd().split('\n').map(line => JSON.parse(line));
+    expect(events.map(event => event.sequence)).toEqual(events.map((_, i) => i + 1));
+  });
+
+  it('keeps the active session and a damaged target intact, even when a stale v1 file exists', async () => {
+    const { session, internals, app } = await createPassthroughSession(cwd);
+    const id = internals.sessionId;
+    await internals.handleInput('keep this conversation');
+    const dir = sessionDir('damaged-target');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'state.json'), '{"version":');
+    fs.writeFileSync(path.join(dir, 'history.json'), '[]');
+    fs.writeFileSync(path.join(dir, 'meta.json'), JSON.stringify({
+      ...(await listSessions()).find(meta => meta.id === id), id: 'damaged-target',
+    }));
+    await session.resume('damaged-target');
+    expect(app.transcript['addNotification']).toHaveBeenLastCalledWith('Resume Failed', expect.stringContaining('state.json'));
+    expect(internals.sessionId).toBe(id);
+    expect(fs.readFileSync(path.join(dir, 'state.json'), 'utf8')).toBe('{"version":');
+    expect(fs.existsSync(path.join(dir, 'transcript.jsonl'))).toBe(false);
+    expect(JSON.stringify(session.getAgent()?.getConversationHistory())).toContain('keep this conversation');
+  });
+
+  it('rejects a failed --resume at startup before opening any files for writing', async () => {
+    const missing = 'missing-at-launch';
+    const { session } = await createPassthroughSession(cwd, { resumeSessionId: missing });
+    await expect(session.start()).rejects.toThrow('not found');
+    expect(fs.existsSync(sessionDir(missing))).toBe(false);
+    const dir = sessionDir('broken-at-launch');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'state.json'), 'invalid json');
+    const broken = await createPassthroughSession(cwd, { resumeSessionId: 'broken-at-launch' });
+    await expect(broken.session.start()).rejects.toThrow('state.json');
+    await broken.internals.checkpoints.writeInitial();
+    expect(fs.readdirSync(dir)).toEqual(['state.json']);
+    expect(fs.readFileSync(path.join(dir, 'state.json'), 'utf8')).toBe('invalid json');
+  });
+});
+
+it('replays the open session after /clear without appending a second copy of the turn', async () => {
+  const { session, internals, app } = await createPassthroughSession(cwd);
+  await internals.handleInput('bring this back');
+  await session.resume(internals.sessionId);
+  expect(app.calls).toContain('clearTranscript');
+  expect(app.transcript['addUserMessage']).toHaveBeenCalledTimes(2);
+  const journal = fs.readFileSync(path.join(sessionDir(internals.sessionId), 'transcript.jsonl'), 'utf8');
+  expect(journal.match(/"type":"user_message"/g)).toHaveLength(1);
+});

@@ -160,14 +160,19 @@ class ExecRun {
   private async setUp(): Promise<CortexAgent | null> {
     const { services, launch } = this;
     try {
-      await services.activity.initialize();
+      const loaded = launch.resumeSessionId === undefined ? null : await services.checkpoints.loadResumable(launch.resumeSessionId);
+      if (launch.resumeSessionId !== undefined && !loaded) {
+        this.sink.notice(`cortex exec: No saved session ${launch.resumeSessionId}.`);
+        return null;
+      }
+      await services.activity.initialize(loaded !== null);
       const { agent, hookHandlers } = await setUpAgent({
         agentMode: this.agentMode,
         model: launch.model,
         cwd: launch.cwd,
         mode: this.mode,
         config: launch.config,
-        sessionId: this.sessionId,
+        persistResult: services.files.persistResult,
         maxCostUsd: launch.args.maxCostUsd,
         initialUtilityModelId: launch.utilityModelId,
         isAutoApprove: () => launch.args.yolo,
@@ -184,12 +189,7 @@ class ExecRun {
       });
       this.hookHandlers = hookHandlers;
 
-      if (launch.resumeSessionId !== undefined) {
-        const loaded = await services.checkpoints.loadResumable(launch.resumeSessionId);
-        if (!loaded) {
-          this.sink.notice(`cortex exec: No saved session ${launch.resumeSessionId}.`);
-          return null;
-        }
+      if (loaded) {
         await agent.restore(loaded.artifact);
         services.checkpoints.adoptCreatedAt(loaded.meta.createdAt);
       }

@@ -151,11 +151,6 @@ async function main(): Promise<void> {
     uninstallSignalHandlers = installActivitySignalHandlers(session);
 
     await session.start();
-
-    // If resuming, restore conversation history
-    if (resumeSessionId) {
-      await session.resume(resumeSessionId);
-    }
   } catch (err) {
     uninstallSignalHandlers?.();
     await session?.recordFatalActivityError(err);

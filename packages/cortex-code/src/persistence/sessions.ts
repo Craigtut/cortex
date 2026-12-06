@@ -1,6 +1,7 @@
-import { readFile, writeFile, readdir, mkdir } from 'node:fs/promises';
+import { readFile, writeFile, readdir, mkdir, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
+import { z } from 'zod';
 import { createHash, randomUUID } from 'node:crypto';
 import type { CortexAgentStateV2, PersistResultFn, SessionUsage } from '@animus-labs/cortex';
 
@@ -87,7 +88,8 @@ function parseSessionMeta(v: unknown): SessionMeta | null {
 
   // Fields this build does not know (older builds wrote `compactionStrategy`)
   // are ignored, so their sessions still list and resume.
-  const usage = o['usage'] as SessionUsage | undefined;
+  const savedUsage = o['usage'];
+  if (savedUsage !== undefined && !usage.safeParse(savedUsage).success) return null;
 
   return {
     id: o['id'],
@@ -98,7 +100,7 @@ function parseSessionMeta(v: unknown): SessionMeta | null {
     createdAt: o['createdAt'],
     updatedAt: o['updatedAt'],
     contextTokenCount,
-    ...(usage ? { usage } : {}),
+    ...(savedUsage ? { usage: savedUsage as SessionUsage } : {}),
   };
 }
 
@@ -121,24 +123,28 @@ export async function saveSession(
   ]);
 }
 
+/** Only absence permits trying an older format. Parse and I/O errors preserve the save. */
+async function optionalJson(dir: string, filename: string): Promise<unknown | undefined> {
+  try {
+    return JSON.parse(await readFile(join(dir, filename), 'utf8'));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw new Error(`Cannot read ${filename}: ${error instanceof Error ? error.message : error}`);
+  }
+}
+
+async function readMeta(dir: string, sessionId: string): Promise<SessionMeta> {
+  const meta = parseSessionMeta(await optionalJson(dir, 'meta.json'));
+  if (!meta || meta.id !== sessionId) throw new Error('Missing or invalid session metadata.');
+  return meta;
+}
+
 export async function loadSession(sessionId: string): Promise<SavedSession | null> {
   const dir = join(SESSIONS_DIR, sessionId);
-  try {
-    const [historyRaw, metaRaw] = await Promise.all([
-      readFile(join(dir, 'history.json'), 'utf-8'),
-      readFile(join(dir, 'meta.json'), 'utf-8'),
-    ]);
-    const history: unknown = JSON.parse(historyRaw);
-    const meta: unknown = JSON.parse(metaRaw);
-
-    if (!Array.isArray(history)) return null;
-    const parsedMeta = parseSessionMeta(meta);
-    if (!parsedMeta) return null;
-
-    return { history, meta: parsedMeta };
-  } catch {
-    return null;
-  }
+  const messages = await optionalJson(dir, 'history.json');
+  if (messages === undefined) return null;
+  if (!Array.isArray(messages) || !history.safeParse(messages).success) throw new Error('Invalid session history.json.');
+  return { history: messages, meta: await readMeta(dir, sessionId) };
 }
 
 /**
@@ -160,42 +166,50 @@ export async function saveSessionState(
 ): Promise<void> {
   const dir = join(SESSIONS_DIR, sessionId);
   await mkdir(dir, { recursive: true });
-  await Promise.all([
-    writeFile(join(dir, STATE_FILE), JSON.stringify(sanitizeStateForSave(state))),
-    writeFile(join(dir, 'meta.json'), JSON.stringify(meta, null, 2)),
-  ]);
+  await replaceFile(join(dir, STATE_FILE), JSON.stringify(sanitizeStateForSave(state)));
+  await replaceFile(join(dir, 'meta.json'), JSON.stringify(meta, null, 2));
 }
 
-/**
- * Read a composite artifact. Returns null when this session predates the
- * composite format (or the file is unreadable), so the caller can fall back
- * to the v1 pair rather than losing the session.
- */
-export async function loadSessionState(sessionId: string): Promise<SavedSessionState | null> {
-  const dir = join(SESSIONS_DIR, sessionId);
+async function replaceFile(path: string, contents: string): Promise<void> {
+  const temporary = `${path}.${randomUUID()}.tmp`;
   try {
-    const [stateRaw, metaRaw] = await Promise.all([
-      readFile(join(dir, STATE_FILE), 'utf-8'),
-      readFile(join(dir, 'meta.json'), 'utf-8'),
-    ]);
-    const state: unknown = JSON.parse(stateRaw);
-    const meta = parseSessionMeta(JSON.parse(metaRaw));
-    if (!meta || !isCompositeState(state)) return null;
-    return { meta, state };
-  } catch {
-    return null;
+    await writeFile(temporary, contents, { mode: 0o600 });
+    await rename(temporary, path);
+  } finally {
+    await rm(temporary, { force: true });
   }
 }
 
-function isCompositeState(v: unknown): v is CortexAgentStateV2 {
-  if (typeof v !== 'object' || v === null) return false;
-  const o = v as Record<string, unknown>;
-  return (
-    o['version'] === 2 &&
-    Array.isArray(o['log']) &&
-    Array.isArray(o['talkerHistory']) &&
-    Array.isArray(o['reasonerHistory'])
-  );
+export async function loadSessionState(sessionId: string): Promise<SavedSessionState | null> {
+  const dir = join(SESSIONS_DIR, sessionId);
+  const state = await optionalJson(dir, STATE_FILE);
+  if (state === undefined) return null;
+  if (!isCompositeState(state)) throw new Error('Invalid or unsupported session state.json.');
+  return { state, meta: await readMeta(dir, sessionId) };
+}
+
+const tokens = z.object({ input: z.number(), output: z.number(), cacheRead: z.number(), cacheWrite: z.number() });
+const usage = z.object({
+  totalCost: z.number(), totalTurns: z.number(), tokens,
+  utility: z.record(z.string(), z.object({ calls: z.number(), cost: z.number(), tokens })).optional(),
+});
+const history = z.array(z.object({ role: z.string() }));
+const memory = z.object({
+  observations: z.string(), bufferedChunks: z.array(z.object({ observations: z.string() })).optional(),
+});
+const checkpoint = z.object({
+  version: z.literal(2),
+  log: z.array(z.object({ seq: z.number(), type: z.string(), content: z.string() })),
+  talkerHistory: history, reasonerHistory: history,
+  talkerMemory: memory.nullable(), reasonerMemory: memory.nullable(),
+  usage: z.object({
+    total: usage,
+    perLoop: z.object({ talker: usage.nullable(), reasoner: usage, lookups: usage.optional() }),
+  }),
+});
+
+function isCompositeState(value: unknown): value is CortexAgentStateV2 {
+  return checkpoint.safeParse(value).success;
 }
 
 export async function saveObservationalState(
@@ -210,12 +224,10 @@ export async function saveObservationalState(
 export async function loadObservationalState(
   sessionId: string,
 ): Promise<unknown | null> {
-  try {
-    const raw = await readFile(join(SESSIONS_DIR, sessionId, 'observations.json'), 'utf-8');
-    return JSON.parse(raw) as unknown;
-  } catch {
-    return null;
-  }
+  const saved = await optionalJson(join(SESSIONS_DIR, sessionId), 'observations.json');
+  if (saved == null) return null;
+  if (!memory.safeParse(saved).success) throw new Error('Invalid session observations.json.');
+  return saved;
 }
 
 /**
@@ -304,13 +316,16 @@ export function createDebouncedStateSaver(
   let pendingState: CortexAgentStateV2 | null = null;
   let pendingMeta: SessionMeta | null = null;
 
+  let writing = Promise.resolve();
   const doSave = async (): Promise<void> => {
-    if (!pendingState || !pendingMeta) return;
+    if (!pendingState || !pendingMeta) return writing;
     const state = pendingState;
     const meta = pendingMeta;
     pendingState = null;
     pendingMeta = null;
-    await saveSessionState(sessionId, state, meta);
+    const next = writing.then(() => saveSessionState(sessionId, state, meta));
+    writing = next.catch(() => {});
+    await next;
   };
 
   return {

@@ -55,19 +55,15 @@ export class TurnRunner {
   private readonly getAgent: TurnRunnerDeps['getAgent'];
   private readonly getApp: TurnRunnerDeps['getApp'];
   private readonly getTitleManager: TurnRunnerDeps['getTitleManager'];
-  private readonly activity: TurnRunnerDeps['activity'];
-  private readonly transcriptWriter: TurnRunnerDeps['transcriptWriter'];
   private readonly retry: TurnRunnerDeps['retry'];
   private readonly status: TurnRunnerDeps['status'];
   private readonly work: TurnRunnerDeps['work'];
   private readonly applyPreTurnHooks: TurnRunnerDeps['applyPreTurnHooks'];
 
-  constructor(deps: TurnRunnerDeps) {
+  constructor(private readonly deps: TurnRunnerDeps) {
     this.getAgent = deps.getAgent;
     this.getApp = deps.getApp;
     this.getTitleManager = deps.getTitleManager;
-    this.activity = deps.activity;
-    this.transcriptWriter = deps.transcriptWriter;
     this.retry = deps.retry;
     this.status = deps.status;
     this.work = deps.work;
@@ -91,9 +87,9 @@ export class TurnRunner {
     // steered into a loop that is not listening for it.
     if (this.work.promptInFlight || !agent.conversationIdle) {
       log.info('Steering agent with user message', { text: text.slice(0, 100) });
-      void this.activity.recordWorking();
+      void this.deps.activity.recordWorking();
       app?.transcript.addUserMessage(text);
-      this.transcriptWriter.addUserMessage(text);
+      this.deps.transcriptWriter.addUserMessage(text);
       this.getTitleManager()?.recordUserPrompt(text);
       agent.steer(text);
       return { kind: 'steered' };
@@ -106,7 +102,7 @@ export class TurnRunner {
 
     // Add user message to transcript
     app?.transcript.addUserMessage(text);
-    this.transcriptWriter.addUserMessage(text);
+    this.deps.transcriptWriter.addUserMessage(text);
     this.getTitleManager()?.recordUserPrompt(text);
 
     // Update ephemeral context
@@ -115,7 +111,7 @@ export class TurnRunner {
     // Show spinner
     app?.showStatusSpinner(randomThinkingLabel());
     this.work.beginPrompt();
-    await this.activity.recordWorking();
+    await this.deps.activity.recordWorking();
 
     // Run pre_turn hooks: outside processes can inject context the agent
     // should see before this turn (e.g. inter-agent message notifications).
@@ -129,7 +125,7 @@ export class TurnRunner {
       return { kind: 'completed' };
     } catch (err) {
       log.error('Prompt error', { error: err instanceof Error ? err.message : String(err) });
-      void this.activity.recordError(err instanceof Error ? err : String(err));
+      void this.deps.activity.recordError(err instanceof Error ? err : String(err));
       // Classified errors are already surfaced by the onError handler, which
       // both emits and lets the error re-throw here. Only handle throws it did
       // NOT show: stream interruptions and truly-unexpected errors. Shutdown

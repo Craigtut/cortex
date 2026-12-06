@@ -10,18 +10,18 @@
  */
 
 import type { CortexAgent, CortexAgentConfig, ProviderManager, SandboxRung, ThinkingLevel } from '@animus-labs/cortex';
-import { FileSessionActivityReporter } from '../activity/session-activity.js';
+import type { FileSessionActivityReporter } from '../activity/session-activity.js';
 import type { CortexCodeConfig } from '../config/config.js';
 import type { CredentialStore } from '../config/credentials.js';
 import { FreezeDiagnostics } from '../diagnostics/freeze.js';
 import { applyPreTurnHooks } from '../hooks/pre-turn.js';
 import type { HookEvent, HookHandler } from '../hooks/types.js';
-import { log } from '../logger.js';
+import { SessionFiles } from '../persistence/session-files.js';
 import type { Mode } from '../modes/types.js';
 import { PermissionBroker } from '../permissions/prompt-broker.js';
 import { workspaceSettingsPath } from '../permissions/rules.js';
-import { SessionCheckpoints } from '../persistence/session-checkpoints.js';
-import { TranscriptWriter } from '../persistence/transcript-writer.js';
+import type { SessionCheckpoints } from '../persistence/session-checkpoints.js';
+import type { TranscriptWriter } from '../persistence/transcript-writer.js';
 import { AuthResolver } from '../providers/api-key-resolver.js';
 import type { TitleManager } from '../terminal/title-manager.js';
 import type { App } from '../tui/app.js';
@@ -61,6 +61,7 @@ export interface SessionServicesOptions {
 }
 
 export interface SessionServices {
+  files: SessionFiles;
   freezeDiagnostics: FreezeDiagnostics;
   activity: FileSessionActivityReporter;
   /**
@@ -86,25 +87,6 @@ export function createSessionServices(options: SessionServicesOptions): SessionS
   const settingsPath = workspaceSettingsPath(cwd);
 
   const freezeDiagnostics = new FreezeDiagnostics(options.config.diagnostics?.freeze);
-  const activity = new FileSessionActivityReporter(options.sessionId, cwd, {
-    onWriteError: (error) => {
-      log.warn('Session activity write failed', {
-        error: error instanceof Error ? error.message : String(error),
-      });
-    },
-  });
-  const transcriptWriter = new TranscriptWriter(options.sessionId, cwd, {
-    cliVersion: options.cliVersion,
-    provider: options.provider,
-    model: options.modelId,
-    resume: options.isResume,
-    onWriteError: (error) => {
-      log.warn('Session transcript write failed', {
-        error: error instanceof Error ? error.message : String(error),
-      });
-    },
-  });
-
   const routing = new LoopRouting(options.agentMode);
   const models = new ModelSelection({
     provider: options.provider,
@@ -128,14 +110,6 @@ export function createSessionServices(options: SessionServicesOptions): SessionS
     onRungChanged: async () => { await status?.refreshEnvironment(); },
     rungOverride: options.sandboxRungOverride,
   });
-  const permissions = new PermissionBroker({
-    cwd,
-    settingsPath,
-    activity,
-    sandbox,
-    getApp,
-    getYoloMode: options.getYoloMode,
-  });
   status = new SessionStatusView({
     cwd,
     modeName: options.mode.name,
@@ -147,7 +121,10 @@ export function createSessionServices(options: SessionServicesOptions): SessionS
     getApp,
   });
   const statusView = status;
-  const checkpoints = new SessionCheckpoints({
+  const files = new SessionFiles({
+    cwd,
+    cliVersion: options.cliVersion,
+    isResume: options.isResume,
     sessionId: options.sessionId,
     agentMode: options.agentMode,
     getAgent,
@@ -158,6 +135,14 @@ export function createSessionServices(options: SessionServicesOptions): SessionS
       cwd,
       contextTokenCount: statusView.displayedContextTokens(),
     }),
+  });
+  const permissions = new PermissionBroker({
+    cwd,
+    settingsPath,
+    get activity() { return files.activity; },
+    sandbox,
+    getApp,
+    getYoloMode: options.getYoloMode,
   });
   const work = new WorkTracker({
     getAgent,
@@ -170,29 +155,30 @@ export function createSessionServices(options: SessionServicesOptions): SessionS
     getAgent,
     getApp,
     getTitleManager: options.getTitleManager,
-    activity,
-    transcriptWriter,
+    get activity() { return files.activity; },
+    get transcriptWriter() { return files.transcriptWriter; },
     retry,
     status: statusView,
     work,
     applyPreTurnHooks: (text) => applyPreTurnHooks(
       options.getHookHandlers()?.pre_turn ?? [],
-      { sessionId: options.sessionId, cwd },
+      { sessionId: files.sessionId, cwd },
       text,
     ),
   });
 
   return {
     freezeDiagnostics,
-    activity,
-    transcriptWriter,
+    get activity() { return files.activity; },
+    get transcriptWriter() { return files.transcriptWriter; },
     routing,
     models,
     auth,
     sandbox,
     permissions,
     status: statusView,
-    checkpoints,
+    files,
+    get checkpoints() { return files.checkpoints; },
     work,
     trust,
     retry,

@@ -85,6 +85,7 @@ export function createFakeApp(): FakeApp {
     refreshCommands: record('refreshCommands'),
     start: record('start'),
     stop: record('stop'),
+    clearTranscript: record('clearTranscript'),
     terminal: { setTitle: vi.fn() },
     tui: { showOverlay: vi.fn() },
   };

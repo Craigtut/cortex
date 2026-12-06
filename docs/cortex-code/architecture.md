@@ -136,7 +136,7 @@ Collaborators are built in the constructor and read the agent and the TUI throug
 
 The session controller lives inside Cortex Code, not in a separate package. Cortex itself is the shared abstraction; it provides the consumer-agnostic hooks (`getApiKey`, `transformContext`, `getConversationHistory`, etc.) and each consumer wires them to its own world. A hypothetical web consumer would need entirely different orchestration (HTTP transport, multi-user sessions, server-side auth).
 
-**Session resume** uses a create-fresh-and-hydrate pattern: start a new agent, then hand the saved composite state to the facade's all-or-nothing `restore()`. `restore()` refuses while a loop is running, so a `/resume` typed mid-turn fails loudly instead of splicing history out from under it.
+**Session resume** restores the saved model state before the editor accepts input. Interactive `/resume` loads the selected session, saves the current session, and switches checkpoints, transcript, activity, hooks, and tool-result storage together. Selecting another session during active work leaves the current session open.
 
 ### Session Activity Surface
 
@@ -435,23 +435,22 @@ The schema uses named server entries with command, args, and env fields.
 
 **MCP lifecycle**: all configured MCP servers are started on session initialization. Cortex handles the full lifecycle internally: subprocess spawning (stdio transport), tool discovery, automatic reconnection (3 retries), and cleanup on shutdown. Cortex Code reads the MCP config files, iterates entries, and calls `cortexAgent.connectMcpServer(serverName, config)` for each.
 
-### Session Persistence
+### Session persistence
 
-Sessions are stored at `~/.cortex/sessions/<session-id>/`:
-- `history.json`: Conversation history from `getConversationHistory()`
-- `meta.json`: Mode, model, timestamps, token counts
+Cortex Code stores each session under `~/.cortex/sessions/<session-id>/`.
 
-**Auto-save strategy:**
+| File | Purpose |
+|------|---------|
+| `state.json` | Composite checkpoint for model context, including both loop histories, memory, the session log, and usage |
+| `meta.json` | Session identity, working directory, model, timestamps, and usage for the picker |
+| `transcript.jsonl` | Ordered history of submitted messages, assistant replies, tool calls and results, and sub-agent events |
+| `transcript-blobs/` | Large text and arguments referenced by the transcript |
 
-| Trigger | What is saved | Why |
-|---------|---------------|-----|
-| `onLoopComplete` event | Full session (history + meta) | Primary checkpoint after each complete agent loop |
-| Graceful shutdown (first Ctrl+C, `/exit`, SIGTERM) | Full session | Preserve work before exit |
-| `turn_end` event | Full session | Crash resilience: if the process dies mid-loop, the last completed turn is preserved |
+A new session gets an initial checkpoint. Settled state changes trigger debounced saves. Passthrough also checkpoints at parent turn boundaries. Graceful shutdown flushes the latest available snapshot. Each checkpoint file is replaced by rename.
 
-Auto-save writes are debounced (500ms) to avoid excessive I/O during rapid tool execution loops. The `turn_end` save is important because a single agent loop can run for minutes (many tool calls); without it, a crash mid-loop loses all progress since the last `onLoopComplete`.
+Interactive and headless resume load the composite checkpoint. Sessions predating that format load from `history.json` and optional `observations.json`. An unreadable or invalid checkpoint stops the restore.
 
-The `/resume` command lists available sessions and lets the user pick one to resume. Resuming creates a fresh agent instance and hydrates it with the saved history.
+Interactive replay reads the durable transcript, including turns removed from model context by compaction. Older transcripts can recover child-tool attribution from the activity log. For copies created by older versions of `/resume`, Cortex Code can display the original transcript when both saved loop histories match the inherited history. Otherwise it displays the retained checkpoint history followed by the copy's own transcript.
 
 ### Model Tiers
 

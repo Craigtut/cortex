@@ -1,4 +1,5 @@
 import { appendFile, mkdir, open, readFile, rename, rm, stat, unlink } from 'node:fs/promises';
+import { readActivityCursor } from './activity-cursor.js';
 import { randomUUID } from 'node:crypto';
 import { dirname, join, basename } from 'node:path';
 import { homedir } from 'node:os';
@@ -389,7 +390,12 @@ export class FileSessionActivityReporter {
     return join(this.controlDir, `${permissionId}.json`);
   }
 
-  initialize(): Promise<void> {
+  async initialize(resume = false): Promise<void> {
+    if (resume) {
+      const cursor = await readActivityCursor(this.activityDir);
+      this.sequence = cursor.sequence;
+      this.turnCounter = cursor.turn;
+    }
     const timestamp = this.timestamp();
     return this.commit([
       {

@@ -23,7 +23,6 @@ import {
   loadObservationalState,
   loadSession,
   loadSessionState,
-  saveSessionState,
   type SessionMeta,
 } from './sessions.js';
 
@@ -51,6 +50,12 @@ export interface SessionCheckpointsDeps {
   agentMode: NonNullable<CortexAgentConfig['mode']>;
   getAgent: () => CheckpointAgent | null;
   describe: () => SessionDescription;
+  awaitingRestore?: boolean;
+}
+
+export interface ResumableSession {
+  artifact: CortexAgentStateV1 | CortexAgentStateV2;
+  meta: SessionMeta;
 }
 
 export class SessionCheckpoints {
@@ -68,6 +73,7 @@ export class SessionCheckpoints {
    * is still busy at exit is saved slightly stale rather than not at all.
    */
   private lastCompositeState: CortexAgentStateV2 | null = null;
+  private awaitingRestore: boolean;
   private createdAt = Date.now();
   private readonly sessionId: string;
   private readonly agentMode: SessionCheckpointsDeps['agentMode'];
@@ -77,6 +83,7 @@ export class SessionCheckpoints {
   constructor(deps: SessionCheckpointsDeps) {
     this.sessionId = deps.sessionId;
     this.agentMode = deps.agentMode;
+    this.awaitingRestore = deps.awaitingRestore ?? false;
     this.getAgent = deps.getAgent;
     this.describe = deps.describe;
     this.saver = createDebouncedStateSaver(deps.sessionId, 150);
@@ -85,6 +92,7 @@ export class SessionCheckpoints {
   /** A resumed session keeps the creation time of the one it continues. */
   adoptCreatedAt(createdAt: number): void {
     this.createdAt = createdAt;
+    this.awaitingRestore = false;
   }
 
   /** Write any debounced save now. */
@@ -94,10 +102,12 @@ export class SessionCheckpoints {
 
   /** The exit save. Best-effort: shutdown must not fail on it. */
   async saveFinal(agent: CheckpointAgent): Promise<void> {
+    if (this.awaitingRestore) return;
     try {
       const state = await this.finalState(agent);
       if (state) {
-        await saveSessionState(this.sessionId, state, this.buildMeta());
+        this.saver.save(state, this.buildMeta());
+        await this.saver.flush();
       }
     } catch {
       // Best-effort save during shutdown
@@ -118,23 +128,26 @@ export class SessionCheckpoints {
    * consistent composite rather than a placeholder, and it gives
    * {@link crashCheckpoint} the talker side it needs as a base.
    *
-   * Callers must not invoke this on a resumed session before `resume()` has
-   * read the file: `start()` runs first, and an unconditional write there
-   * would overwrite the very session the user asked to resume with an empty
-   * agent.
    */
   async writeInitial(): Promise<void> {
-    const agent = this.getAgent();
-    if (!agent) return;
     try {
-      const state = await agent.getState();
-      this.lastCompositeState = state;
-      await saveSessionState(this.sessionId, state, this.buildMeta());
+      await this.writeCurrent();
     } catch (err) {
       log.warn('Initial session checkpoint failed', {
         error: err instanceof Error ? err.message : String(err),
       });
     }
+  }
+
+  /** Save before replacing the live agent state. A failed write must stop the switch. */
+  async writeCurrent(): Promise<CortexAgentStateV2 | null> {
+    const agent = this.getAgent();
+    if (!agent || this.awaitingRestore) return null;
+    const state = await agent.getState();
+    this.lastCompositeState = state;
+    this.saver.save(state, this.buildMeta());
+    await this.saver.flush();
+    return state;
   }
 
   /**
@@ -213,6 +226,7 @@ export class SessionCheckpoints {
    * back.
    */
   record(state: CortexAgentStateV2): void {
+    if (this.awaitingRestore) return;
     this.lastCompositeState = state;
     try {
       this.saver.save(state, this.buildMeta());
@@ -236,23 +250,14 @@ export class SessionCheckpoints {
   }
 
 
-  /**
-   * Load a saved session as something `restore()` accepts, plus the history
-   * the transcript should replay. The replayed half is the DIALOGUE, which
-   * under duplex is the talker's transcript, not the reasoner's work log.
-   */
-  async loadResumable(sessionId: string): Promise<{
-    artifact: CortexAgentStateV1 | CortexAgentStateV2;
-    meta: SessionMeta;
-    dialogue: unknown[];
-  } | null> {
+  /** Load either checkpoint format for the facade. The transcript has its own reader. */
+  async loadResumable(sessionId: string): Promise<ResumableSession | null> {
     const composite = await loadSessionState(sessionId);
     if (composite) {
       const { state } = composite;
       return {
         artifact: state,
         meta: composite.meta,
-        dialogue: state.talkerHistory.length > 0 ? state.talkerHistory : state.reasonerHistory,
       };
     }
 
@@ -273,7 +278,6 @@ export class SessionCheckpoints {
         ...(saved.meta.usage ? { usage: saved.meta.usage } : {}),
       },
       meta: saved.meta,
-      dialogue: saved.history,
     };
   }
 

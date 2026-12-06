@@ -30,13 +30,15 @@ import {
   ProviderManager,
   type CortexModel,
   type CortexAgentConfig,
+  type CortexAgentStateV2,
   type ResolutionNote,
   type SandboxPolicy,
   type SandboxRung,
   type SandboxStatus,
   type ThinkingLevel,
 } from '@animus-labs/cortex';
-import type { FileSessionActivityReporter } from './activity/session-activity.js';
+import type { ResumableSession } from './persistence/session-checkpoints.js';
+import type { SessionFiles } from './persistence/session-files.js';
 import { getCommand, registerBuiltinCommands } from './commands/index.js';
 import { resolveAgentMode, type CortexCodeConfig } from './config/config.js';
 import { resolveDisplaySettings, type DisplayMode } from './config/display-settings.js';
@@ -51,9 +53,7 @@ import { log } from './logger.js';
 import { McpReloadScheduler } from './mcp/reload-scheduler.js';
 import type { Mode } from './modes/types.js';
 import type { PermissionBroker } from './permissions/prompt-broker.js';
-import type { SessionCheckpoints } from './persistence/session-checkpoints.js';
 import { generateSessionId } from './persistence/sessions.js';
-import type { TranscriptWriter } from './persistence/transcript-writer.js';
 import type { AuthResolver } from './providers/api-key-resolver.js';
 import { agentConfigFor, setUpAgent, type AgentSetupDeps } from './session/agent-setup.js';
 import { wireAgentEvents } from './session/agent-events.js';
@@ -127,14 +127,19 @@ export class Session {
   private yoloMode: boolean;
   private readonly initialUtilityModelId: string | undefined;
   private readonly updateInfo: UpdateInfo | null;
-  private readonly sessionId: string;
+  private readonly files: SessionFiles;
+  private get sessionId() { return this.files.sessionId; }
+  private get activity() { return this.files.activity; }
+  private get transcriptWriter() { return this.files.transcriptWriter; }
+  private get checkpoints() { return this.files.checkpoints; }
+  private resumePending: Promise<void> | null = null;
+  private shuttingDown = false;
+  private activeInputs = 0;
+  private sessionAttached: boolean;
   /** True when this session was launched to resume a saved one. */
   private readonly isResume: boolean;
 
   private readonly freezeDiagnostics: FreezeDiagnostics;
-  private readonly activity: FileSessionActivityReporter;
-  /** Durable append-only conversation log (see SessionServices). */
-  private readonly transcriptWriter: TranscriptWriter;
 
   private readonly routing: LoopRouting;
   private readonly models: ModelSelection;
@@ -142,7 +147,6 @@ export class Session {
   private readonly sandbox: SessionSandbox;
   private readonly permissions: PermissionBroker;
   private readonly status: SessionStatusView;
-  private readonly checkpoints: SessionCheckpoints;
   private readonly work: WorkTracker;
   private readonly commands = new CancellableCommands();
   private readonly trust: ProjectTrustGates;
@@ -167,9 +171,10 @@ export class Session {
     this.yoloMode = options.yoloMode;
     this.initialUtilityModelId = options.initialUtilityModelId;
     this.updateInfo = options.updateInfo ?? null;
-    this.sessionId = options.resumeSessionId ?? generateSessionId();
+    const sessionId = options.resumeSessionId ?? generateSessionId();
     this.isResume = options.resumeSessionId !== undefined;
 
+    this.sessionAttached = !this.isResume;
     const getAgent = () => this.agent;
     const getApp = () => this.app;
 
@@ -201,7 +206,7 @@ export class Session {
       providerManager: options.providerManager,
       credentialStore: options.credentialStore,
       cwd: options.cwd,
-      sessionId: this.sessionId,
+      sessionId,
       isResume: this.isResume,
       cliVersion: PKG_VERSION,
       getAgent,
@@ -212,15 +217,13 @@ export class Session {
       onWorkSettled: () => this.applyWorkSettledUi(),
     });
     this.freezeDiagnostics = services.freezeDiagnostics;
-    this.activity = services.activity;
-    this.transcriptWriter = services.transcriptWriter;
+    this.files = services.files;
     this.routing = services.routing;
     this.models = services.models;
     this.auth = services.auth;
     this.sandbox = services.sandbox;
     this.permissions = services.permissions;
     this.status = services.status;
-    this.checkpoints = services.checkpoints;
     this.work = services.work;
     this.trust = services.trust;
     this.retry = services.retry;
@@ -235,7 +238,7 @@ export class Session {
     });
     this.updatePrompt = new UpdatePrompt({
       getApp,
-      activity: this.activity,
+      get activity() { return services.files.activity; },
       flushTranscript: () => this.transcriptWriter.flush(),
     });
   }
@@ -243,7 +246,8 @@ export class Session {
   /** Start the session: start the TUI, assemble the agent, open the input loop. */
   async start(): Promise<void> {
     log.info('Session starting', { provider: this.models.provider, model: this.models.modelId, cwd: this.cwd });
-    await this.activity.initialize();
+    const saved = this.isResume ? await this.readSession(this.sessionId) : null;
+    await this.activity.initialize(this.isResume);
 
     // Register commands
     registerBuiltinCommands();
@@ -300,11 +304,9 @@ export class Session {
     // Recommend (never apply) /sandbox off when already inside a container.
     void this.sandbox.surfaceContainerRecommendation();
 
-    // Put the session on disk before it can do any work. Everything after
-    // this point can crash without the session becoming unlistable. A
-    // resumed session already has an artifact and resume() has not read it
-    // yet, so it checkpoints itself once the restore lands instead.
-    if (!this.isResume) await this.checkpoints.writeInitial();
+    // Bind and restore the requested session before the editor accepts input.
+    if (saved) await this.restoreSaved(this.sessionId, saved);
+    else await this.checkpoints.writeInitial();
 
     // Start TUI event loop
     this.app.start();
@@ -348,6 +350,17 @@ export class Session {
 
   /** Handle user input: a slash command, or a turn for the agent. */
   private async handleInput(text: string): Promise<void> {
+    if (this.resumePending) await this.resumePending;
+    if (this.shuttingDown || !this.sessionAttached) return;
+    this.activeInputs++;
+    try {
+      await this.dispatchInput(text);
+    } finally {
+      this.activeInputs--;
+    }
+  }
+
+  private async dispatchInput(text: string): Promise<void> {
     // Check for slash commands
     if (text.startsWith('/')) {
       const parts = text.slice(1).split(/\s+/);
@@ -396,6 +409,7 @@ export class Session {
   /** Wire the agent's events to the TUI, then to the durable records. */
   private wireEvents(): void {
     if (!this.agent || !this.app) return;
+    const files = this.files;
     wireAgentEvents(this.agent, this.app, {
       routing: this.routing,
       stream: this.stream,
@@ -404,7 +418,7 @@ export class Session {
       work: this.work,
       status: this.status,
       turns: this.turns,
-      activity: this.activity,
+      get activity() { return files.activity; },
       freezeDiagnostics: this.freezeDiagnostics,
       credentials: this.credentialHealth,
     });
@@ -412,9 +426,9 @@ export class Session {
     // before the crash checkpoint that records it.
     wireSessionRecords(this.agent, {
       routing: this.routing,
-      checkpoints: this.checkpoints,
-      activity: this.activity,
-      transcriptWriter: this.transcriptWriter,
+      get checkpoints() { return files.checkpoints; },
+      get activity() { return files.activity; },
+      get transcriptWriter() { return files.transcriptWriter; },
     });
   }
 
@@ -436,53 +450,83 @@ export class Session {
    * turn fails loudly instead of splicing history out from under it.
    */
   async resume(sessionId: string): Promise<void> {
-    if (!this.agent) return;
-
-    const loaded = await this.checkpoints.loadResumable(sessionId);
-    if (!loaded) {
-      this.app?.transcript.addNotification('Resume Failed', `Session ${sessionId} not found.`);
-      // There was nothing under this id, so the session start() skipped a
-      // checkpoint for is effectively a fresh one. Give it the artifact it
-      // would have had, or it stays invisible to listSessions().
-      await this.checkpoints.writeInitial();
-      return;
-    }
-
+    if (!this.agent || this.shuttingDown || this.resumePending) return;
+    this.resumePending = this.switchSession(sessionId).catch((error: unknown) => {
+      this.app?.transcript.addNotification('Resume Failed', error instanceof Error ? error.message : String(error));
+    });
     try {
-      // Awaited: restore() reports its guards as a rejection, so an
-      // unawaited call would leave a /resume typed during a turn escaping
-      // this catch as an unhandled rejection.
-      await this.agent.restore(loaded.artifact);
-    } catch (err) {
-      log.warn('Resume restore rejected', {
-        sessionId,
-        error: err instanceof Error ? err.message : String(err),
-      });
-      this.app?.transcript.addNotification(
-        'Resume Failed',
-        err instanceof Error ? err.message : String(err),
-      );
+      await this.resumePending;
+    } finally {
+      this.resumePending = null;
+    }
+  }
+
+  private async readSession(sessionId: string) {
+    const loaded = await this.checkpoints.loadResumable(sessionId);
+    if (!loaded) throw new Error(`Session ${sessionId} not found.`);
+    return loaded;
+  }
+
+  private async switchSession(sessionId: string): Promise<void> {
+    if (this.activeInputs > 0 || (this.agent && !this.agent.workSettled)) {
+      throw new Error('Wait for the current work to finish before resuming a session.');
+    }
+    if (this.sessionAttached && sessionId === this.sessionId) {
+      await this.checkpoints.writeCurrent();
+      await this.transcriptWriter.flush();
+      const current = await this.readSession(sessionId);
+      this.app?.clearTranscript();
+      await this.replaySaved(current);
       return;
     }
-    this.checkpoints.adoptCreatedAt(loaded.meta.createdAt);
-    this.status.refreshObservationalMemory();
+    const loaded = await this.readSession(sessionId);
+    const previous = this.sessionAttached ? await this.checkpoints.writeCurrent() : null;
+    await this.transcriptWriter.flush();
+    await this.restoreSaved(sessionId, loaded, previous);
+  }
 
-    // Replay message history into the transcript so the user sees the
-    // previous conversation. Cortex already has the history in context; this
-    // is purely visual rehydration.
-    if (this.app) {
-      const { replayHistoryToTranscript } = await import('./utils/replay-history.js');
-      this.app.transcript.addNotification(
-        'Session Resumed',
-        `Replaying ${loaded.dialogue.length} messages from previous session.`,
-      );
-      replayHistoryToTranscript(loaded.dialogue, this.app.transcript);
+  private async restoreSaved(
+    sessionId: string,
+    loaded: ResumableSession,
+    previous: CortexAgentStateV2 | null = null,
+  ): Promise<void> {
+    if (!this.agent) return;
+    const switching = this.sessionId !== sessionId;
+    const previousActivity = this.activity;
+    try {
+      await this.agent.restore(loaded.artifact);
+    } catch (error) {
+      // A legacy payload can fail inside a loop's hydration after it replaced history.
+      if (previous && this.agent.workSettled) await this.agent.restore(previous);
+      throw error;
     }
+    if (switching) this.files.select(sessionId);
+    this.checkpoints.adoptCreatedAt(loaded.meta.createdAt);
+    this.sessionAttached = true;
+    if (switching) {
+      await previousActivity.recordDone({ code: 0, signal: null, reason: 'session_switched' });
+      await this.activity.initialize(true);
+      await this.transcriptWriter.initialize({ gitBranch: await readGitBranch(this.cwd) });
+      this.resetTitle();
+      this.retry.clearFailure();
+      this.app?.clearTranscript();
+    }
+    this.status.refreshObservationalMemory();
     this.status.refreshContextUsage();
-    // Re-baseline: start() checkpointed an empty agent, so without this the
-    // crash checkpoint's base would still be that empty snapshot and would
-    // blank the restored talker side on the first turn.
+    await this.replaySaved(loaded);
     await this.checkpoints.writeInitial();
+    if (switching) await this.activity.recordAwaitingInput();
+  }
+
+  private async replaySaved(loaded: ResumableSession): Promise<void> {
+    if (!this.app) return;
+    const { replaySavedTranscript } = await import('./persistence/transcript-replay.js');
+    this.app.transcript.addNotification('Session Resumed', 'Restored the previous conversation.');
+    try {
+      await replaySavedTranscript(loaded.meta, loaded.artifact, this.app.transcript);
+    } catch (error) {
+      this.app.transcript.addNotification('Transcript replay incomplete', error instanceof Error ? error.message : String(error));
+    }
   }
 
   /**
@@ -518,6 +562,8 @@ export class Session {
 
   /** Graceful shutdown: save, destroy agent, stop TUI. */
   async shutdown(): Promise<void> {
+    this.shuttingDown = true;
+    await this.resumePending?.catch(() => {});
     // Stop the retry countdown timer so it cannot fire after teardown.
     this.retry.stopTicker();
 
@@ -558,6 +604,7 @@ export class Session {
   }
 
   async recordFatalActivityError(error: unknown): Promise<void> {
+    if (!this.sessionAttached) return;
     await this.activity.recordError(error instanceof Error ? error : String(error), true);
     await this.activity.flush();
   }
@@ -579,7 +626,7 @@ export class Session {
       cwd: this.cwd,
       mode: this.mode,
       config: this.config,
-      sessionId: this.sessionId,
+      persistResult: this.files.persistResult,
       initialUtilityModelId: this.initialUtilityModelId,
       isAutoApprove: () => this.yoloMode,
       sandbox: this.sandbox,

@@ -12,7 +12,6 @@ import type {
 } from '@animus-labs/cortex';
 import type { CortexCodeConfig } from '../config/config.js';
 import type { Mode } from '../modes/types.js';
-import { createToolResultPersistor } from '../persistence/sessions.js';
 import { log } from '../logger.js';
 
 export interface AgentConfigInput {
@@ -25,7 +24,7 @@ export interface AgentConfigInput {
   cwd: string;
   mode: Mode;
   config: CortexCodeConfig;
-  sessionId: string;
+  persistResult: NonNullable<CortexAgentConfig['persistResult']>;
   sandbox: SandboxOptions | undefined;
   /**
    * A cost ceiling for this run, in USD, across every loop, sub-agent and
@@ -69,7 +68,7 @@ export function buildAgentConfig(input: AgentConfigInput): CortexAgentConfig {
     getAuth: input.getAuth,
     ...costCeiling(input),
     contextWindowLimit: input.config.contextWindowLimit ?? null,
-    persistResult: createToolResultPersistor(input.sessionId),
+    persistResult: input.persistResult,
     logger: log,
     ...(diagnostics ? { diagnostics } : {}),
   };
