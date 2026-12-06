@@ -332,7 +332,12 @@ describe('runObserver', () => {
     const callArgs = mockComplete.mock.calls[0]![0];
     expect(callArgs).toHaveProperty('systemPrompt');
     expect(callArgs).toHaveProperty('messages');
-    expect(callArgs.systemPrompt).toContain('plain bullet list');
+    expect(callArgs.systemPrompt).toContain('source date headers');
+    expect(callArgs.systemPrompt).toContain('time of the source message');
+    expect(callArgs.systemPrompt).toContain('Message N');
+    for (const marker of ['🔴', '🟡', '🟢', '✅']) {
+      expect(callArgs.systemPrompt).toContain(marker);
+    }
 
     expect(result.observations).toContain('Test observation');
     expect(result.currentTask).toContain('Writing tests');
