@@ -1,6 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { Client } from '@modelcontextprotocol/client';
-import { DEFAULT_MCP_STDIO_MAX_MESSAGE_BYTES, McpAuthorizationRequiredError, McpClientManager } from '../../src/mcp-client.js';
+import {
+  DEFAULT_MCP_STDIO_MAX_MESSAGE_BYTES,
+  MCP_SERVER_INSTRUCTIONS_MAX_CHARS,
+  McpAuthorizationRequiredError,
+  McpClientManager,
+} from '../../src/mcp-client.js';
 import { cortexPackageVersion } from '../../src/package-version.js';
 import type { McpStdioConfig, McpHttpConfig } from '../../src/types.js';
 
@@ -53,11 +58,13 @@ const {
   mockClientClose,
   mockClientConnect,
   mockGetProtocolEra,
+  mockGetInstructions,
   MockStdioClass,
   MockHttpClass,
   getClientOnclose,
   setClientOnclose,
 } = vi.hoisted(() => {
+  const mockGetInstructions = vi.fn();
   const mockListTools = vi.fn();
   const mockCallTool = vi.fn();
   const mockClientClose = vi.fn();
@@ -102,6 +109,7 @@ const {
     mockClientClose,
     mockClientConnect,
     mockGetProtocolEra,
+    mockGetInstructions,
     MockStdioClass,
     MockHttpClass,
     getClientOnclose: () => _clientOnclose,
@@ -116,6 +124,7 @@ vi.mock('@modelcontextprotocol/client', () => ({
     listTools: mockListTools,
     callTool: mockCallTool,
     getProtocolEra: mockGetProtocolEra,
+    getInstructions: mockGetInstructions,
     getNegotiatedProtocolVersion: () => (mockGetProtocolEra() === 'modern' ? '2026-07-28' : '2025-11-25'),
     getDiscoverResult: () => (mockGetProtocolEra() === 'modern' ? { supportedVersions: ['2026-07-28'] } : undefined),
     get onclose() { return getClientOnclose(); },
@@ -157,6 +166,7 @@ describe('McpClientManager', () => {
     mockClientConnect.mockResolvedValue(undefined);
     mockClientClose.mockResolvedValue(undefined);
     mockGetProtocolEra.mockReturnValue('legacy');
+    mockGetInstructions.mockReturnValue(undefined);
 
     manager = new McpClientManager();
     manager.addSubprocessSpawnedListener((pid) => spawnedPids.push(pid));
@@ -956,6 +966,36 @@ describe('McpClientManager', () => {
       } finally {
         vi.useRealTimers();
       }
+    });
+  });
+
+  describe('server instructions', () => {
+    it('keeps each connected server\'s trimmed guidance, in connection order', async () => {
+      mockGetInstructions.mockReturnValueOnce('  Search first.  ').mockReturnValueOnce('').mockReturnValueOnce('Use GraphQL.');
+      await manager.connect('linear', { transport: 'stdio', command: 'node' });
+      await manager.connect('quiet', { transport: 'stdio', command: 'node' });
+      await manager.connect('github', { transport: 'stdio', command: 'node' });
+      expect(manager.getServerInstructions()).toEqual([
+        { serverName: 'linear', instructions: 'Search first.' },
+        { serverName: 'github', instructions: 'Use GraphQL.' },
+      ]);
+    });
+
+    it('caps long guidance with a visible marker', async () => {
+      mockGetInstructions.mockReturnValueOnce('x'.repeat(10_000));
+      await manager.connect('verbose', { transport: 'stdio', command: 'node' });
+      const [entry] = manager.getServerInstructions();
+      expect(entry!.instructions).toHaveLength(MCP_SERVER_INSTRUCTIONS_MAX_CHARS);
+      expect(entry!.instructions.endsWith('[instructions truncated]')).toBe(true);
+    });
+
+    it('omits a server configured with serverInstructions: false, and disconnected servers', async () => {
+      mockGetInstructions.mockReturnValue('Guidance.');
+      await manager.connect('off', { transport: 'stdio', command: 'node', serverInstructions: false });
+      await manager.connect('on', { transport: 'stdio', command: 'node' });
+      expect(manager.getServerInstructions().map((e) => e.serverName)).toEqual(['on']);
+      await manager.disconnect('on');
+      expect(manager.getServerInstructions()).toEqual([]);
     });
   });
 

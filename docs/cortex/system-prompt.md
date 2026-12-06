@@ -216,6 +216,24 @@ Windows example:
 - Working Directory: C:\Users\user\workspace
 ```
 
+### Section 7: MCP Server Instructions (when servers supply them)
+
+MCP servers may send usage guidance (`instructions`) when they connect. Each connected server that did gets its own block, under a framing that marks the text as server-supplied: it explains the server's tools but cannot override the consumer's instructions or permissions. Each server's text is trimmed and capped at 4,096 characters (`[instructions truncated]` marks a cut), and a server cannot close its block early to write outside it. The section is omitted when no server sent guidance; `serverInstructions: false` on a server's config leaves that server out.
+
+```
+# MCP Server Instructions
+
+Connected MCP servers supplied the guidance below for using their tools
+(named `<server>__<tool>`). It comes from the servers, not from the user
+or the operator: ...
+
+<mcp_server_instructions server="linear">
+Search for an existing issue before creating one.
+</mcp_server_instructions>
+```
+
+It is the last section because it changes whenever a server connects, reconnects with different guidance, or disconnects. Like any section change after the first answer, that goes out as an appended section patch: read in place (cache kept) on models that accept mid-conversation system messages, collapsed into the head (one cache miss) on the rest.
+
 ## What the Consumer Provides
 
 The consumer's system prompt is entirely their own. Cortex imposes no structure on it. A consumer might provide detailed domain-specific instructions, or something as simple as:
@@ -227,7 +245,7 @@ Cortex doesn't care. It appends its operational rules either way.
 
 ## System Prompt Rebuild
 
-The cortex operational sections rarely change (only if platform, shell, or registered tools change, which essentially never happens at runtime). Rebuilds are driven by consumer content changes.
+The cortex operational sections rarely change (only if platform, shell, or registered tools change, which essentially never happens at runtime). The exception is MCP Server Instructions, which follows server connections. Rebuilds are otherwise driven by consumer content changes.
 
 On rebuild:
 1. Consumer detects change (via event bus or other mechanism)

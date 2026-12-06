@@ -56,6 +56,7 @@ export type {
   McpToolCallProgress,
   McpProtocolMode,
   McpProtocolOptions,
+  McpServerOptions,
   McpHttpAuth,
   McpBearerAuth,
   McpClientCredentialsAuth,

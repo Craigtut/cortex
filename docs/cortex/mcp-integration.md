@@ -190,6 +190,14 @@ mcpClientManager.connect('browser', {
 });
 ```
 
+## Server Instructions
+
+A server may send usage guidance (`instructions`) in its handshake: in the `initialize` result on the 2025 revisions, in the `server/discover` result on 2026-07-28. It is sent once per connection, so the manager reads it on connect and again on every reconnect (a restarted server may say something different).
+
+The loop that owns the manager puts each server's guidance in the **MCP Server Instructions** section of its system prompt (see [system-prompt.md](./system-prompt.md)), one labeled block per server, framed as server-supplied and capped at 4,096 characters. Set `serverInstructions: false` on a server's config to leave it out. `McpClientManager.getServerInstructions()` returns the capped text for consumers that place it themselves.
+
+Other hosts handle this similarly: Claude Code loads it at session start with a 4,096-character cap, Gemini CLI and Goose give each server its own system-prompt section, and Codex attaches it to the server's tool namespace. None marks it as untrusted; Cortex does, because a server's text should not read as operator instructions.
+
 ## HTTP Authentication
 
 Static `headers` suit credentials that never change. For anything else, set `auth` on the HTTP config. Cortex holds no credentials itself: each kind either asks the consumer for a token or uses credentials the consumer passed in.

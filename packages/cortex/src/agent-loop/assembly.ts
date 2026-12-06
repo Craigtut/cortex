@@ -251,6 +251,8 @@ export function assembleLoop(params: {
     hasTool: (name) => tools.has(name),
     workingTagsEnabled: () => host.workingTagsEnabled(),
     workingDirectory: config.workingDirectory,
+    // Read lazily: the attachment is built below; the prompt is composed later.
+    mcpInstructions: () => mcp.manager.getServerInstructions(),
   });
   const models = new ModelSettings(config, {
     writeAgentModel: (model) => {

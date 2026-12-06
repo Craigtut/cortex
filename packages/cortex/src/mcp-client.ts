@@ -81,6 +81,8 @@ interface McpConnection {
    * Dropped after a failed reconnect so the next attempt probes afresh.
    */
   prior?: PriorDiscovery;
+  /** The server's usage guidance from the handshake, capped; undefined when none. */
+  instructions?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -95,6 +97,20 @@ const MAX_RECONNECT_ATTEMPTS = 3;
  * result can reach. Overridable per server via `maxMessageBytes`.
  */
 export const DEFAULT_MCP_STDIO_MAX_MESSAGE_BYTES = 64 * 1024 * 1024;
+
+/** Longest server `instructions` text kept for the system prompt. */
+export const MCP_SERVER_INSTRUCTIONS_MAX_CHARS = 4_096;
+
+const INSTRUCTIONS_TRUNCATION_MARKER = '\n[instructions truncated]';
+
+/** The server's instructions, trimmed and capped; undefined when empty. */
+function cappedInstructions(client: Client): string | undefined {
+  const text = client.getInstructions()?.trim();
+  if (!text) return undefined;
+  if (text.length <= MCP_SERVER_INSTRUCTIONS_MAX_CHARS) return text;
+  return text.slice(0, MCP_SERVER_INSTRUCTIONS_MAX_CHARS - INSTRUCTIONS_TRUNCATION_MARKER.length)
+    + INSTRUCTIONS_TRUNCATION_MARKER;
+}
 
 /** Default wait for the `server/discover` probe of a probing protocol mode. */
 export const DEFAULT_MCP_PROTOCOL_PROBE_TIMEOUT_MS = 5_000;
@@ -256,6 +272,7 @@ function transportConfigsEqual(a: McpTransportConfig, b: McpTransportConfig): bo
   if (a.transport !== b.transport) return false;
   if ((a.protocol ?? 'legacy') !== (b.protocol ?? 'legacy')) return false;
   if (a.protocolProbeTimeoutMs !== b.protocolProbeTimeoutMs) return false;
+  if ((a.serverInstructions ?? true) !== (b.serverInstructions ?? true)) return false;
   if (a.transport === 'stdio' && b.transport === 'stdio') {
     if (a.command !== b.command) return false;
     if (a.cwd !== b.cwd) return false;
@@ -494,6 +511,8 @@ export class McpClientManager {
     };
     const prior = priorDiscovery(client, config);
     if (prior) connection.prior = prior;
+    const instructions = cappedInstructions(client);
+    if (instructions) connection.instructions = instructions;
 
     // Reconnect on unexpected disconnect. On the client, not the transport:
     // the SDK owns transport.onclose (installed during connect) and uses it to
@@ -613,6 +632,21 @@ export class McpClientManager {
       }
     }
     return allTools;
+  }
+
+  /**
+   * Usage guidance from connected servers, in connection order, for the
+   * system prompt. Each entry is trimmed and capped at
+   * {@link MCP_SERVER_INSTRUCTIONS_MAX_CHARS}. Servers configured with
+   * `serverInstructions: false`, and servers that sent none, are omitted.
+   */
+  getServerInstructions(): Array<{ serverName: string; instructions: string }> {
+    const result: Array<{ serverName: string; instructions: string }> = [];
+    for (const conn of this.connections.values()) {
+      if (!conn.connected || !conn.instructions || conn.config.serverInstructions === false) continue;
+      result.push({ serverName: conn.serverName, instructions: conn.instructions });
+    }
+    return result;
   }
 
   /**
@@ -1103,6 +1137,10 @@ export class McpClientManager {
       existing.tools = tools;
       existing.connected = true;
       existing.pid = pid;
+      // A restarted server may send different guidance.
+      const instructions = cappedInstructions(client);
+      if (instructions) existing.instructions = instructions;
+      else delete existing.instructions;
       // Keep reconnectAttempts as-is (reset only on fresh connect)
 
       this.logger.info('[MCP] reconnected', { serverName, toolCount: tools.length });

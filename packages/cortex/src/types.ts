@@ -1303,8 +1303,18 @@ export interface McpProtocolOptions {
 /**
  * Stdio transport: spawn a subprocess and communicate via stdin/stdout.
  */
-export interface McpStdioConfig extends McpProtocolOptions {
+export interface McpStdioConfig extends McpServerOptions {
   transport: 'stdio';
+/** Settings shared by both transports. */
+export interface McpServerOptions extends McpProtocolOptions {
+  /**
+   * Whether the server's `instructions` (usage guidance it sends when it
+   * connects) go into the loop's system prompt, in a per-server block
+   * framed as server-supplied and capped at 4,096 characters. Default true.
+   */
+  serverInstructions?: boolean;
+}
+
   /** The executable to run (e.g., 'node', '/path/to/tsx'). */
   command: string;
   /** Command line arguments. */
@@ -1332,7 +1342,7 @@ export interface McpStdioConfig extends McpProtocolOptions {
 /**
  * HTTP transport: connect to an already-running MCP server via Streamable HTTP.
  */
-export interface McpHttpConfig extends McpProtocolOptions {
+export interface McpHttpConfig extends McpServerOptions {
   transport: 'http';
   /** The URL of the MCP server endpoint. */
   url: string;

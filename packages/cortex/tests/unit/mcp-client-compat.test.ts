@@ -8,8 +8,12 @@
 
 import { afterEach, describe, expect, it } from 'vitest';
 import { fileURLToPath } from 'node:url';
+import { AgentLoop } from '../../src/agent-loop.js';
+import type { PiAgent, PiModel } from '../../src/agent-loop.js';
+import { MCP_INSTRUCTIONS_SECTION } from '../../src/agent-loop/system-prompt.js';
 import { McpAuthorizationRequiredError, McpClientManager } from '../../src/mcp-client.js';
-import type { McpStdioConfig } from '../../src/types.js';
+import { wrapModel } from '../../src/model-wrapper.js';
+import type { AgentLoopConfig, McpStdioConfig } from '../../src/types.js';
 import { startHttpMcpServer, type TestHttpServer } from '../helpers/mcp-servers/http-server.js';
 
 const LEGACY_SERVER = fileURLToPath(new URL('../helpers/mcp-servers/legacy-server.mjs', import.meta.url));
@@ -17,6 +21,26 @@ const MODERN_SERVER = fileURLToPath(new URL('../helpers/mcp-servers/modern-serve
 
 function stdio(script: string, extra: Partial<McpStdioConfig> = {}): McpStdioConfig {
   return { transport: 'stdio', command: process.execPath, args: [script], ...extra };
+}
+
+/** A loop over a stub pi agent: enough to compose its system prompt. */
+function createLoop(): AgentLoop {
+  const agent = {
+    state: { messages: [], systemPrompt: '', tools: [] },
+    subscribe() { return () => {}; },
+    async prompt() { return { content: 'ok' }; },
+    abort() {},
+    async waitForIdle() {},
+    reset() {},
+    steer() {},
+  } as unknown as PiAgent;
+  const Ctor = AgentLoop as unknown as new (agent: PiAgent, config: AgentLoopConfig, tools: unknown[], options: object) => AgentLoop;
+  return new Ctor(agent, {
+    model: wrapModel({ provider: 'anthropic', name: 'claude-sonnet-4-20250514' } as PiModel, 'anthropic', 'claude-sonnet-4-20250514'),
+    workingDirectory: process.cwd(),
+    initialBasePrompt: 'Test prompt',
+    slots: [],
+  }, [], { enableSubAgentTool: false, enableLoadSkillTool: false });
 }
 
 function textOf(result: unknown): string {
@@ -107,6 +131,31 @@ describe('McpClientManager against real servers', () => {
       await manager.connect('modern', stdio(MODERN_SERVER));
       expect(manager.getConnectionStates()[0]?.protocolEra).toBe('legacy');
       expect(textOf(await tool(manager, 'modern__echo').execute({ text: 'hi' }))).toBe('echo:hi');
+    });
+  });
+
+  describe('server instructions', () => {
+    it('reads guidance from both protocol eras', async () => {
+      const manager = createManager();
+      await manager.connect('legacy', stdio(LEGACY_SERVER));
+      await manager.connect('modern', stdio(MODERN_SERVER, { protocol: 'auto' }));
+      expect(manager.getServerInstructions()).toEqual([
+        { serverName: 'legacy', instructions: 'Legacy fixture instructions.' },
+        { serverName: 'modern', instructions: 'Modern fixture instructions.' },
+      ]);
+    });
+
+    it('reaches the loop\'s system prompt and leaves it on disconnect', async () => {
+      const loop = createLoop();
+      try {
+        await loop.connectMcpServer('legacy', stdio(LEGACY_SERVER));
+        const section = loop.getSystemPromptSections().find((s) => s.name === MCP_INSTRUCTIONS_SECTION);
+        expect(section?.content).toContain('<mcp_server_instructions server="legacy">\nLegacy fixture instructions.');
+        await loop.disconnectMcpServer('legacy');
+        expect(loop.getSystemPromptSections().map((s) => s.name)).not.toContain(MCP_INSTRUCTIONS_SECTION);
+      } finally {
+        await loop.destroy();
+      }
     });
   });
 
