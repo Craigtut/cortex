@@ -34,6 +34,7 @@ export type ActivityErrorCategory =
   | 'rate_limit'
   | 'authentication'
   | 'billing'
+  | 'refusal'
   | 'network'
   | 'context_overflow'
   | 'cancelled'
@@ -257,6 +258,7 @@ export function normalizeActivityErrorCategory(
   switch (category) {
     case 'authentication':
     case 'billing':
+    case 'refusal':
     case 'rate_limit':
     case 'context_overflow':
     case 'network':

@@ -149,6 +149,15 @@ export function wireAgentEvents(agent: CortexAgent, app: AgentEventApp, ports: A
           action: 'add credits with your provider, or switch with /model',
         });
         break;
+      case 'refusal':
+        // The provider's explanation (a policy notice, often with a link)
+        // is the useful part; retrying the same request cannot help.
+        ports.retry.clearFor(origin.loopPath);
+        app.transcript.addNotification('Request declined', providerSentence(error.originalMessage ?? ''), {
+          severity: 'error',
+          action: 'rephrase the request, or switch with /model',
+        });
+        break;
       case 'context_overflow':
         ports.retry.clearFor(origin.loopPath);
         app.transcript.addNotification('Context limit reached', '', {

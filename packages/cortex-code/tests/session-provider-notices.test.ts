@@ -1,8 +1,8 @@
 /**
- * A billing error renders as an "Out of credits" notice carrying the
- * provider's own sentence, not as the generic error box with the raw JSON
- * body. Billing is fatal in Cortex: nothing retries it, so the notice is the
- * only thing the user sees.
+ * Provider errors that retrying cannot fix (billing, refusals) render as a
+ * notice carrying the provider's own sentence, not as the generic error box
+ * with the raw JSON body. Both are fatal in Cortex: nothing retries them, so
+ * the notice is the only thing the user sees.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import * as fs from 'node:fs';
@@ -63,6 +63,24 @@ describe('billing errors', () => {
       { severity: 'error', action: 'add credits with your provider, or switch with /model' },
     ]]);
     // Billing is fatal: nothing was retried.
+    expect(reasonerPi.promptCalls).toHaveLength(1);
+  });
+});
+
+describe('refusals', () => {
+  it("show a request-declined notice with the provider's explanation", async () => {
+    const { app, agent, reasonerPi } = await createPassthroughSession(cwd);
+    const explanation = 'Cyber safeguards flagged this message. If this is legitimate security work, you can apply for the Cyber Verification Program.';
+    failRunsWith(reasonerPi, explanation);
+
+    await agent.prompt('hi').catch(() => undefined);
+
+    expect(app.transcript['addNotification']!.mock.calls).toEqual([[
+      'Request declined',
+      explanation,
+      { severity: 'error', action: 'rephrase the request, or switch with /model' },
+    ]]);
+    // A refusal is fatal: the same request was not sent again.
     expect(reasonerPi.promptCalls).toHaveLength(1);
   });
 });

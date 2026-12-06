@@ -116,6 +116,10 @@ describe('normalizeActivityErrorCategory', () => {
   it('reports a billing error as billing, not other', () => {
     expect(normalizeActivityErrorCategory('billing')).toBe('billing');
   });
+
+  it('reports a provider refusal as refusal, not other', () => {
+    expect(normalizeActivityErrorCategory('refusal')).toBe('refusal');
+  });
 });
 
 describe('FileSessionActivityReporter', () => {
