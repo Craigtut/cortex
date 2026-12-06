@@ -224,6 +224,7 @@ For write/create commands, extract target file paths and validate:
 - Target must not be a critical system path. Descendants are also blocked for non-broad critical roots such as `/etc`, `/boot`, `/sbin`, `/System`, `/proc`, and `/sys`.
 - Target must resolve inside the configured working directory, except for `/dev/null`.
 - Output redirection targets such as `>`, `>>`, `2>`, `&>`, and `>|` are treated as write targets.
+- A leading home reference (`~`, `$HOME`, `${HOME}`, and `$env:USERPROFILE` on Windows) is expanded before the target is resolved, so `~/.zshrc` is judged as the startup file. Tilde forms that can't be resolved (`~other`, `~-`) are refused as outside the working directory. Other variables in a target are not resolved.
 - Compound commands with `cd` followed by write operations require extra scrutiny (path resolution bypass)
 - Commands with flags that change target directories (e.g., `--target-directory=PATH`) require manual approval
 - On Windows, handle both forward slash and backslash path formats

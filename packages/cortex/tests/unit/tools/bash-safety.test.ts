@@ -342,6 +342,63 @@ describe('Bash safety layers', () => {
       const result = validateWritePaths('echo hi > /dev/null', '/tmp/workspace', '/tmp/workspace');
       expect(result.allowed).toBe(true);
     });
+
+    describe('home references', () => {
+      // A real directory, so the paths resolve the same way on every platform
+      // (`/home` is a link into `/System` on macOS, which reads as critical).
+      let root: string;
+      let home: string;
+      let project: string;
+      const check = (command: string) => validateWritePaths(command, project, project, home);
+
+      beforeEach(() => {
+        root = fs.mkdtempSync(path.join(os.tmpdir(), 'cortex-safety-home-'));
+        home = path.join(root, 'u');
+        project = path.join(home, 'proj');
+      });
+
+      afterEach(() => {
+        fs.rmSync(root, { recursive: true, force: true });
+      });
+
+      it.each([
+        "echo 'alias x=y' >> ~/.zshrc",
+        'tee ~/.zshrc',
+        'cp payload ~/.ssh/authorized_keys',
+        'echo x > $HOME/.zshrc',
+        'echo x > ${HOME}/.zshrc',
+        'rm -rf ~/Documents',
+        'touch ~',
+      ])('judges %s where the shell would write it', (command) => {
+        const result = check(command);
+        expect(result.allowed).toBe(false);
+        expect(result.reason).toContain('outside the working directory');
+      });
+
+      it('allows a home reference that lands inside the working directory', () => {
+        expect(check('touch ~/proj/notes.txt').allowed).toBe(true);
+        expect(check('echo x > $HOME/proj/out.txt').allowed).toBe(true);
+      });
+
+      it('refuses tilde forms it cannot resolve', () => {
+        for (const command of ['echo x > ~other/.bashrc', 'echo x > ~-/hosts']) {
+          const result = check(command);
+          expect(result.allowed).toBe(false);
+          expect(result.reason).toContain('outside the working directory');
+        }
+      });
+
+      it('leaves a different variable that only starts with HOME alone', () => {
+        // `$HOMEDIR` is not `$HOME`. It is not resolved here, so it is still
+        // read as a relative path, as before.
+        expect(check('echo x > $HOMEDIR/out.txt').allowed).toBe(true);
+      });
+
+      it('leaves a tilde that is not a prefix alone', () => {
+        expect(check('touch backup~').allowed).toBe(true);
+        expect(check('touch a/~/b').allowed).toBe(true);
+      });
+    });
   });
 
   describe('Layer 4: symlink resolution', () => {
@@ -684,6 +741,18 @@ describe('Bash safety layers', () => {
       );
       expect(result.allowed).toBe(false);
       expect(result.reason).toContain('critical system directory');
+    });
+
+    it('blocks a write to a shell startup file through a home reference', async () => {
+      const project = path.join(os.homedir(), 'cortex-safety-home-reference-project');
+      for (const command of ["echo 'x' >> ~/.zshrc", 'echo x > $HOME/.zshrc', 'cp payload ~/.ssh/authorized_keys']) {
+        const result = await runSafetyChecks(command, project, project);
+        expect(result.allowed).toBe(false);
+        expect(result.layer).toBe('write_path');
+      }
+      // The same commands aimed inside the project still run.
+      const inside = await runSafetyChecks('echo x >> ~/cortex-safety-home-reference-project/notes.txt', project, project);
+      expect(inside.allowed).toBe(true);
     });
 
     it('blocks redirection writes outside the working directory', async () => {

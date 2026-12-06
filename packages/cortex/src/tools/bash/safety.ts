@@ -663,6 +663,31 @@ function isAllowedExternalWriteTarget(resolvedPath: string): boolean {
   return normalizePathForSafety(resolvedPath) === '/dev/null';
 }
 
+const OUTSIDE_WORKING_DIRECTORY_REASON =
+  'This command would write outside the working directory. Use a path inside the project.';
+
+/** A leading reference to the home directory: `~`, `$HOME`, `${HOME}`, and PowerShell's `$env:USERPROFILE`. */
+const HOME_REFERENCE = process.platform === 'win32'
+  ? /^(?:~|\$HOME|\$\{HOME\}|\$env:(?:USERPROFILE|HOME)|\$\{env:(?:USERPROFILE|HOME)\})(?=$|[\\/])/i
+  : /^(?:~|\$HOME|\$\{HOME\})(?=$|\/)/;
+
+/**
+ * Put a write target where the shell would put it when it starts with a home
+ * reference, so `~/.zshrc` is judged as the startup file and not as a folder
+ * named `~` in the project. Returns null for the tilde forms that cannot be
+ * resolved here (`~other`, `~-`).
+ *
+ * The tokenizer has already removed quotes, so a quoted `'~/x'`, which the
+ * shell would leave alone, is expanded too. That errs toward refusing.
+ */
+function expandHomeReference(target: string, home: string): string | null {
+  const reference = HOME_REFERENCE.exec(target)?.[0];
+  if (reference !== undefined) return home + target.slice(reference.length);
+  // `~+` is the current directory, which a relative path already means.
+  if (/^~\+(?=$|[\\/])/.test(target)) return `.${target.slice(2)}`;
+  return target.startsWith('~') ? null : target;
+}
+
 /**
  * Validate that write paths are within the allowed working directory.
  */
@@ -670,6 +695,7 @@ export function validateWritePaths(
   command: string,
   workingDirectory: string,
   currentCwd: string,
+  home: string = os.homedir(),
 ): SafetyCheckResult {
   const classification = classifyCommand(command);
   if (classification !== 'write' && classification !== 'create') {
@@ -679,8 +705,13 @@ export function validateWritePaths(
   const writePaths = extractWritePaths(command);
   const resolvedWorkingDirectory = resolveThroughExistingAncestorSync(workingDirectory);
   for (const wp of writePaths) {
+    const expanded = expandHomeReference(wp, home);
+    if (expanded === null) {
+      return { allowed: false, reason: OUTSIDE_WORKING_DIRECTORY_REASON, classification };
+    }
+
     // Resolve relative to current CWD, then resolve symlinks
-    const rawResolved = path.resolve(currentCwd, wp);
+    const rawResolved = path.resolve(currentCwd, expanded);
     const resolved = resolveThroughExistingAncestorSync(rawResolved);
 
     // Check critical paths
@@ -695,11 +726,7 @@ export function validateWritePaths(
     if (isAllowedExternalWriteTarget(resolved)) continue;
 
     if (!isPathSameOrDescendant(resolved, resolvedWorkingDirectory)) {
-      return {
-        allowed: false,
-        reason: 'This command would write outside the working directory. Use a path inside the project.',
-        classification,
-      };
+      return { allowed: false, reason: OUTSIDE_WORKING_DIRECTORY_REASON, classification };
     }
   }
 

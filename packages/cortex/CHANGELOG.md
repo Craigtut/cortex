@@ -4,6 +4,7 @@ All notable changes to `@animus-labs/cortex` are documented here.
 
 ## Unreleased
 
+- Fix the Bash write-target check reading a home reference as a folder in the project. `echo x >> ~/.zshrc`, `cp key ~/.ssh/authorized_keys`, `echo x > $HOME/.zshrc` and `rm -rf ~/Documents` passed every safety layer, because `~` and `$HOME` were resolved against the working directory. They are now judged where the shell writes them and refused as outside the working directory, like the same paths written out in full. `validateWritePaths` takes an optional `home` argument.
 - Bash safety no longer blocks read-only commands that touch system paths: `df` and `du` classify as reads, and discarding output to `/dev/null` no longer makes a command count as a write (`ls /usr/lib 2>/dev/null` was refused as modifying a critical directory).
 - Classify provider refusals as a new `refusal` error category (fatal, never retried) instead of `unknown`: Anthropic's `refusal` and `sensitive` stops and an OpenAI-compatible `content_filter` finish, as pi-ai reports them, including a refusal whose explanation is only Anthropic's fallback-model footer. `ErrorCategory` gains `'refusal'`, so an exhaustive switch over it needs a case.
 - Upgrade pi-ai and pi-agent-core to 1.8.0. Provider discovery follows Pi. OpenAI API and Codex select the newest eligible Luna for automatic utility work.
