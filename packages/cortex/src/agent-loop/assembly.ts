@@ -522,8 +522,8 @@ export function assembleLoop(params: {
     };
     const call = { usageCategory: options?.purpose ?? 'observation', ...(options?.signal && { signal: options.signal }) };
     return options?.purpose === 'observer'
-      ? memoryCompletions.observer(input, call, options.onProgress)
-      : memoryCompletions.utility(input, call);
+      ? memoryCompletions.observer(input, call, { onProgress: options.onProgress, onCallId: options.onCallId })
+      : memoryCompletions.utility(input, call, options?.onCallId);
   });
   compactionManager.memory.onMemoryError((info) => eventBridge.emitMemory({ kind: 'error', info }));
   compactionManager.memory.onMemoryRecovered((info) => eventBridge.emitMemory({ kind: 'recovered', info }));

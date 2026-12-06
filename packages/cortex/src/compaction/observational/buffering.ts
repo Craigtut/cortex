@@ -169,14 +169,15 @@ export class BufferingCoordinator {
     if (this.aborted || this.inFlightObserver || !messages.length || this.ledger.paused) return;
 
     const token = this.ledger.begin(endIndex);
+    const batch = new ObserverBatch(messages, config);
     const span = this.trace.start({
       operation: 'observe',
       trigger,
       range: [endIndex - messages.length, endIndex],
       messageCount: messages.length,
+      inputTokens: batch.inputTokens,
     });
-    const batch = new ObserverBatch(messages, config);
-    const promise = batch.run(complete, previousObservations, {
+    const promise = batch.run(span.traced(complete), previousObservations, {
       ...this.observerPolicy(),
       onAttempt: (attempt, error) => span.attempt(attempt, error, batch.messages.length),
     }, length => this.ledger.shorten(token, length));
@@ -316,8 +317,9 @@ export class BufferingCoordinator {
       inputTokens: log?.tokens ?? 0,
       generation: log?.generation ?? 0,
       sync: false,
+      input: observations,
     });
-    const promise = runReflector(complete, observations, config, {
+    const promise = runReflector(span.traced(complete), observations, config, {
       policy: this.policy(),
       signal: this.lifetime.signal,
     });

@@ -11,12 +11,15 @@ import { pieceEnd } from './units.js';
 export class ObserverBatch {
   readonly controller = new AbortController();
   private cap: number;
+  /** What the observer reads of the batch as first given, in tokens. */
+  readonly inputTokens: number;
 
   constructor(
     public messages: AgentMessage[],
     private readonly config: { previousObserverTokens: number; observerInstruction?: string; maxInputTokens?: number },
   ) {
-    this.cap = Math.min(config.maxInputTokens ?? Infinity, Math.max(1, observableHistoryTokens(messages)));
+    this.inputTokens = observableHistoryTokens(messages);
+    this.cap = Math.min(config.maxInputTokens ?? Infinity, Math.max(1, this.inputTokens));
   }
 
   run(

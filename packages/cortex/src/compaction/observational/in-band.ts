@@ -20,6 +20,7 @@ import type { CallPolicy } from './calls.js';
 import type { MemoryCallTrigger, MemoryHealth } from './health.js';
 import { runObserver } from './observer.js';
 import { pieceEnd } from './units.js';
+import { observableHistoryTokens } from '../message-tokens.js';
 import { failureOutcome } from './trace.js';
 import type { ObserverOutput } from './types.js';
 
@@ -104,10 +105,11 @@ export class InBandObserver {
       trigger,
       ...(range ? { range } : {}),
       messageCount: messages.length,
+      inputTokens: observableHistoryTokens(messages),
     });
     try {
       const output = await runObserver(
-        completeFn,
+        span.traced(completeFn),
         messages,
         this.ports.logText() || null,
         this.ports.observerConfig(),

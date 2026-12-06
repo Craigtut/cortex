@@ -12,6 +12,7 @@ All notable changes to `@animus-labs/cortex` are documented here.
 - Fix session usage missing what failed or cancelled direct completions were billed for. An observer attempt cut off mid-stream, a reflector or WebFetch call that errored after streaming, or a cancelled utility call now adds the tokens and cost it streamed to `getSessionUsage()` under its category. A call that produced no tokens still records nothing.
 - Expose provider-reported spend in usage and HTTP attempts in Inspector. MCP accepts JSON Schema directly, and Cortex tools accept Zod object schemas directly. Pi’s schema validator may coerce a scalar to a one-element array before execution.
 - Inspector: `loop.turn_end` and `tool.call_start` carry `callId`, the `llm.request` that produced the turn or asked for the tool call. `InspectScope` gains `onCallId`, which the LLM tap calls with the id it assigns.
+- Inspector: `memory.observer_end` and `memory.reflector_end` carry the `callId` of the run's last model request, `memory.reflector_end` carries the condensed log (`previous`) with `tokensBefore` and `tokensAfter`, and `memory.observer_start` carries `inputTokens`. The memory trace's end event gains `callId`, `input` and `inputTokens`, and a `CompleteFn` may receive `onCallId`.
 
 ## 0.7.0
 

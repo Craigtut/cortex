@@ -28,7 +28,13 @@ export type CompleteFn = (
     systemPrompt: string;
     messages: unknown[];
   },
-  options?: { purpose?: string; signal?: AbortSignal; onProgress?: () => void },
+  options?: {
+    purpose?: string;
+    signal?: AbortSignal;
+    onProgress?: () => void;
+    /** Told the id the model-call tap gives each request this completion makes (observability only). */
+    onCallId?: (callId: string) => void;
+  },
 ) => Promise<string>;
 
 // ---------------------------------------------------------------------------

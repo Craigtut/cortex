@@ -14,6 +14,7 @@
 import type { CompactionManager } from '../compaction/index.js';
 import type { EventBridge, CortexEvent } from '../event-bridge.js';
 import { payloadOf } from '../event-payloads.js';
+import { estimateTokens } from '../token-estimator.js';
 import { inspectorProbe } from '../inspector/probe.js';
 import type { SnapshotPart } from '../inspector/probe.js';
 import type { BlobFn } from '../inspector/recorder.js';
@@ -224,6 +225,7 @@ export function wireInspectorBridge(ports: InspectorBridgePorts): () => void {
           runId, tracksAttempts: true,
           trigger: event.trigger,
           ...(event.range ? { inputRange: event.range } : {}),
+          inputTokens: event.inputTokens,
         });
       } else {
         emit('memory.reflector_start', {
@@ -240,6 +242,7 @@ export function wireInspectorBridge(ports: InspectorBridgePorts): () => void {
       outcome: event.outcome,
       durationMs: event.durationMs,
       ...(event.error ? { error: event.error } : {}),
+      ...(event.callId ? { callId: event.callId } : {}),
     };
     if (event.operation === 'observe') {
       emit('memory.observer_end', (blob) => ({
@@ -249,7 +252,11 @@ export function wireInspectorBridge(ports: InspectorBridgePorts): () => void {
     } else {
       emit('memory.reflector_end', (blob) => ({
         ...common,
-        ...(event.output !== undefined ? { next: blob({ text: event.output }) } : {}),
+        ...(event.input !== undefined ? { previous: blob({ text: event.input }) } : {}),
+        ...(event.inputTokens !== undefined ? { tokensBefore: event.inputTokens } : {}),
+        ...(event.output !== undefined
+          ? { next: blob({ text: event.output }), tokensAfter: estimateTokens(event.output) }
+          : {}),
       }));
     }
     // A landed chunk changes the buffer.

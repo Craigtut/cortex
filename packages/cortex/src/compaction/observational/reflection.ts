@@ -110,10 +110,11 @@ export class Reflection {
       inputTokens: logInfo.tokens,
       generation: logInfo.generation,
       sync: true,
+      input,
     });
     let output: ReflectorOutput;
     try {
-      output = await runReflector(completeFn, input, this.reflectorConfig(threshold), {
+      output = await runReflector(span.traced(completeFn), input, this.reflectorConfig(threshold), {
         policy: this.ports.policy(),
         ...(signal ? { signal } : {}),
       });

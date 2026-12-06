@@ -132,8 +132,11 @@ describe('loop inspector bridge', () => {
     expect(observerEnd!.data).toMatchObject({ runId: observerStart!.data.runId, outcome: 'ok' });
     expect(text(hub, observerEnd!.data.observations)).toContain('BRIDGE-OBSERVATION');
 
-    // The observer's own model call is recorded with its purpose.
-    expect(ofKind(hub, 'llm.request').some((r) => r.data.purpose === 'observer')).toBe(true);
+    // The observer's own model call is recorded with its purpose, and its run links to it.
+    const observerCall = ofKind(hub, 'llm.request').find((r) => r.data.purpose === 'observer')!;
+    expect(observerCall).toBeDefined();
+    expect(observerEnd!.data.callId).toBe(observerCall.data.callId);
+    expect(observerStart!.data.inputTokens).toBeGreaterThan(0);
 
     expect(ofKind(hub, 'memory.swap')[0]!.data).toMatchObject({ trigger: 'observe-now' });
     const state = ofKind(hub, 'memory.state').at(-1)!;
@@ -141,6 +144,34 @@ describe('loop inspector bridge', () => {
     expect(text(hub, state.data.observations)).toContain('BRIDGE-OBSERVATION');
     expect(state.data.thresholds.activation).toBeGreaterThan(0);
     expect(state.data.generation).toBeGreaterThanOrEqual(0);
+  });
+
+  it('records a reflection with its call, the log it condensed, and the sizes before and after', async () => {
+    const hub = await inspectorHub();
+    const server = ollamaServer();
+    // A near-zero tail and reflection threshold: compactNow swaps, then reflects at once.
+    const loop = await loopWith(server, {
+      compaction: { observational: { tailRatio: 0.0001, reflectionThreshold: 0.0001, maxAttempts: 1 } },
+    });
+    await loop.prompt('first piece of work');
+    await loop.prompt('second piece of work');
+    await attachHub(hub);
+    server.replies.push([{ message: { content: OBSERVER_OUTPUT }, done: true }]);
+    server.replies.push([{ message: { content: '<observations>\n* R\n</observations>' }, done: true }]);
+    const result = await loop.compactNow();
+    expect(result).toMatchObject({ status: 'compacted', reflection: { status: 'reflected' } });
+    await hub.waitFor(() => ofKind(hub, 'memory.reflector_end').length > 0);
+
+    const [start] = ofKind(hub, 'memory.reflector_start');
+    const [end] = ofKind(hub, 'memory.reflector_end');
+    const reflectorCall = ofKind(hub, 'llm.request').find((r) => r.data.purpose === 'reflector')!;
+    expect(reflectorCall).toBeDefined();
+    expect(end!.data).toMatchObject({ runId: start!.data.runId, outcome: 'ok', callId: reflectorCall.data.callId });
+    expect(text(hub, end!.data.previous)).toContain('BRIDGE-OBSERVATION');
+    expect(text(hub, end!.data.next)).toContain('* R');
+    expect(end!.data.tokensBefore).toBe(start!.data.inputTokens);
+    expect(end!.data.tokensAfter).toBeGreaterThan(0);
+    expect(end!.data.tokensAfter).toBeLessThan(end!.data.tokensBefore!);
   });
 
   it('sends the loop context and memory as attach snapshots', async () => {

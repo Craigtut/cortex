@@ -83,6 +83,8 @@ interface CompletionSpec<T> {
   /** Extra request context and options, built once credentials resolved. */
   request?: (model: CortexModel) => { context: Record<string, unknown>; options: Record<string, unknown> };
   observer?: { onProgress?: () => void };
+  /** Told the inspector call id of the request (memory's trace links its calls this way). */
+  onCallId?: (callId: string) => void;
   logFields?: Record<string, unknown>;
   read(result: unknown, model: CortexModel): T;
 }
@@ -128,22 +130,37 @@ export class DirectCompletions {
     }, context, options);
   }
 
-  /** Utility model, text result. Contract: LoopCompletionApi.utilityComplete. */
-  utility(context: DirectCompletionContext, options?: DirectCompletionOptions): Promise<string> {
+  /**
+   * Utility model, text result. Contract: LoopCompletionApi.utilityComplete.
+   * `onCallId` is told the request's inspector call id (memory's reflector).
+   */
+  utility(context: DirectCompletionContext, options?: DirectCompletionOptions, onCallId?: (callId: string) => void): Promise<string> {
     return this.run({
       entry: 'utilityComplete',
       target: 'utility',
       defaultUsageCategory: 'utility',
       read: assistantText,
+      ...(onCallId ? { onCallId } : {}),
     }, context, options);
   }
 
   /** Memory's plain-text request owns its retries and checks the final stop reason. */
-  observer(context: DirectCompletionContext, options: DirectCompletionOptions, onProgress?: () => void): Promise<string> {
+  observer(
+    context: DirectCompletionContext,
+    options: DirectCompletionOptions,
+    hooks: { onProgress?: (() => void) | undefined; onCallId?: ((callId: string) => void) | undefined } = {},
+  ): Promise<string> {
     return this.run({
       entry: 'utilityComplete', target: 'utility', defaultUsageCategory: 'observer', read: assistantText,
-      observer: onProgress ? { onProgress } : {},
+      observer: hooks.onProgress ? { onProgress: hooks.onProgress } : {},
+      ...(hooks.onCallId ? { onCallId: hooks.onCallId } : {}),
     }, context, options);
+  }
+
+  /** The call's inspector scope, with the spec's link hook. */
+  private inspectScope(category: string, spec: CompletionSpec<unknown>): InspectScope | undefined {
+    const scope = this.ports.inspectScope?.(purposeForUsageCategory(category));
+    return scope && spec.onCallId ? { ...scope, onCallId: spec.onCallId } : scope;
   }
 
   private async run<T>(
@@ -192,7 +209,7 @@ export class DirectCompletions {
         ...completeOptions, ...request?.options,
         ...(auth ? { auth } : {}),
         ambientCredentials: this.ports.ambientCredentials,
-        inspect: this.ports.inspectScope?.(purposeForUsageCategory(category)),
+        inspect: this.inspectScope(category, spec),
       } as ModelRequestOptions;
       let result: Awaited<ReturnType<typeof completeObserver>>;
       try {

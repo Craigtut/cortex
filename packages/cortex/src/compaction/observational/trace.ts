@@ -10,7 +10,7 @@
  * stale.
  */
 
-import type { MemoryCallTrigger } from './types.js';
+import type { CompleteFn, MemoryCallTrigger } from './types.js';
 
 export type MemoryCallOutcome = 'ok' | 'error' | 'cancelled' | 'stale';
 
@@ -23,6 +23,8 @@ export type MemoryTraceEvent =
       /** Post-slot history range the call observes. */
       range?: [number, number];
       messageCount: number;
+      /** Estimated tokens of the history the observer reads (its text), at the start. */
+      inputTokens: number;
     }
   | {
       phase: 'start';
@@ -32,6 +34,8 @@ export type MemoryTraceEvent =
       inputTokens: number;
       generation: number;
       sync: boolean;
+      /** The log the reflector condenses. */
+      input: string;
     }
   | {
       phase: 'retry';
@@ -50,6 +54,11 @@ export type MemoryTraceEvent =
       /** The observer's or reflector's text, when it produced one. */
       output?: string;
       error?: string;
+      /** The id the model-call tap gave the call's last request, when it recorded one. */
+      callId?: string;
+      /** A reflection's input, as on its start: the log it condensed and its tokens. */
+      input?: string;
+      inputTokens?: number;
     };
 
 export type MemoryTraceHandler = (event: MemoryTraceEvent) => void;
@@ -60,10 +69,12 @@ type StartFields = StartEvent extends infer E ? (E extends StartEvent ? Omit<E, 
 /** The open call a {@link MemoryTrace.start} returns; end it exactly once. */
 export interface MemoryTraceSpan {
   attempt(number: number, previous: Error | undefined, messageCount: number): void;
+  /** `complete`, telling this span the call id of each request it makes. */
+  traced(complete: CompleteFn): CompleteFn;
   end(outcome: MemoryCallOutcome, detail?: { output?: string; error?: unknown }): void;
 }
 
-const NOOP_SPAN: MemoryTraceSpan = { end: () => {}, attempt: () => {} };
+const NOOP_SPAN: MemoryTraceSpan = { end: () => {}, attempt: () => {}, traced: (complete) => complete };
 
 export class MemoryTrace {
   private readonly handlers: MemoryTraceHandler[] = [];
@@ -85,10 +96,15 @@ export class MemoryTrace {
     const startedAt = Date.now();
     this.dispatch({ ...fields, phase: 'start', runId } as MemoryTraceEvent);
     let ended = false;
+    let callId: string | undefined;
+    const noteCall = (id: string): void => {
+      callId = id;
+    };
     return {
       attempt: (attempt, previous, messageCount) => {
         if (previous && !ended) this.dispatch({ phase: 'retry', operation: 'observe', runId, attempt, reason: previous.message, messageCount });
       },
+      traced: (complete) => (context, options) => complete(context, { ...options, onCallId: noteCall }),
       end: (outcome, detail) => {
         if (ended) return;
         ended = true;
@@ -103,6 +119,8 @@ export class MemoryTrace {
           durationMs: Date.now() - startedAt,
           ...(detail?.output !== undefined ? { output: detail.output } : {}),
           ...(error !== undefined ? { error: error instanceof Error ? error.message : String(error) } : {}),
+          ...(callId !== undefined ? { callId } : {}),
+          ...(fields.operation === 'reflect' ? { input: fields.input, inputTokens: fields.inputTokens } : {}),
         });
       },
     };
