@@ -244,7 +244,6 @@ async function showModelPicker(
       // Primary model selection
       // Local allocation can change outside Cortex. Reselecting refreshes it.
       if (provider !== 'ollama' && item.value === currentModelId && provider === session.getProvider()) {
-        app.transcript.addNotification('Model', `Already using ${item.value}.`);
         resolve();
         return;
       }
@@ -360,13 +359,12 @@ async function doModelSwitch(session: any, provider: string, modelId: string): P
   const app = session.getApp();
   if (!app) return;
 
+  // The footer shows the new model; only a failure needs saying.
   try {
     if (provider !== session.getProvider()) {
       await session.switchProvider(provider, modelId);
-      app.transcript.addNotification('Model', `Switched to ${provider}/${modelId}.`);
     } else {
       await session.switchModel(modelId);
-      app.transcript.addNotification('Model', `Switched to ${modelId}.`);
     }
   } catch (err) {
     app.transcript.addNotification(

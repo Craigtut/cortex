@@ -86,6 +86,8 @@ When YOLO mode is active, append a `YOLO` badge in amber after the mode badge:
  build  YOLO │ anthropic/claude-sonnet-4-6    12.4k/200k tokens   main
 ```
 
+Changing a setting the footer shows (YOLO mode, effort, model, context window) posts nothing to the transcript: the footer is the confirmation. Only what the footer cannot say gets a notice, such as a failed switch or effort clamped to what the model supports.
+
 ## Input Editor
 
 The pi-tui Editor component handles multi-line input with emacs-style keybindings (Ctrl+A/E/K/Y, word movement, undo/redo, bracketed paste). The editor sits between two horizontal rule borders.

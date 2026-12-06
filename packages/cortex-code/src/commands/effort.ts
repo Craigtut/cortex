@@ -115,17 +115,9 @@ export const effortCommand: Command = {
         app.focusEditor();
 
         const level = item.value as ThinkingLevel;
-        if (level === current) {
-          app.transcript.addNotification('Effort', `Already set to ${level}.`);
-        } else {
-          await session.setPreferredEffort(level);
-          // setPreferredEffort handles notification if clamped;
-          // only show confirmation when the level was applied as-is
-          const effective = session.getEffectiveEffort();
-          if (effective === level) {
-            app.transcript.addNotification('Effort', `Set to ${level}.`);
-          }
-        }
+        // The footer shows the level. setPreferredEffort explains a clamp
+        // itself, the one outcome the footer cannot.
+        if (level !== current) await session.setPreferredEffort(level);
         resolve();
       };
 

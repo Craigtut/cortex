@@ -30,8 +30,8 @@ export const yoloCommand: Command = {
       list.onSelect = (item) => {
         handle.hide();
         if (item.value === 'enable') {
+          // The footer shows the mode; the confirmation dialog already said what it means.
           session.setYoloMode(true);
-          app.transcript.addNotification('YOLO Mode', 'Enabled. All tool calls will be auto-approved.\nNote: Tool-internal safety checks still apply.');
         }
       };
 
@@ -41,7 +41,6 @@ export const yoloCommand: Command = {
     } else {
       // Already enabled: toggle off
       session.setYoloMode(false);
-      app.transcript.addNotification('YOLO Mode', 'Disabled. Tool calls will require approval.');
     }
   },
 };
