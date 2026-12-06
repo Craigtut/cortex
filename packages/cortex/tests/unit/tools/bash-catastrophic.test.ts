@@ -552,11 +552,26 @@ describe('findCatastrophicCommand', () => {
       expect(blocked('find -H -- / -delete', LINUX)).not.toBeNull();
     });
 
-    it('treats any -exec-family on a protected start path as destructive', () => {
+    it('treats -exec-family on a protected start path as destructive unless the command can only read', () => {
       expect(blocked('find / -exec chmod 000 {} +', LINUX)).not.toBeNull();
-      expect(blocked('find / -exec grep x {} \\;', LINUX)).not.toBeNull();
       expect(blocked('find /etc -execdir rm {} +', LINUX)).not.toBeNull();
       expect(blocked('find / -ok rm {} \\;', LINUX)).not.toBeNull();
+      expect(blocked("find / -exec sh -c 'cat \"$1\"' _ {} \\;", LINUX)).not.toBeNull();
+      expect(blocked('find / -exec python3 tool.py {} \\;', LINUX)).not.toBeNull();
+      expect(blocked('find / -exec $CMD {} \\;', LINUX)).not.toBeNull();
+      expect(blocked('find / -exec sed -i s/a/b/ {} +', LINUX)).not.toBeNull();
+      expect(blocked('find / -exec sort -o {} {} \\;', LINUX)).not.toBeNull();
+      expect(blocked('find / -exec sudo grep x {} \\;', LINUX)).not.toBeNull();
+      // A reader does not excuse a writer in the same expression.
+      expect(blocked('find /etc -exec grep -q x {} \\; -exec rm {} \\;', LINUX)).not.toBeNull();
+      expect(blocked('find /etc -exec grep -q x {} \\; -delete', LINUX)).not.toBeNull();
+    });
+
+    it('lets a read-only -exec run on a protected start path', () => {
+      expect(blocked('find / -exec grep x {} \\;', LINUX)).toBeNull();
+      expect(blocked("find /etc -name '*.conf' -exec grep -l listen {} +", LINUX)).toBeNull();
+      expect(blocked('find / -name passwd -exec cat {} \\;', LINUX)).toBeNull();
+      expect(blocked('find /usr -type f -exec /usr/bin/stat {} +', LINUX)).toBeNull();
     });
 
     it('does not over-block -exec on a project path', () => {

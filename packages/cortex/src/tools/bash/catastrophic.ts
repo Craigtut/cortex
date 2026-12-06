@@ -981,16 +981,25 @@ function checkFind(words: ShellWord[], ec: EvalContext): CatastrophicFinding | n
     i++;
   }
 
-  // Destructive expressions. -delete deletes matches; -exec/-execdir/-ok/-okdir
-  // run an arbitrary command per match (which we cannot reliably prove
-  // non-destructive, e.g. `-exec sh -c '...'`), so treat ANY of them as
-  // destructive and let the start-path check (protected/unresolved) decide.
+  // Destructive expressions. -delete deletes matches. -exec/-execdir/-ok/-okdir
+  // run a command per match: destructive unless that command is one of a few
+  // that can only read (`-exec grep`, `-exec cat`). Anything else, a shell and
+  // an unreadable name included, is taken as destructive, and the start-path
+  // check (protected/unresolved) decides.
   let destructive = false;
   for (let j = i; j < words.length; j++) {
     const t = words[j]!.text;
-    if (t === '-delete' || t === '-exec' || t === '-execdir' || t === '-ok' || t === '-okdir') {
+    if (t === '-delete') {
       destructive = true;
       break;
+    }
+    if (t === '-exec' || t === '-execdir' || t === '-ok' || t === '-okdir') {
+      const run = words[j + 1];
+      const literal = run !== undefined && !run.unresolved && !run.substitution && !run.brace;
+      if (!literal || !FIND_EXEC_READERS.has(run.text.slice(run.text.lastIndexOf('/') + 1))) {
+        destructive = true;
+        break;
+      }
     }
   }
   if (!destructive) return null;
@@ -998,6 +1007,17 @@ function checkFind(words: ShellWord[], ec: EvalContext): CatastrophicFinding | n
   const effectivePaths = paths.length > 0 ? paths : [{ ...newWord(), text: '.' }];
   return evaluateDeleteTargets(effectivePaths, ec, 'find with -delete/-exec');
 }
+
+/**
+ * Commands `find -exec` may run on a protected start path: they read their
+ * operands and have no option that writes a file or runs another program.
+ * Deliberately short. `sort` (-o), `file` (-C), `sed`, `awk` and `xargs` are not here.
+ */
+const FIND_EXEC_READERS = new Set([
+  'grep', 'egrep', 'fgrep', 'cat', 'head', 'tail', 'ls', 'stat', 'wc', 'du',
+  'md5sum', 'sha1sum', 'sha256sum', 'sha512sum', 'cksum', 'echo', 'printf', 'basename', 'dirname',
+  'readlink', 'realpath', 'strings', 'od', 'hexdump', 'test', '[',
+]);
 
 function deviceFinding(target: string, raw: string, verb: string): CatastrophicFinding {
   return protectedFinding({ status: 'protected', category: 'block-device', target, raw }, verb);
