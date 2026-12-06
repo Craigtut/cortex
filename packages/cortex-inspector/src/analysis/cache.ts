@@ -76,7 +76,7 @@ export function analyzeCache(
   const read = usage?.cacheRead ?? 0;
   const written = usage?.cacheWrite ?? 0;
   const uncached = usage?.input ?? 0;
-  const base = { read, written, uncached, previousCallId: previous?.callId ?? null };
+  const base = { read, written, uncached, previousCallId: previous?.callId ?? null, expired: null };
 
   if (!usage) {
     return { ...base, verdict: 'none', commonPrefix: 0, expectedReusable: 0, divergence: null, lostTokens: 0, hints: [], sentence: 'No usage reported yet.' };
@@ -109,7 +109,7 @@ export function analyzeCache(
   const appendOnly = commonPrefix >= previous.fingerprint.length;
   // Divergence past the previous stable prefix is the volatile tail: expected.
   const inTail = previous.breakpoints !== null && commonPrefix >= previous.breakpoints.boundary + offset;
-  const divergence = appendOnly ? null : inTail ? tailDivergence(commonPrefix, current) : describeDivergence(commonPrefix, current, previous, between);
+  const divergence = appendOnly ? null : inTail ? tailDivergence(commonPrefix, current, previous) : describeDivergence(commonPrefix, current, previous, between);
   // Measured, not estimated: a break is a changed prefix *and* a read that fell
   // short of what the previous call left cached. A fingerprint change the
   // provider never saw reads everything and is no break.
@@ -118,10 +118,29 @@ export function analyzeCache(
   const hints: string[] = [];
   const idleMs = previous.endedAt !== null ? current.startedAt - previous.endedAt : null;
   const retentionMs = context.cacheRetention === 'long' ? 3_600_000 : 300_000;
-  if (idleMs !== null && idleMs > retentionMs) {
-    hints.push(`Idle ${formatDuration(idleMs)} since the previous call, past the ${formatDuration(retentionMs)} cache retention.`);
+  const idlePast = idleMs !== null && idleMs > retentionMs;
+  // Past retention with (almost) nothing read, the cache had expired: that, not
+  // any prefix change, is why it missed. The divergence is still reported.
+  const expired = idlePast && previousCached > 0 && read < previousCached * MISS_TOLERANCE ? { idleMs: idleMs!, retentionMs } : null;
+  if (idlePast && !expired) {
+    hints.push(`Idle ${formatDuration(idleMs!)} since the previous call, past the ${formatDuration(retentionMs)} cache retention.`);
   }
   if (!context.modelEverCached) hints.push('This model has not reported a cache read or write in this session.');
+
+  if (expired) {
+    const also = divergence ? ` The prefix also changed at message ${divergence.index}: ${lowerFirst(divergence.cause)}.` : '';
+    return {
+      ...base,
+      expired,
+      verdict: 'miss',
+      commonPrefix,
+      expectedReusable: Math.round(reusable),
+      divergence,
+      lostTokens: 0,
+      hints,
+      sentence: `The cache expired after ${formatDuration(expired.idleMs)} idle (${formatDuration(retentionMs)} retention), so ${formatTokens(written)} was written again.${also}`,
+    };
+  }
 
   let verdict: CacheVerdict;
   if (lost >= BREAK_MIN_TOKENS && lost >= previousCached * BREAK_MIN_SHARE) verdict = 'break';
@@ -150,6 +169,10 @@ export function commonPrefixLength(a: readonly string[], b: readonly string[]): 
   return i;
 }
 
+function lowerFirst(text: string): string {
+  return text.charAt(0).toLowerCase() + text.slice(1);
+}
+
 function sumTo(values: readonly number[], end: number): number {
   let total = 0;
   for (let i = 0; i < end && i < values.length; i++) total += values[i]!;
@@ -164,12 +187,15 @@ function partAt(parts: readonly CalibratedPart[], messageIndex: number): Calibra
   return null;
 }
 
-function tailDivergence(index: number, current: CacheSide): NonNullable<CacheAnalysis['divergence']> {
+function tailDivergence(index: number, current: CacheSide, previous: CacheSide): NonNullable<CacheAnalysis['divergence']> {
   const part = partAt(current.parts, index - current.systemOffset);
+  const prior = partAt(previous.parts, index - previous.systemOffset);
+  const priorDiffers = prior !== null && (prior.kind !== part?.kind || prior.name !== part?.name);
   return {
     index,
     partKind: part?.kind ?? null,
     ...(part?.name !== undefined ? { partName: part.name } : {}),
+    ...(priorDiffers ? { previousPartKind: prior.kind, ...(prior.name !== undefined ? { previousPartName: prior.name } : {}) } : {}),
     cause: 'The volatile tail changed, as designed (after the stable prefix)',
   };
 }
@@ -190,7 +216,22 @@ function describeDivergence(
   const part = partAt(current.parts, messageIndex);
   const kind: PartKind | null = part?.kind ?? null;
   const named = part?.name !== undefined ? { partName: part.name } : {};
-  const at = { index, partKind: kind, ...named };
+  const prior = partAt(previous.parts, index - previous.systemOffset);
+  const priorDiffers = prior !== null && (prior.kind !== kind || prior.name !== part?.name);
+  const at = {
+    index,
+    partKind: kind,
+    ...named,
+    ...(priorDiffers ? { previousPartKind: prior.kind, ...(prior.name !== undefined ? { previousPartName: prior.name } : {}) } : {}),
+  };
+
+  // Tail parts (injections, the headline) sit before the turn's messages while
+  // a turn runs. When the turn closes they are dropped from that position and
+  // the turn's messages move up into history, so everything after shifts.
+  if (priorDiffers && (prior.kind === 'stable_injection' || prior.kind === 'volatile_injection' || prior.kind === 'headline')) {
+    const name = prior.kind === 'headline' ? 'headline' : `${prior.name ?? 'injection'} block`;
+    return { ...at, cause: `The previous turn's ${name} at message ${messageIndex} was dropped when the turn closed, so the turn after it moved up` };
+  }
 
   if (current.trimmed.has(messageIndex)) return { ...at, cause: 'Microcompaction trimmed a tool result' };
   if (current.failsafe && !previous.failsafe) return { ...at, cause: 'The failsafe hid older messages' };

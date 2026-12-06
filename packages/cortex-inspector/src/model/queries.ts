@@ -200,7 +200,10 @@ export class SessionQueries {
     if (!call) return null;
     const item = this.callItem(call, this.exchanges_());
     const previous = call.previousCallId ? this.model.calls.get(call.previousCallId) ?? null : null;
-    const previousRefs = new Set(previous?.messageRefs ?? []);
+    // Compare by content key: pi re-stamps a timestamp on messages, which
+    // would make an unchanged message look removed and re-added.
+    const keyOf = (ref: string) => this.model.sizeOf(ref).contentKey;
+    const previousKeys = new Set((previous?.messageRefs ?? []).map(keyOf));
     const calibration = call.calibration!;
     const trimmed = new Map(call.manifest?.removed.microcompacted.map((m) => [m.index, m]) ?? []);
     const callParts: CallPart[] = calibration.parts.map((part) => ({
@@ -208,7 +211,7 @@ export class SessionQueries {
       ...(part.name !== undefined ? { name: part.name } : {}),
       tokens: part.tokens,
       range: part.range,
-      changed: previous !== null && call.messageRefs.slice(part.range[0], part.range[1]).some((ref) => !previousRefs.has(ref)),
+      changed: previous !== null && call.messageRefs.slice(part.range[0], part.range[1]).some((ref) => !previousKeys.has(keyOf(ref))),
     }));
     const partIndexOf = (index: number) => {
       const i = callParts.findIndex((p) => p.kind !== 'tools' && index >= p.range[0] && index < p.range[1]);
@@ -221,11 +224,12 @@ export class SessionQueries {
       return {
         index,
         ref,
+        key: keyOf(ref),
         role,
         tokens: calibration.messageTokens[index] ?? 0,
         partIndex: partIndexOf(index),
         preview,
-        isNew: previous !== null && !previousRefs.has(ref),
+        isNew: previous !== null && !previousKeys.has(keyOf(ref)),
         ...(trim ? { trimmed: { action: trim.action, savedTokens: trim.savedTokens } } : {}),
       };
     });
@@ -236,7 +240,7 @@ export class SessionQueries {
       ...item,
       callParts,
       messages,
-      cache: call.cache ?? { verdict: 'none', previousCallId: null, commonPrefix: 0, expectedReusable: 0, read: 0, written: 0, uncached: 0, divergence: null, lostTokens: 0, hints: [], sentence: '' },
+      cache: call.cache ?? { verdict: 'none', previousCallId: null, expired: null, commonPrefix: 0, expectedReusable: 0, read: 0, written: 0, uncached: 0, divergence: null, lostTokens: 0, hints: [], sentence: '' },
       previousCallId: call.previousCallId,
       nextCallId: call.nextCallId,
       systemRef: call.systemRef,
@@ -390,8 +394,15 @@ export class SessionQueries {
             runId: run.runId,
             outcome: run.outcome,
             endTs: run.endedAt,
-            calls: runCalls.map((c) => ({ callId: c.callId, verdict: c.cache?.verdict ?? 'none', durationMs: c.durationMs, purpose: c.purpose, inFlight: c.endedAt === null })),
-            tools: runTools.map((t) => ({ toolCallId: t.toolCallId, name: t.toolName, durationMs: t.durationMs, isError: t.isError })),
+            calls: runCalls.map((c) => ({ callId: c.callId, startedAt: c.startedAt, verdict: c.cache?.verdict ?? 'none', durationMs: c.durationMs, purpose: c.purpose, inFlight: c.endedAt === null })),
+            tools: runTools.map((t) => ({
+              toolCallId: t.toolCallId,
+              callId: t.callId,
+              name: t.toolName,
+              durationMs: t.durationMs,
+              isError: t.isError,
+              blocked: t.safety?.decision === 'block' || t.permission?.decision === 'deny',
+            })),
             costUsd: runCost,
           },
         });
@@ -465,7 +476,15 @@ export class SessionQueries {
       series: turns.map((call) => {
         const parts = call.calibration!.parts;
         const sum = (kind: string) => parts.filter((p) => p.kind === kind).reduce((n, p) => n + p.tokens, 0);
-        return { callId: call.callId, ts: call.startedAt, total: call.calibration!.total, observations: sum('observations'), history: sum('history') };
+        return {
+          callId: call.callId,
+          ts: call.startedAt,
+          total: call.calibration!.total,
+          observations: sum('observations'),
+          history: sum('history'),
+          head: sum('system') + sum('tools') + sum('slot'),
+          turn: sum('tick') + sum('stable_injection') + sum('volatile_injection') + sum('headline'),
+        };
       }),
     };
   }

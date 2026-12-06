@@ -148,6 +148,8 @@ export interface CallListItem {
 export interface MessageRow {
   index: number;
   ref: string;
+  /** Content identity without recording metadata (pi's per-message timestamp). Compare messages by this. */
+  key: string;
   role: string;
   tokens: number;
   partIndex: number;
@@ -177,8 +179,13 @@ export interface CacheAnalysis {
     index: number;
     partKind: PartKind | null;
     partName?: string;
+    /** The part this position held in the previous call, when it differs. */
+    previousPartKind?: PartKind;
+    previousPartName?: string;
     cause: string;
   } | null;
+  /** Set when the cache had expired: idle past retention and (almost) nothing was read. */
+  expired: { idleMs: number; retentionMs: number } | null;
   /** Tokens that were cached before and had to be written again. */
   lostTokens: number;
   hints: string[];
@@ -250,8 +257,8 @@ export interface ExchangeStep {
     runId: string;
     outcome: string | null;
     endTs: number | null;
-    calls: Array<{ callId: string; verdict: CacheVerdict; durationMs: number | null; purpose: CallPurpose; inFlight: boolean }>;
-    tools: Array<{ toolCallId: string; name: string; durationMs: number | null; isError: boolean }>;
+    calls: Array<{ callId: string; startedAt: number; verdict: CacheVerdict; durationMs: number | null; purpose: CallPurpose; inFlight: boolean }>;
+    tools: Array<{ toolCallId: string; callId: string | null; name: string; durationMs: number | null; isError: boolean; blocked: boolean }>;
     costUsd: number;
   };
   delivery?: { wake: string | null; via: string | null; heldMs: number | null };
@@ -321,5 +328,5 @@ export interface MemoryView {
   gauges: MemoryGauges | null;
   events: MemoryEventItem[];
   /** Context tokens and observation tokens per turn call, for the memory chart. */
-  series: Array<{ callId: string; ts: number; total: number; observations: number; history: number }>;
+  series: Array<{ callId: string; ts: number; total: number; observations: number; history: number; head: number; turn: number }>;
 }
