@@ -140,6 +140,7 @@ export interface ReasoningEvent extends EventBase<'reasoning'> {
 
 export interface UsageTotals {
   costUsd: number;
+  providerReportedCostUsd?: number;
   turns: number;
   tokens: { input: number; output: number; cacheRead: number; cacheWrite: number };
 }

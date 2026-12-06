@@ -285,6 +285,7 @@ export function assembleLoop(params: {
     getApiKey: config.getApiKey,
     getAuth: config.getAuth,
     ambientCredentials: config.ambientCredentials === true,
+    identity: config.identity,
     cacheRetention: () => models.cacheRetention,
     sessionId: () => models.sessionId,
     isAborted: () => host.isAborted(),

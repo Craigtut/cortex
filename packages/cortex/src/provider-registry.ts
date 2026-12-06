@@ -1,16 +1,4 @@
-/**
- * Static provider registry for known LLM providers.
- *
- * This module contains:
- * 1. PROVIDER_REGISTRY: metadata for all known providers (auth methods, env vars, key prefixes)
- * 2. OAUTH_PROVIDER_IDS: the subset of providers that support OAuth
- * 3. UTILITY_MODEL_OVERRIDES: per-provider utility model overrides for inference exceptions
- *
- * OAuth flows are resolved through pi-ai's OAuth provider registry at runtime.
- *
- * Reference: provider-manager.md
- */
-
+import { builtinProviders } from '@earendil-works/pi-ai/providers/all';
 import type { ModelPromptCacheLifetimes } from './model-wrapper.js';
 import type { ThinkingLevel } from './types.js';
 
@@ -31,6 +19,8 @@ export interface ProviderInfo {
   authMethods: AuthMethod[];
   /** Environment variable name for API key (e.g., 'ANTHROPIC_API_KEY'). */
   envVar?: string | undefined;
+  /** Secondary environment variables read by Pi for the same key. */
+  envVarAliases?: readonly string[];
   /** API key prefix for client-side type inference (e.g., 'sk-ant-'). */
   keyPrefix?: string | undefined;
   /** URL where users obtain API keys. */
@@ -62,295 +52,55 @@ export interface ModelInfo {
 // Provider Registry
 // ---------------------------------------------------------------------------
 
-/**
- * All known providers with their authentication methods and UX metadata.
- *
- * This registry is maintained manually. When pi-ai adds a new provider,
- * a corresponding entry is added here. Providers not in the registry can
- * still be used via resolveModel() and createCustomModel() with direct
- * API keys; they just won't appear in the discovery UI.
- */
-export const PROVIDER_REGISTRY: ProviderInfo[] = [
-  {
-    id: 'anthropic',
-    name: 'Anthropic',
-    authMethods: ['oauth', 'api_key'],
-    envVar: 'ANTHROPIC_API_KEY',
-    keyPrefix: 'sk-ant-',
-    keyUrl: 'console.anthropic.com/settings/keys',
-  },
-  {
-    id: 'openai',
-    name: 'OpenAI',
-    authMethods: ['api_key'],
-    envVar: 'OPENAI_API_KEY',
-    keyPrefix: 'sk-proj-',
-    keyUrl: 'platform.openai.com/api-keys',
-  },
-  {
-    id: 'azure',
-    name: 'Azure OpenAI',
-    authMethods: ['api_key'],
-    envVar: 'AZURE_OPENAI_API_KEY',
-  },
-  {
-    id: 'openai-codex',
-    name: 'OpenAI Codex',
-    authMethods: ['oauth'],
-  },
-  {
-    id: 'google',
-    name: 'Google',
-    authMethods: ['api_key'],
-    envVar: 'GEMINI_API_KEY',
-    keyUrl: 'aistudio.google.com/apikey',
-  },
-  {
-    id: 'google-vertex',
-    name: 'Google Vertex AI',
-    authMethods: ['api_key'],
-    envVar: 'GOOGLE_CLOUD_API_KEY',
-  },
-  {
-    id: 'github-copilot',
-    name: 'GitHub Copilot',
-    authMethods: ['oauth'],
-  },
-  {
-    id: 'deepseek',
-    name: 'DeepSeek',
-    authMethods: ['api_key'],
-    envVar: 'DEEPSEEK_API_KEY',
-    keyUrl: 'platform.deepseek.com/api_keys',
-  },
-  {
-    id: 'mistral',
-    name: 'Mistral',
-    authMethods: ['api_key'],
-    envVar: 'MISTRAL_API_KEY',
-    keyUrl: 'console.mistral.ai/api-keys',
-  },
-  {
-    id: 'groq',
-    name: 'Groq',
-    authMethods: ['api_key'],
-    envVar: 'GROQ_API_KEY',
-    keyUrl: 'console.groq.com/keys',
-  },
-  {
-    id: 'cerebras',
-    name: 'Cerebras',
-    authMethods: ['api_key'],
-    envVar: 'CEREBRAS_API_KEY',
-    keyUrl: 'cloud.cerebras.ai',
-  },
-  {
-    id: 'xai',
-    name: 'xAI',
-    authMethods: ['oauth', 'api_key'],
-    envVar: 'XAI_API_KEY',
-    keyUrl: 'console.x.ai',
-  },
-  {
-    id: 'meta',
-    name: 'Meta',
-    // OAuth is the Muse subscription sign-in; the key is a Meta Model API key.
-    authMethods: ['oauth', 'api_key'],
-    envVar: 'META_API_KEY',
-  },
-  {
-    id: 'amazon-bedrock',
-    name: 'Amazon Bedrock',
-    // A Bedrock API key (bearer token). pi-ai takes the region from the
-    // model's inference profile, else us-east-1.
-    authMethods: ['api_key'],
-    envVar: 'AWS_BEARER_TOKEN_BEDROCK',
-  },
-  {
-    id: 'radius',
-    name: 'Radius',
-    authMethods: ['oauth', 'api_key'],
-    envVar: 'RADIUS_API_KEY',
-  },
-  {
-    id: 'together',
-    name: 'Together',
-    authMethods: ['api_key'],
-    envVar: 'TOGETHER_API_KEY',
-  },
-  {
-    id: 'baseten',
-    name: 'Baseten',
-    authMethods: ['api_key'],
-    envVar: 'BASETEN_API_KEY',
-  },
-  {
-    id: 'nvidia',
-    name: 'NVIDIA',
-    authMethods: ['api_key'],
-    envVar: 'NVIDIA_API_KEY',
-  },
-  {
-    id: 'ant-ling',
-    name: 'Ant Ling',
-    authMethods: ['api_key'],
-    envVar: 'ANT_LING_API_KEY',
-  },
-  {
-    id: 'zai-coding-cn',
-    name: 'Z.AI Coding CN',
-    authMethods: ['api_key'],
-    envVar: 'ZAI_CODING_CN_API_KEY',
-  },
-  {
-    id: 'qwen-token-plan',
-    name: 'Qwen Token Plan',
-    authMethods: ['api_key'],
-    envVar: 'QWEN_TOKEN_PLAN_API_KEY',
-  },
-  {
-    id: 'qwen-token-plan-cn',
-    name: 'Qwen Token Plan CN',
-    authMethods: ['api_key'],
-    envVar: 'QWEN_TOKEN_PLAN_CN_API_KEY',
-  },
-  {
-    id: 'qwen-token-plan-individual',
-    name: 'Qwen Token Plan Individual',
-    authMethods: ['api_key'],
-    envVar: 'QWEN_TOKEN_PLAN_API_KEY',
-  },
-  {
-    id: 'openrouter',
-    name: 'OpenRouter',
-    authMethods: ['oauth', 'api_key'],
-    envVar: 'OPENROUTER_API_KEY',
-    keyUrl: 'openrouter.ai/keys',
-  },
-  {
-    id: 'vercel-ai-gateway',
-    name: 'Vercel AI Gateway',
-    authMethods: ['api_key'],
-    envVar: 'AI_GATEWAY_API_KEY',
-  },
-  {
-    id: 'zai',
-    name: 'z.ai',
-    authMethods: ['api_key'],
-    envVar: 'ZAI_API_KEY',
-  },
-  {
-    id: 'minimax',
-    name: 'MiniMax',
-    authMethods: ['api_key'],
-    envVar: 'MINIMAX_API_KEY',
-  },
-  {
-    id: 'minimax-cn',
-    name: 'MiniMax China',
-    authMethods: ['api_key'],
-    envVar: 'MINIMAX_CN_API_KEY',
-  },
-  {
-    id: 'moonshotai',
-    name: 'Moonshot AI',
-    authMethods: ['api_key'],
-    envVar: 'MOONSHOT_API_KEY',
-  },
-  {
-    id: 'moonshotai-cn',
-    name: 'Moonshot AI China',
-    authMethods: ['api_key'],
-    envVar: 'MOONSHOT_API_KEY',
-  },
-  {
-    id: 'huggingface',
-    name: 'Hugging Face',
-    authMethods: ['api_key'],
-    envVar: 'HF_TOKEN',
-  },
-  {
-    id: 'fireworks',
-    name: 'Fireworks AI',
-    authMethods: ['api_key'],
-    envVar: 'FIREWORKS_API_KEY',
-  },
-  {
-    id: 'opencode',
-    name: 'OpenCode',
-    authMethods: ['api_key'],
-    envVar: 'OPENCODE_API_KEY',
-  },
-  {
-    id: 'opencode-go',
-    name: 'OpenCode Go',
-    authMethods: ['api_key'],
-    envVar: 'OPENCODE_API_KEY',
-  },
-  {
-    id: 'kimi-coding',
-    name: 'Kimi Coding',
-    authMethods: ['oauth', 'api_key'],
-    envVar: 'KIMI_API_KEY',
-  },
-  {
-    id: 'cloudflare-workers-ai',
-    name: 'Cloudflare Workers AI',
-    authMethods: ['api_key'],
-    envVar: 'CLOUDFLARE_API_KEY',
-  },
-  {
-    id: 'cloudflare-ai-gateway',
-    name: 'Cloudflare AI Gateway',
-    authMethods: ['api_key'],
-    envVar: 'CLOUDFLARE_API_KEY',
-  },
-  {
-    id: 'xiaomi',
-    name: 'Xiaomi',
-    authMethods: ['api_key'],
-    envVar: 'XIAOMI_API_KEY',
-  },
-  {
-    id: 'xiaomi-token-plan-cn',
-    name: 'Xiaomi Token Plan China',
-    authMethods: ['api_key'],
-    envVar: 'XIAOMI_TOKEN_PLAN_CN_API_KEY',
-  },
-  {
-    id: 'xiaomi-token-plan-ams',
-    name: 'Xiaomi Token Plan Amsterdam',
-    authMethods: ['api_key'],
-    envVar: 'XIAOMI_TOKEN_PLAN_AMS_API_KEY',
-  },
-  {
-    id: 'xiaomi-token-plan-sgp',
-    name: 'Xiaomi Token Plan Singapore',
-    authMethods: ['api_key'],
-    envVar: 'XIAOMI_TOKEN_PLAN_SGP_API_KEY',
-  },
-];
+// Pi owns provider membership, display names and authentication methods.
+// Its auth resolver does not expose environment variable names for setup UI.
+const setupHints: Record<string, Partial<Pick<ProviderInfo, 'envVar' | 'envVarAliases' | 'keyPrefix' | 'keyUrl'>>> = {
+  'anthropic': { keyPrefix: 'sk-ant-', keyUrl: 'console.anthropic.com/settings/keys' },
+  'openai': { keyPrefix: 'sk-proj-', keyUrl: 'platform.openai.com/api-keys' },
+  'azure': { envVar: 'AZURE_OPENAI_API_KEY' },
+  'google': { envVar: 'GEMINI_API_KEY', keyUrl: 'aistudio.google.com/apikey' },
+  'google-vertex': { envVar: 'GOOGLE_CLOUD_API_KEY' },
+  'deepseek': { keyUrl: 'platform.deepseek.com/api_keys' },
+  'mistral': { keyUrl: 'console.mistral.ai/api-keys' },
+  'groq': { keyUrl: 'console.groq.com/keys' },
+  'cerebras': { keyUrl: 'cloud.cerebras.ai' },
+  'xai': { keyUrl: 'console.x.ai' },
+  'amazon-bedrock': { envVar: 'AWS_BEARER_TOKEN_BEDROCK' },
+  'qwen-token-plan': { envVar: 'QWEN_TOKEN_PLAN_TEAM_API_KEY', envVarAliases: ['QWEN_TOKEN_PLAN_API_KEY'] },
+  'qwen-token-plan-cn': { envVar: 'QWEN_TOKEN_PLAN_TEAM_CN_API_KEY', envVarAliases: ['QWEN_TOKEN_PLAN_CN_API_KEY'] },
+  'qwen-token-plan-individual': { envVar: 'QWEN_TOKEN_PLAN_INDIVIDUAL_API_KEY', envVarAliases: ['QWEN_TOKEN_PLAN_API_KEY'] },
+  'qwen-token-plan-individual-cn': { envVar: 'QWEN_TOKEN_PLAN_INDIVIDUAL_CN_API_KEY', envVarAliases: ['QWEN_TOKEN_PLAN_CN_API_KEY'] },
+  'openrouter': { keyUrl: 'openrouter.ai/keys' },
+  'vercel-ai-gateway': { envVar: 'AI_GATEWAY_API_KEY' },
+  'moonshotai': { envVar: 'MOONSHOT_API_KEY' },
+  'moonshotai-cn': { envVar: 'MOONSHOT_API_KEY' },
+  'huggingface': { envVar: 'HF_TOKEN' },
+  'opencode-go': { envVar: 'OPENCODE_API_KEY' },
+  'kimi-coding': { envVar: 'KIMI_API_KEY' },
+  'cloudflare-workers-ai': { envVar: 'CLOUDFLARE_API_KEY' },
+  'cloudflare-ai-gateway': { envVar: 'CLOUDFLARE_API_KEY' },
+  'github-copilot': { envVar: 'COPILOT_GITHUB_TOKEN' },
+};
 
-// ---------------------------------------------------------------------------
-// OAuth Providers
-// ---------------------------------------------------------------------------
+export const PROVIDER_REGISTRY: ProviderInfo[] = builtinProviders()
+  .filter(provider => provider.getModels().length > 0)
+  .map(provider => {
+    const authMethods: AuthMethod[] = [];
+    // The OpenAI browser flow requires a host-provided device ID.
+    if (provider.auth.oauth && provider.id !== 'openai') authMethods.push('oauth');
+    if (provider.auth.apiKey) authMethods.push('api_key');
+    return {
+      id: provider.id,
+      name: provider.name,
+      authMethods,
+      ...(provider.auth.apiKey && { envVar: provider.id.toUpperCase().replaceAll('-', '_') + '_API_KEY' }),
+      ...setupHints[provider.id],
+    };
+  });
 
-/**
- * Provider IDs Cortex supports an OAuth login for. pi owns which providers
- * ship an OAuth flow; `ProviderManager.listOAuthCapableProviders()` is this
- * list limited to the logins the installed pi has. pi's other logins (Sign
- * in with ChatGPT on 'openai') are out of scope.
- */
-export const OAUTH_PROVIDER_IDS: string[] = [
-  'anthropic',
-  'github-copilot',
-  'kimi-coding',
-  'meta',
-  'openai-codex',
-  'openrouter',
-  'radius',
-  'xai',
-];
+export const OAUTH_PROVIDER_IDS = PROVIDER_REGISTRY
+  .filter(provider => provider.authMethods.includes('oauth'))
+  .map(provider => provider.id);
 
 // ---------------------------------------------------------------------------
 // Model Defaults
@@ -380,11 +130,11 @@ export interface ProviderCacheConfig {
   shortTtlMs: number;
   /** Long-term cache TTL in ms (0 if unsupported). */
   longTtlMs: number;
-  /** Write cost multiplier vs base input price for short cache (1.0 = free). */
+  /** @deprecated Historical short-write multiplier. Use the Pi model’s cost or request usage. */
   shortWritePremium: number;
-  /** Write cost multiplier vs base input price for long cache. */
+  /** @deprecated Historical long-write multiplier. Use the Pi model’s cost or request usage. */
   longWritePremium: number;
-  /** Read cost multiplier vs base input price (0.1 = 90% discount). */
+  /** @deprecated Historical read multiplier. Use the Pi model’s cost or request usage. */
   readDiscount: number;
   /** Whether the TTL resets on each cache hit. */
   ttlResetsOnHit: boolean;

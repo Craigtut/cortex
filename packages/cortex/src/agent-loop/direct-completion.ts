@@ -11,7 +11,7 @@ import {
   resolveDirectCompletionContext,
 } from '../cache-breakpoints.js';
 import type { CacheBreakpointIndices, DirectCompletionContext } from '../cache-breakpoints.js';
-import type { Context, ModelAuth } from '@earendil-works/pi-ai';
+import type { ClientIdentity, Context, ModelAuth } from '@earendil-works/pi-ai';
 import { toError } from '../error-classifier.js';
 import { streamModel } from '../model-runtime.js';
 import type { ModelRequestOptions } from '../model-runtime.js';
@@ -60,6 +60,7 @@ export interface DirectCompletionPorts {
   getAuth: ((provider: string) => Promise<ModelAuth | undefined>) | undefined;
   /** Let pi resolve ambient credentials when no key was resolved (AgentLoopConfig.ambientCredentials). */
   ambientCredentials: boolean;
+  identity?: ClientIdentity | undefined;
   cacheRetention(): CacheRetention | null;
   sessionId(): string | null;
   isAborted(): boolean;
@@ -235,7 +236,9 @@ export class DirectCompletions {
     options?: DirectCompletionOptions,
     breakpointIndices?: CacheBreakpointIndices | null,
   ): Record<string, unknown> {
-    const completeOptions: Record<string, unknown> = {};
+    // One-shot transcripts share cache affinity with the loop, but own no conversation thread.
+    const completeOptions: Record<string, unknown> = { disableContinuation: true };
+    if (this.ports.identity) completeOptions['identity'] = this.ports.identity;
     const cacheRetention = options?.cacheRetention ?? this.ports.cacheRetention();
     const sessionId = options?.sessionId ?? this.ports.sessionId();
 

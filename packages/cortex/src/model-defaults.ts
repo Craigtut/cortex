@@ -13,6 +13,7 @@
  * Reference: provider-manager.md
  */
 
+import { newestInFamily } from './model-family.js';
 import { builtinProviders, getBuiltinModels } from '@earendil-works/pi-ai/providers/all';
 
 /**
@@ -37,7 +38,7 @@ type FamilyName =
   | 'mimo-pro'
   | 'mistral-large'
   | 'gpt-oss'
-  | 'ring';
+  | 'ling-flash';
 
 const FAMILIES: Record<FamilyName, RegExp> = {
   'claude-opus': /(?:^|[/.])claude-opus-(\d+)(?:[.-](\d{1,2}))?$/i,
@@ -56,7 +57,7 @@ const FAMILIES: Record<FamilyName, RegExp> = {
   'mimo-pro': /(?:^|\/)mimo-v(\d+)(?:\.(\d+))?-pro$/i,
   'mistral-large': /^mistral-large-(\d{4})$/,
   'gpt-oss': /(?:^|\/)gpt-oss-(\d+)b$/i,
-  ring: /^ring-(\d+)(?:\.(\d+))?-1t$/i,
+  'ling-flash': /^ling-(\d+)(?:\.(\d+))?-flash$/i,
 };
 
 /** The family each provider defaults to. */
@@ -84,11 +85,12 @@ export const PRIMARY_MODEL_FAMILIES: Readonly<Record<string, FamilyName>> = {
   'qwen-token-plan': 'qwen-max',
   'qwen-token-plan-cn': 'qwen-max',
   'qwen-token-plan-individual': 'qwen-max',
+  'qwen-token-plan-individual-cn': 'qwen-max',
   xiaomi: 'mimo-pro',
   'xiaomi-token-plan-cn': 'mimo-pro',
   'xiaomi-token-plan-ams': 'mimo-pro',
   'xiaomi-token-plan-sgp': 'mimo-pro',
-  'ant-ling': 'ring',
+  'ant-ling': 'ling-flash',
 };
 
 /**
@@ -108,26 +110,6 @@ export const FALLBACK_FAMILY_ORDER: readonly FamilyName[] = [
   'mimo-pro',
   'gpt-oss',
 ];
-
-/** The newest id in `ids` matching `family`, or undefined. Ties keep catalog order. */
-function newestInFamily(ids: readonly string[], family: RegExp): string | undefined {
-  let best: { id: string; version: number[] } | undefined;
-  for (const id of ids) {
-    const match = family.exec(id);
-    if (!match) continue;
-    const version = match.slice(1).map((part) => (part === undefined ? 0 : Number(part)));
-    if (!best || compareVersions(version, best.version) > 0) best = { id, version };
-  }
-  return best?.id;
-}
-
-function compareVersions(left: readonly number[], right: readonly number[]): number {
-  for (let i = 0; i < Math.max(left.length, right.length); i++) {
-    const difference = (left[i] ?? 0) - (right[i] ?? 0);
-    if (difference !== 0) return difference;
-  }
-  return 0;
-}
 
 /**
  * The default primary model for `provider` among `ids` (its catalog, in

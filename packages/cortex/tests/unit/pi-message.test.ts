@@ -113,6 +113,11 @@ describe('pi-message', () => {
       });
     });
 
+    it('retains a billed amount even when no tokens were reported', () => {
+      expect(readUsage({ cost: { total: 0.03, totalFromProvider: true } }, { requireNonZero: true })?.cost)
+        .toMatchObject({ total: 0.03, totalFromProvider: true });
+    });
+
     it('readUsage with requireNonZero drops an all-zero usage', () => {
       expect(readUsage({ input: 0, output: 0 })).not.toBeNull();
       expect(readUsage({ input: 0, output: 0 }, { requireNonZero: true })).toBeNull();

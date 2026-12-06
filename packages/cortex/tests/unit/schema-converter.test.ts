@@ -107,3 +107,41 @@ describe('zodToTypebox', () => {
     );
   });
 });
+
+describe('tool argument preparation', () => {
+  it('normalizes before approval, rejects invalid refinements and executes the approved value', async () => {
+    const { runToolCall } = await import('@earendil-works/pi-agent-core');
+    const { Type } = await import('typebox');
+    const { zodToolParameters } = await import('../../src/schema-converter.js');
+    const { withTypeBoxValidation } = await import('../../src/typebox-tool-validation.js');
+    const schema = z.object({ name: z.string().trim().refine(text => text === 'approved') });
+    const legacy = withTypeBoxValidation({
+      name: 'legacy', description: '', parameters: Type.Object({ name: Type.Refine(Type.String(), text => text === 'approved') }),
+      execute: async () => '',
+    });
+    const approved: unknown[] = [];
+    const executed: unknown[] = [];
+    const tools = [
+      { name: 'zod', ...zodToolParameters(schema) }, legacy,
+    ].map(tool => ({
+      ...tool, description: '', label: tool.name,
+      execute: async (_id: string, args: unknown) => {
+        executed.push(args);
+        return { content: [], details: {} };
+      },
+    }));
+    const call = (name: string, value: string) => runToolCall({
+      type: 'toolCall', id: name, name, arguments: { name: value },
+    }, {
+      tools: tools as Parameters<typeof runToolCall>[1]['tools'],
+      assistantMessage: {} as Parameters<typeof runToolCall>[1]['assistantMessage'],
+      context: { messages: [], tools: [] },
+      beforeToolCall: async ({ args }) => { approved.push(args); return undefined; },
+    });
+    expect((await call('legacy', 'invalid')).isError).toBe(true);
+    expect((await call('zod', 'invalid')).isError).toBe(true);
+    expect((await call('zod', ' approved ')).isError).toBe(false);
+    expect(approved).toEqual([{ name: 'approved' }]);
+    expect(executed).toEqual(approved);
+  });
+});

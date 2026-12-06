@@ -28,6 +28,8 @@ export interface CustomModelConfig {
   compat?: {
     /** Whether the server supports the 'developer' role (default: true). */
     supportsDeveloperRole?: boolean | undefined;
+    /** Send an empty tool list when tool calls remain in history (older proxies). */
+    requiresToolsWithToolHistory?: boolean | undefined;
     /** Whether the server supports reasoning_effort (default: true). */
     supportsReasoningEffort?: boolean | undefined;
   } | undefined;

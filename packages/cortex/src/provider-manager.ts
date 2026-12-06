@@ -20,7 +20,7 @@ import {
   OAUTH_PROVIDER_IDS,
 } from './provider-registry.js';
 import type { ProviderInfo, ModelInfo } from './provider-registry.js';
-import type { CortexModel } from './model-wrapper.js';
+import { wrapModel, type CortexModel } from './model-wrapper.js';
 import type { OllamaModelConfig } from './providers/ollama/runtime.js';
 import type {
   OAuthCallbacks,
@@ -30,7 +30,7 @@ import { OAUTH_CALLBACK_ROUTES } from './provider-manager/oauth-callback-page.js
 import type { OAuthCallbackRoute } from './provider-manager/oauth-callback-page.js';
 import { OAuthFlows } from './provider-manager/oauth-flows.js';
 import { errorMessageOf } from './error-classifier.js';
-import type { AuthOperationOptions, CredentialStore, ModelAuth } from '@earendil-works/pi-ai';
+import type { AuthOperationOptions, ClassifierApi, ClassifierContext, ClassifierModel, ClassifierOptions, ClassifierResult, CredentialStore, ModelAuth } from '@earendil-works/pi-ai';
 import {
   CredentialStatusTracker,
   isAbort,
@@ -38,7 +38,8 @@ import {
   statusFromFailure,
 } from './provider-manager/credential-status.js';
 import type { CredentialStatus, CredentialStatusListener } from './provider-manager/credential-status.js';
-import { ModelRuntime } from './model-runtime.js';
+import { ModelRuntime, requestIdentity } from './model-runtime.js';
+import { AccountCatalog, bindCatalog } from './provider-manager/account-catalog.js';
 import { listProviderModels } from './provider-manager/model-catalog.js';
 import { validateProviderApiKey } from './provider-manager/api-key-validation.js';
 import type { ApiKeyValidationResult } from './provider-manager/api-key-validation.js';
@@ -78,6 +79,13 @@ export type { CustomModelConfig } from './provider-manager/model-factory.js';
 // IProviderManager interface
 // ---------------------------------------------------------------------------
 
+export interface ListModelsOptions extends AuthOperationOptions {
+  /** Refresh account-specific prices and limits when supported, using the static catalog offline. */
+  accountSpecific?: boolean;
+}
+
+export type ClassificationOptions = Pick<ClassifierOptions, 'apiKey' | 'signal' | 'sessionId' | 'temperature' | 'identity'>;
+
 /**
  * Interface for provider management operations.
  * Consumers can mock this for testing.
@@ -86,7 +94,12 @@ export interface IProviderManager {
   // Discovery
   listProviders(): ProviderInfo[];
   listOAuthProviders(): string[];
-  listModels(provider: string): Promise<ModelInfo[]>;
+  listModels(provider: string, options?: ListModelsOptions): Promise<ModelInfo[]>;
+
+  /** Optional for existing host-supplied implementations of the provider interface. */
+  refreshModels?: ProviderManager['refreshModels'];
+  listClassifierModels?: ProviderManager['listClassifierModels'];
+  classify?: ProviderManager['classify'];
 
   // OAuth
   initiateOAuth(provider: string, callbacks: OAuthCallbacks): Promise<OAuthResult>;
@@ -148,6 +161,7 @@ export class ProviderManager implements IProviderManager {
   private readonly credentials: CredentialStore | undefined;
   private readonly credentialStatus = new CredentialStatusTracker();
   private readonly ambientCredentials: boolean;
+  private accountCatalog?: AccountCatalog;
   private modelRuntime: ModelRuntime | null = null;
 
   constructor(options: ProviderManagerOptions = {}) {
@@ -194,8 +208,47 @@ export class ProviderManager implements IProviderManager {
    * @returns Array of ModelInfo
    * @throws Error if pi-ai is not installed
    */
-  async listModels(provider: string): Promise<ModelInfo[]> {
-    return listProviderModels(provider);
+  async listModels(provider: string, options?: ListModelsOptions): Promise<ModelInfo[]> {
+    if (options?.accountSpecific && provider === 'openrouter') {
+      try {
+        await this.refreshModels(provider, options);
+      } catch {
+        options.signal?.throwIfAborted();
+        // Offline: reuse a snapshot for the same account, or the bundled catalog.
+      }
+    }
+    const catalog = await this.accountCatalog?.get(provider);
+    return listProviderModels(provider, catalog);
+  }
+
+  /** Refresh the provider's account-specific catalog. Lists and resolved handles then share the snapshot. */
+  async refreshModels(provider: string, options?: AuthOperationOptions): Promise<void> {
+    this.accountCatalog ??= new AccountCatalog(this.runtime().models);
+    await this.accountCatalog.refresh(provider, options?.signal);
+  }
+
+  // -----------------------------------------------------------------------
+  // Classification
+  // -----------------------------------------------------------------------
+
+  /** Configured classifier models, including providers that serve classifiers exclusively. */
+  listClassifierModels(provider?: string, options?: AuthOperationOptions): Promise<readonly ClassifierModel<ClassifierApi>[]> {
+    return this.runtime().models.getAvailableOfType('classifier', provider, options);
+  }
+
+  /** Execute a native classifier. Provider errors and cancellation are represented in stopReason. */
+  classify(provider: string, modelId: string, context: ClassifierContext, options: ClassificationOptions = {}): Promise<ClassifierResult> {
+    const models = this.runtime().models;
+    const model = models.getModelOfType('classifier', provider, modelId);
+    if (!model) return Promise.reject(new Error(`Unknown classifier "${modelId}" for provider "${provider}"`));
+    const { apiKey, signal, temperature, sessionId, identity } = options;
+    return models.classify(model, context, {
+      ...(apiKey && { apiKey }),
+      ...(signal && { signal }),
+      ...(temperature !== undefined && { temperature }),
+      ...(sessionId && { sessionId }),
+      identity: requestIdentity(identity),
+    });
   }
 
   // -----------------------------------------------------------------------
@@ -362,8 +415,9 @@ export class ProviderManager implements IProviderManager {
    */
   checkEnvApiKey(provider: string): string | null {
     const entry = PROVIDER_REGISTRY.find(p => p.id === provider);
-    if (entry?.envVar) {
-      const value = process.env[entry.envVar];
+    if (!entry?.envVar) return null;
+    for (const name of [entry.envVar, ...(entry.envVarAliases ?? [])]) {
+      const value = process.env[name];
       if (value && value.length > 0) return value;
     }
     return null;
@@ -387,7 +441,11 @@ export class ProviderManager implements IProviderManager {
    * @throws Error if the provider/model is unknown to pi-ai
    */
   async resolveModel(provider: string, modelId: string): Promise<CortexModel> {
-    return resolveCatalogModel(provider, modelId);
+    const catalog = await this.accountCatalog?.get(provider);
+    if (!catalog) return resolveCatalogModel(provider, modelId);
+    const model = catalog.find(candidate => candidate.id === modelId);
+    if (!model) throw new Error(`Unknown model "${modelId}" for provider "${provider}" in the account catalog`);
+    return bindCatalog(wrapModel(model, provider, model.id), catalog);
   }
 
   /**

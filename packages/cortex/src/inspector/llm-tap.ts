@@ -5,7 +5,7 @@
  * DirectCompletions), only while the probe is active.
  *
  * It chains the caller's onPayload and onResponse hooks rather than replacing
- * them, so the recorded payload is the one actually sent (after Cortex's
+ * them, so the recorded payload is the logical request Pi received (after Cortex's
  * cache breakpoint stamping), and it observes the returned event stream
  * without consuming it.
  */
@@ -91,6 +91,7 @@ export function tapModelRequest<S extends TapStream, O extends TapOptions>(
   });
 
   const callerOnPayload = options.onPayload;
+  let responseAttempt = 0;
   const callerOnResponse = options.onResponse;
   const tapped: O = {
     ...options,
@@ -103,6 +104,7 @@ export function tapModelRequest<S extends TapStream, O extends TapOptions>(
     onResponse: async (response: { status: number; headers: Record<string, string> }, m: never) => {
       probe.emit('llm.response_headers', recordScope, {
         callId,
+        attempt: ++responseAttempt,
         status: response.status,
         headers: redactHeaders(response.headers),
       });
@@ -176,6 +178,7 @@ function toUsage(raw: unknown): UsageData | undefined {
     cacheWrite: num(u['cacheWrite']),
     ...(typeof u['cacheWrite1h'] === 'number' ? { cacheWrite1h: u['cacheWrite1h'] } : {}),
     ...(typeof u['reasoning'] === 'number' ? { reasoning: u['reasoning'] } : {}),
+    ...(typeof cost?.['totalFromProvider'] === 'boolean' && { totalFromProvider: cost['totalFromProvider'] }),
     ...(cost && typeof cost['total'] === 'number' ? { costUsd: cost['total'] } : {}),
   };
 }

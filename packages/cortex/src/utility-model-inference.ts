@@ -1,3 +1,5 @@
+import { newestInFamily } from './model-family.js';
+
 type RawModel = Record<string, unknown>;
 
 const MIN_UTILITY_CONTEXT_WINDOW = 32_000;
@@ -61,6 +63,12 @@ export function inferUtilityModel(models: readonly RawModel[] | null | undefined
     .map(toUtilityCandidate)
     .filter((candidate): candidate is UtilityCandidate => candidate !== null);
 
+  if (capable.length && capable.every(({ model }) => model['provider'] === 'openai' || model['provider'] === 'openai-codex')) {
+    const latest = newestInFamily(capable.map(candidate => candidate.id), /^gpt-(\d+)(?:\.(\d+))?-luna$/);
+    const luna = capable.find(candidate => candidate.id === latest);
+    if (luna) return luna.model;
+  }
+
   const utilityCandidates = capable.filter(candidate => candidate.utilityScore > 0);
   if (utilityCandidates.length > 0) {
     return [...utilityCandidates].sort(compareUtilityCandidates)[0]!.model;
@@ -80,7 +88,7 @@ export function inferUtilityModelId(models: readonly RawModel[] | null | undefin
 
 function toUtilityCandidate(model: RawModel): UtilityCandidate | null {
   const id = getString(model['id']) ?? getString(model['name']);
-  if (!id) return null;
+  if (!id || model['enabled'] === false) return null;
 
   const name = getString(model['name']) ?? id;
   const searchable = `${id} ${name}`.toLowerCase();

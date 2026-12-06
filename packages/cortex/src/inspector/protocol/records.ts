@@ -59,6 +59,7 @@ export interface UsageData {
   cacheWrite1h?: number;
   reasoning?: number;
   costUsd?: number;
+  totalFromProvider?: boolean;
 }
 
 export interface AgentInfo {
@@ -208,7 +209,7 @@ export interface RecordDataMap {
     toolsHash?: BlobRef;
   };
   'llm.payload': { callId: string; payload: BlobRef };
-  'llm.response_headers': { callId: string; status: number; headers: Record<string, string> };
+  'llm.response_headers': { callId: string; attempt?: number; status: number; headers: Record<string, string> };
   'llm.first_token': { callId: string; msSinceRequest: number };
   'llm.response': {
     callId: string;

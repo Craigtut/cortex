@@ -307,6 +307,8 @@ export class OAuthFlows {
               url: event.verificationUri,
               flowType: 'device_code',
               deviceCode: event.userCode,
+              openBrowserOnConfirm: event.openBrowserOnConfirm,
+              copyCodeOnConfirm: event.copyCodeOnConfirm,
               instructions: `Enter code ${event.userCode}`,
             });
             return;

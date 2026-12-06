@@ -23,6 +23,7 @@ import type { LoopCompletionApi, LoopContextApi, LoopRunApi } from '../agent-loo
 /** What the lookup fleet drives on each ephemeral lookup loop. */
 type LookupLoop = LoopRunApi & LoopContextApi & LoopCompletionApi;
 import type { CortexLogger, SessionUsage } from '../types.js';
+import { addSessionUsage, cloneSessionUsage, zeroSessionUsage } from '../session-usage.js';
 import { NOOP_LOGGER } from '../noop-logger.js';
 import { errorMessageOf } from '../error-classifier.js';
 import { spokenText } from '../working-tags.js';
@@ -114,11 +115,7 @@ export class QuickLookupManager {
   private nextAliasNumber = 1;
   private idleWaiters: Array<() => void> = [];
   /** Accumulated spend of settled lookups (live loops report via events). */
-  private settledUsage: SessionUsage = {
-    totalCost: 0,
-    totalTurns: 0,
-    tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-  };
+  private settledUsage = zeroSessionUsage();
   private destroyed = false;
 
   constructor(ports: QuickLookupPorts, options?: QuickLookupOptions) {
@@ -135,11 +132,7 @@ export class QuickLookupManager {
 
   /** Total spend of lookups that have settled (facade usage aggregate). */
   getSettledUsage(): SessionUsage {
-    return {
-      totalCost: this.settledUsage.totalCost,
-      totalTurns: this.settledUsage.totalTurns,
-      tokens: { ...this.settledUsage.tokens },
-    };
+    return cloneSessionUsage(this.settledUsage);
   }
 
   /**
@@ -278,12 +271,7 @@ export class QuickLookupManager {
   private accumulateUsage(loop: LookupLoop): void {
     try {
       const usage = loop.getSessionUsage();
-      this.settledUsage.totalCost += usage.totalCost;
-      this.settledUsage.totalTurns += usage.totalTurns;
-      this.settledUsage.tokens.input += usage.tokens.input;
-      this.settledUsage.tokens.output += usage.tokens.output;
-      this.settledUsage.tokens.cacheRead += usage.tokens.cacheRead;
-      this.settledUsage.tokens.cacheWrite += usage.tokens.cacheWrite;
+      this.settledUsage = addSessionUsage(this.settledUsage, usage);
     } catch {
       // A loop torn down mid-read loses its (small) spend from the
       // aggregate; never from the budget guard, which saw the live events.

@@ -178,8 +178,7 @@ function numberOr0(record: RawRecord, key: string): number {
 /**
  * Typed usage from a pi-ai Usage object (`{ input, output, cacheRead,
  * cacheWrite, totalTokens, cost: {...} }`), missing fields read as 0.
- * With `requireNonZero`, a usage whose input, output, cacheRead, and
- * totalTokens are all zero reads as absent.
+ * With `requireNonZero`, a usage with zero tokens and zero cost reads as absent.
  */
 export function readUsage(
   raw: unknown,
@@ -192,13 +191,13 @@ export function readUsage(
   const cacheRead = numberOr0(u, 'cacheRead');
   const cacheWrite = numberOr0(u, 'cacheWrite');
   const totalTokens = typeof u['totalTokens'] === 'number' ? u['totalTokens'] : input + output;
+  const c = asRecord(u['cost']);
   if (
     options?.requireNonZero &&
-    input === 0 && output === 0 && cacheRead === 0 && totalTokens === 0
+    input === 0 && output === 0 && cacheRead === 0 && cacheWrite === 0 && totalTokens === 0 && (!c || numberOr0(c, 'total') === 0)
   ) {
     return null;
   }
-  const c = asRecord(u['cost']);
   const cost = c
     ? {
         input: numberOr0(c, 'input'),
@@ -206,6 +205,7 @@ export function readUsage(
         cacheRead: numberOr0(c, 'cacheRead'),
         cacheWrite: numberOr0(c, 'cacheWrite'),
         total: numberOr0(c, 'total'),
+        ...(typeof c['totalFromProvider'] === 'boolean' && { totalFromProvider: c['totalFromProvider'] }),
       }
     : { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
   return { input, output, cacheRead, cacheWrite, totalTokens, cost };

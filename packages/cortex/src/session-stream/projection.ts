@@ -126,5 +126,10 @@ function loopUsage(breakdown: CortexAgentUsageBreakdown, key: string): SessionUs
 }
 
 function totals(usage: SessionUsage): UsageTotals {
-  return { costUsd: usage.totalCost, turns: usage.totalTurns, tokens: { ...usage.tokens } };
+  return {
+    costUsd: usage.totalCost,
+    ...(usage.providerReportedCost !== undefined && { providerReportedCostUsd: usage.providerReportedCost }),
+    turns: usage.totalTurns,
+    tokens: { ...usage.tokens },
+  };
 }

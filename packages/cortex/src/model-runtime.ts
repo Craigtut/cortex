@@ -21,6 +21,7 @@
  * accepts in place of a key, takes pi's (env-blind) resolution instead.
  */
 
+import { trackSessionStream } from './agent-loop/provider-session.js';
 import { inspectorProbe } from './inspector/probe.js';
 import { tapModelRequest } from './inspector/llm-tap.js';
 import type { InspectScope } from './inspector/scope.js';
@@ -31,6 +32,7 @@ import type {
   AssistantMessageEventStream,
   AuthContext,
   Context,
+  ClientIdentity,
   CredentialStore,
   Model,
   ModelAuth,
@@ -46,6 +48,8 @@ import {
   defaultProviderAuthContext,
   InMemoryCredentialStore,
   normalizeContext,
+  mergeClientIdentity,
+  PI_ATTRIBUTION,
 } from '@earendil-works/pi-ai';
 import { anthropicMessagesApi } from '@earendil-works/pi-ai/api/anthropic-messages.lazy';
 import { azureOpenAIResponsesApi } from '@earendil-works/pi-ai/api/azure-openai-responses.lazy';
@@ -369,16 +373,22 @@ export function getModelRuntime(ambientCredentials = false): ModelRuntime {
   return envBlindRuntime;
 }
 
+export function requestIdentity(identity?: ClientIdentity): ClientIdentity {
+  return mergeClientIdentity({ attribution: PI_ATTRIBUTION }, identity)!;
+}
+
 /** Stream one request to a pi model at pi's API level. */
 export function streamModel(
   model: Model<Api>,
   context: Context,
   options: ModelRequestOptions = {},
 ): AssistantMessageEventStream {
-  const { ambientCredentials, inspect, ...streamOptions } = options;
+  const { ambientCredentials, inspect, telemetry: _telemetry, ...request } = options;
+  const streamOptions = { ...request, identity: requestIdentity(request.identity) };
   const runtime = getModelRuntime(ambientCredentials === true);
-  if (!inspectorProbe.active) return runtime.stream(model, context, streamOptions);
-  return tapModelRequest(inspectorProbe, inspect, model, context, streamOptions, (o) => runtime.stream(model, context, o));
+  const send = (options: typeof streamOptions) => runtime.stream(model, context, options);
+  const stream = inspectorProbe.active ? tapModelRequest(inspectorProbe, inspect, model, context, streamOptions, send) : send(streamOptions);
+  return trackSessionStream(streamOptions.sessionId, stream);
 }
 
 /** Stream one request to a pi model at pi's reasoning level. */
@@ -387,10 +397,12 @@ export function streamModelSimple(
   context: Context,
   options: SimpleModelRequestOptions = {},
 ): AssistantMessageEventStream {
-  const { ambientCredentials, inspect, ...streamOptions } = options;
+  const { ambientCredentials, inspect, telemetry: _telemetry, ...request } = options;
+  const streamOptions = { ...request, identity: requestIdentity(request.identity) };
   const runtime = getModelRuntime(ambientCredentials === true);
-  if (!inspectorProbe.active) return runtime.streamSimple(model, context, streamOptions);
-  return tapModelRequest(inspectorProbe, inspect, model, context, streamOptions, (o) => runtime.streamSimple(model, context, o));
+  const send = (options: typeof streamOptions) => runtime.streamSimple(model, context, options);
+  const stream = inspectorProbe.active ? tapModelRequest(inspectorProbe, inspect, model, context, streamOptions, send) : send(streamOptions);
+  return trackSessionStream(streamOptions.sessionId, stream);
 }
 
 /**

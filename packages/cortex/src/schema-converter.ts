@@ -1,16 +1,28 @@
 /**
  * Schema conversion utility: Zod -> JSON Schema -> TypeBox.
  *
- * Pi-agent-core uses TypeBox tool parameter schemas.
- * Consumer code continues using Zod. This module bridges the gap
- * at the tool registration boundary.
+ * Pi accepts JSON Schema. New Zod tools can retain their runtime parser.
+ * The TypeBox converter remains available for existing consumers.
  *
  * Handles BOTH Zod v3 schemas (used by @animus-labs/shared tools)
  * and Zod v4 schemas. Zod v3 schemas use `zod-to-json-schema`,
  * Zod v4 schemas use the native `toJSONSchema()`.
  */
 
+import { z } from 'zod';
 import { Type, type TSchema } from 'typebox';
+
+/**
+ * Parameter declaration for a Cortex tool authored with a synchronous Zod object schema.
+ * Pi validates the parsed object against the declaration before permissions and execution.
+ * Unrepresentable output types fail when the tool is defined.
+ */
+export function zodToolParameters<T extends z.ZodObject>(schema: T) {
+  return {
+    parameters: z.toJSONSchema(schema, { target: 'draft-7' }),
+    prepareArguments: (args: unknown): z.output<T> => schema.parse(args),
+  };
+}
 
 /**
  * Check if a schema is a Zod v3 schema (has _def property).

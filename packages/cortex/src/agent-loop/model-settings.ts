@@ -14,6 +14,7 @@ import { unwrapModel, wrapModel } from '../model-wrapper.js';
 import type { CortexModel } from '../model-wrapper.js';
 import { UTILITY_MODEL_OVERRIDES } from '../provider-registry.js';
 import type { AgentLoopConfig, CortexLogger } from '../types.js';
+import { catalogForHandle } from '../provider-manager/account-catalog.js';
 import { inferUtilityModel } from '../utility-model-inference.js';
 import type { CacheRetention, PiModel } from './pi-agent.js';
 
@@ -250,11 +251,13 @@ export class ModelSettings {
  * If 'default' or undefined, look up the provider default and preserve
  * the raw provider-specific fields from the primary pi-ai model.
  */
-function inferDefaultUtilityModel(provider: string): PiModel | null {
+function inferDefaultUtilityModel(primary: CortexModel): PiModel | null {
+  const provider = primary.provider;
+  const scoped = catalogForHandle(primary);
   const overrideModelId = UTILITY_MODEL_OVERRIDES[provider];
   if (overrideModelId) {
     try {
-      const overrideModel = (getPiModel as unknown as (provider: string, modelId: string) => unknown)(provider, overrideModelId);
+      const overrideModel = scoped ? scoped.find(model => model.id === overrideModelId) : (getPiModel as unknown as (provider: string, modelId: string) => unknown)(provider, overrideModelId);
       if (overrideModel) return overrideModel as PiModel;
     } catch {
       return null;
@@ -262,7 +265,7 @@ function inferDefaultUtilityModel(provider: string): PiModel | null {
   }
 
   try {
-    const models = (getPiModels as unknown as (provider: string) => PiModel[])(provider);
+    const models = scoped ?? (getPiModels as unknown as (provider: string) => PiModel[])(provider);
     return inferUtilityModel(models as unknown as Array<Record<string, unknown>>) as PiModel | null;
   } catch {
     return null;
@@ -280,7 +283,7 @@ export function resolveUtilityModels(
   const primaryProvider = primaryModel.provider;
 
   if (!utilityModelConfig || utilityModelConfig === 'default') {
-    const utilityPiModel = inferDefaultUtilityModel(primaryProvider);
+    const utilityPiModel = inferDefaultUtilityModel(primaryModel);
     if (!utilityPiModel) {
       return {
         utilityModel: primaryModel,

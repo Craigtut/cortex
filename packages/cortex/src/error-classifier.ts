@@ -49,6 +49,8 @@ const BILLING_PATTERNS: RegExp[] = [
   /\bGoUsageLimitError\b/,
   /\bFreeUsageLimitError\b/,
   /monthly usage limit reached/i,
+  /"code"\s*:\s*"?1308(?!\d)/,
+  /subscription_sharing_workplace_individual_usage_limit_exceeded/i,
 ];
 
 /** OpenRouter: HTTP 402 with "Insufficient credits". */

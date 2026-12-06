@@ -13,7 +13,7 @@
  *   - working-tags.md
  */
 
-import type { ModelAuth } from '@earendil-works/pi-ai';
+import type { ClientIdentity, ModelAuth } from '@earendil-works/pi-ai';
 import type { CortexModel } from './model-wrapper.js';
 import type {
   ObservationalMemoryConfig,
@@ -76,6 +76,8 @@ export interface CortexUsage {
     cacheRead: number;
     cacheWrite: number;
     total: number;
+    /** Pi used the provider-reported bill for this total. */
+    totalFromProvider?: boolean;
   };
   /** Model identifier string (if available from the response). */
   model?: string;
@@ -98,6 +100,8 @@ export interface SessionUsage {
    * and forwarded children's) plus direct/utility completions.
    */
   totalCost: number;
+  /** Portion of totalCost reported directly by providers, in USD. */
+  providerReportedCost?: number;
   /** Total number of LLM turns across all loops. */
   totalTurns: number;
   /** Accumulated token counts across all recorded spend. */
@@ -351,6 +355,9 @@ export interface AgentLoopConfig {
    * never picked up silently.
    */
   ambientCredentials?: boolean;
+
+  /** Provider-facing identity. Defaults to Pi attribution. */
+  identity?: ClientIdentity;
 
   /** Ordered list of context slot names. Order defines position in the message array. */
   slots?: string[];

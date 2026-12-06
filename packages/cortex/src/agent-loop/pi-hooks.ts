@@ -101,6 +101,7 @@ export function buildPiAgentConfig(params: {
   const { cortexConfig, host } = params;
   const rawModel = unwrapModel(cortexConfig.model) as PiModel;
   const agentConfig: Record<string, unknown> = {
+    identity: cortexConfig.identity,
     initialState: {
       model: rawModel,
       tools: [],
@@ -118,10 +119,10 @@ export function buildPiAgentConfig(params: {
   const ambientCredentials = cortexConfig.ambientCredentials === true;
   const getAuth = cortexConfig.getAuth;
   agentConfig['streamFn'] = async (model: PiModel, context: Context, options?: SimpleStreamOptions) => {
-    const { retention, sessionId } = host()?.streamOptions() ?? { retention: null, sessionId: null };
     // A getAuth failure rejects the stream, which pi records on the run like
     // a failed getApiKey.
     const auth = getAuth ? await getAuth(model.provider) : undefined;
+    const { retention, sessionId } = host()?.streamOptions() ?? { retention: null, sessionId: null };
     return streamModelSimple(model, context, {
       ...options,
       inspect: host()?.inspectScope(),

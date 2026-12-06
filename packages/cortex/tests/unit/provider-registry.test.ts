@@ -50,10 +50,10 @@ describe('provider-registry', () => {
       expect(codex!.envVar).toBeUndefined();
     });
 
-    it('contains GitHub Copilot (OAuth only)', () => {
+    it('contains GitHub Copilot token and OAuth authentication', () => {
       const copilot = PROVIDER_REGISTRY.find(p => p.id === 'github-copilot');
       expect(copilot).toBeDefined();
-      expect(copilot!.authMethods).toEqual(['oauth']);
+      expect(copilot!.authMethods).toEqual(['oauth', 'api_key']);
     });
 
     it('contains Mistral, Groq, Cerebras, xAI, OpenRouter', () => {

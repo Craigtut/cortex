@@ -197,6 +197,13 @@ describe('classifyError', () => {
     const openAiQuota = (type: string): string =>
       `OpenAI API error (429): {"message":"You exceeded your current quota, please check your plan and billing details.","type":"${type}","param":null,"code":"${type}"}`;
 
+    it.each([
+      'HTTP 429: {"code":"1308","message":"usage limit reached"}',
+      'HTTP 429: subscription_sharing_workplace_individual_usage_limit_exceeded',
+    ])('classifies a plan limit as billing before the generic throttle rule', message => {
+      expect(classifyError(message).category).toBe('billing');
+    });
+
     it('classifies OpenAI insufficient_quota as billing, which is fatal', () => {
       const result = classifyError(openAiQuota('insufficient_quota'));
       expect(result.category).toBe('billing');
@@ -279,15 +286,19 @@ describe('classifyError', () => {
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
     });
 
-    it('reads a Cerebras body-less 413 as an overflow from the response it came on', () => {
+    it('treats HTTP 413 as overflow for every provider', () => {
+      expect(classifyError('413 status code (no body)').category).toBe('context_overflow');
+    });
+
+    it('reads a Cerebras body-less 400 as an overflow from the response it came on', () => {
       const failure = {
         role: 'assistant' as const, content: [], api: 'openai-completions', provider: 'cerebras', model: 'm',
-        usage: usage(0), stopReason: 'error' as const, errorMessage: '413 status code (no body)', timestamp: 0,
+        usage: usage(0), stopReason: 'error' as const, errorMessage: '400 status code (no body)', timestamp: 0,
       };
       // Precondition: the text alone says nothing about the provider.
-      expect(classifyError('413 status code (no body)').category).not.toBe('context_overflow');
+      expect(classifyError('400 status code (no body)').category).not.toBe('context_overflow');
 
-      expect(classifyError('413 status code (no body)', { assistantMessage: failure }).category)
+      expect(classifyError('400 status code (no body)', { assistantMessage: failure }).category)
         .toBe('context_overflow');
     });
   });

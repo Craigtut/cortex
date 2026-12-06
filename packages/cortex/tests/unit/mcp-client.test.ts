@@ -283,7 +283,13 @@ describe('McpClientManager', () => {
       expect(tools[0].description).toBe('Get weather forecast for a location');
     });
 
-    it('wraps JSON Schema as TypeBox Type.Unsafe', async () => {
+    it('passes the MCP input schema and its local references through to Pi', async () => {
+      const inputSchema = {
+        type: 'object',
+        properties: { location: { $ref: '#/$defs/place' } },
+        $defs: { place: { type: 'string', minLength: 1 } },
+      };
+      mockListTools.mockResolvedValueOnce({ tools: [{ name: 'weather', inputSchema }] });
       await manager.connect('weather', {
         transport: 'stdio',
         command: 'node',
@@ -291,10 +297,7 @@ describe('McpClientManager', () => {
       });
 
       const tools = manager.getTools();
-      // The parameters should contain the original JSON Schema structure
-      const params = tools[0].parameters as Record<string, unknown>;
-      expect(params.type).toBe('object');
-      expect((params.properties as Record<string, unknown>).location).toBeDefined();
+      expect(tools[0].parameters).toEqual(inputSchema);
     });
 
     it('calls tools/call with the original (un-prefixed) name', async () => {

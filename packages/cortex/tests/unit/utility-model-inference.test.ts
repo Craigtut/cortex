@@ -13,6 +13,14 @@ function model(id: string, input = 1, output = 1): Record<string, unknown> {
 }
 
 describe('utility-model-inference', () => {
+  it.each(['openai', 'openai-codex'])('prefers the newest eligible Luna on %s', provider => {
+    const candidates = ['gpt-6.9-luna', 'gpt-6.10-luna', 'gpt-5.4-nano', 'gpt-8-luna:batch']
+      .map(id => ({ ...model(id), provider }));
+    expect(inferUtilityModelId([...candidates, { ...model('gpt-7-luna'), provider, enabled: false }]))
+      .toBe('gpt-6.10-luna');
+    expect(inferUtilityModelId([{ ...model('gpt-5.4-nano'), provider }])).toBe('gpt-5.4-nano');
+  });
+
   it('prefers the newest utility-sized version over older cheaper versions', () => {
     expect(inferUtilityModelId([
       model('gpt-5.1-codex-mini', 0.25, 2),

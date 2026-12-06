@@ -11,6 +11,8 @@ export interface CortexTool<TParams = unknown, TResult = unknown> {
   name: string;
   description: string;
   parameters: unknown;
+  /** Parse model arguments before Pi validates them and Cortex checks permissions. */
+  prepareArguments?: (args: unknown) => TParams;
   execute: (params: TParams, context?: ToolExecuteContext) => Promise<TResult>;
 
   /**
@@ -78,6 +80,7 @@ export interface PiAgentTool<TParams = unknown, TResult = unknown> {
   name: string;
   description: string;
   parameters: unknown;
+  prepareArguments?: (args: unknown) => TParams;
   executionMode?: 'sequential' | 'parallel';
   execute: (
     toolCallId: string,
@@ -97,6 +100,7 @@ export function fromPiAgentTool<TParams = unknown, TResult = unknown>(
     name: tool.name,
     description: tool.description,
     parameters: tool.parameters,
+    ...(tool.prepareArguments && { prepareArguments: (args: unknown) => tool.prepareArguments!(args) }),
     execute: (params: TParams, context?: ToolExecuteContext) => {
       return tool.execute(
         context?.toolCallId ?? `${tool.name}-direct`,

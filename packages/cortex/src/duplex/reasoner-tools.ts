@@ -8,7 +8,8 @@
  * recovery, not a presence loop that must stay bounded).
  */
 
-import { Type } from 'typebox';
+import { z } from 'zod';
+import { zodToolParameters } from '../schema-converter.js';
 import type { CortexTool } from '../tool-contract.js';
 import type { WakeClass } from '../session-log.js';
 import type { SubAgentSnapshot } from '../types.js';
@@ -50,14 +51,10 @@ export function buildDeliverTool(router: DeliveryTarget): CortexTool {
       "finished results (default), 'silent' for milestones and progress " +
       'notes. The conversation surface rephrases; deliver substance, not ' +
       'presentation.',
-    parameters: Type.Object({
-      content: Type.String({ description: 'What to deliver.' }),
-      wake: Type.Optional(Type.Union([
-        Type.Literal('interrupt'),
-        Type.Literal('when_idle'),
-        Type.Literal('silent'),
-      ], { description: "Wake class. Default: 'when_idle'." })),
-    }),
+    ...zodToolParameters(z.object({
+      content: z.string().describe('What to deliver.'),
+      wake: z.enum(['interrupt', 'when_idle', 'silent']).describe("Wake class. Default: 'when_idle'.").optional(),
+    })),
     execute: async (params: unknown) => {
       const p = (params ?? {}) as Record<string, unknown>;
       const content = typeof p['content'] === 'string' ? p['content'].trim() : '';
@@ -102,10 +99,10 @@ export function buildSteerSubAgentTool(loop: SubAgentSteerTarget): CortexTool {
       'Redirect a running sub-agent without cancelling it. The message is ' +
       "queued into the sub-agent's run and lands at its next turn boundary. " +
       'Prefer this over cancel-and-respawn for changes of direction.',
-    parameters: Type.Object({
-      taskId: Type.String({ description: 'The sub-agent task id.' }),
-      message: Type.String({ description: 'The redirect, as one clear instruction.' }),
-    }),
+    ...zodToolParameters(z.object({
+      taskId: z.string().describe('The sub-agent task id.'),
+      message: z.string().describe('The redirect, as one clear instruction.'),
+    })),
     execute: async (params: unknown) => {
       const p = (params ?? {}) as Record<string, unknown>;
       const taskId = typeof p['taskId'] === 'string' ? p['taskId'] : '';

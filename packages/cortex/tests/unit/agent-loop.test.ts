@@ -253,7 +253,7 @@ describe('AgentLoop', () => {
       });
       const utilityModel = agent.getUtilityModel();
       expect(utilityModel.provider).toBe('openai');
-      expect(utilityModel.modelId).toBe('gpt-5.4-nano');
+      expect(utilityModel.modelId).toBe('gpt-6-luna');
     });
 
     it('uses primary model when no default mapping exists', () => {

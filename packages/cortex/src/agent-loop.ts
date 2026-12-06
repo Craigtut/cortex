@@ -74,6 +74,7 @@ import type { LoopPromptApi } from './agent-loop/api/prompt.js';
 import type { LoopRunApi, LoopRunInfo, PromptOptions } from './agent-loop/api/run.js';
 import type { LoopSubAgentApi } from './agent-loop/api/sub-agents.js';
 import type { LoopToolApi } from './agent-loop/api/tools.js';
+import { releaseProviderSession, retainProviderSession } from './agent-loop/provider-session.js';
 import { assembleLoop } from './agent-loop/assembly.js';
 import type { LoopParts } from './agent-loop/assembly.js';
 import { CHILD_SEED_CONTEXT_SLOT, prepareChildLoop } from './agent-loop/child-loop-config.js';
@@ -209,6 +210,7 @@ export class AgentLoop implements
     if (typeof config.initialBasePrompt === 'string') {
       this.setBasePrompt(config.initialBasePrompt);
     }
+    retainProviderSession(this.parts.models.sessionId);
   }
 
   // -----------------------------------------------------------------------
@@ -365,6 +367,9 @@ export class AgentLoop implements
       await this.parts.lifecycle.destroy(timeoutMs);
     } finally {
       this.parts.inspection.dispose();
+      const id = this.parts.models.sessionId;
+      this.parts.models.setSessionId(null);
+      releaseProviderSession(id);
     }
   }
 
@@ -558,7 +563,13 @@ export class AgentLoop implements
 
   setCacheRetention(value: 'none' | 'short' | 'long'): void { this.parts.models.setCacheRetention(value); }
   getCacheRetention(): 'none' | 'short' | 'long' | null { return this.parts.models.cacheRetention; }
-  setSessionId(value: string | null): void { this.parts.models.setSessionId(value); }
+  setSessionId(value: string | null): void {
+    const previous = this.parts.models.sessionId;
+    if (previous === value || this.state === 'destroying' || this.state === 'destroyed') return;
+    retainProviderSession(value);
+    this.parts.models.setSessionId(value);
+    releaseProviderSession(previous);
+  }
   getSessionId(): string | null { return this.parts.models.sessionId; }
   setContextWindow(contextWindow: number): void { this.parts.models.setContextWindow(contextWindow); }
   setContextWindowLimit(limit: number | null): void { this.parts.models.setContextWindowLimit(limit); }

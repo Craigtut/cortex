@@ -37,6 +37,7 @@ export function isZeroSessionUsage(usage: SessionUsage): boolean {
 export function cloneSessionUsage(usage: SessionUsage): SessionUsage {
   const copy: SessionUsage = {
     totalCost: usage.totalCost,
+    ...(usage.providerReportedCost !== undefined && { providerReportedCost: usage.providerReportedCost }),
     totalTurns: usage.totalTurns,
     tokens: { ...usage.tokens },
   };
@@ -55,6 +56,9 @@ export function cloneSessionUsage(usage: SessionUsage): SessionUsage {
 export function addSessionUsage(a: SessionUsage, b: SessionUsage): SessionUsage {
   const sum = cloneSessionUsage(a);
   sum.totalCost += b.totalCost;
+  if (b.providerReportedCost !== undefined) {
+    sum.providerReportedCost = (sum.providerReportedCost ?? 0) + b.providerReportedCost;
+  }
   sum.totalTurns += b.totalTurns;
   sum.tokens.input += b.tokens.input;
   sum.tokens.output += b.tokens.output;
@@ -95,6 +99,9 @@ export function diffSessionUsage(live: SessionUsage, baseline: SessionUsage): Se
       cacheWrite: live.tokens.cacheWrite - baseline.tokens.cacheWrite,
     },
   };
+  if (live.providerReportedCost !== undefined) {
+    delta.providerReportedCost = live.providerReportedCost - (baseline.providerReportedCost ?? 0);
+  }
   if (live.utility) {
     delta.utility = {};
     for (const [category, bucket] of Object.entries(live.utility)) {
@@ -114,6 +121,13 @@ export function diffSessionUsage(live: SessionUsage, baseline: SessionUsage): Se
   return delta;
 }
 
+function addCost(target: SessionUsage, usage: CortexUsage): void {
+  target.totalCost += usage.cost.total;
+  if (usage.cost.totalFromProvider) {
+    target.providerReportedCost = (target.providerReportedCost ?? 0) + usage.cost.total;
+  }
+}
+
 function addTokens(target: SessionUsage['tokens'], usage: CortexUsage): void {
   target.input += usage.input;
   target.output += usage.output;
@@ -123,7 +137,7 @@ function addTokens(target: SessionUsage['tokens'], usage: CortexUsage): void {
 
 /** Add one agentic turn's usage to `target` in place. */
 export function accumulateTurn(target: SessionUsage, usage: CortexUsage): void {
-  target.totalCost += usage.cost.total;
+  addCost(target, usage);
   target.totalTurns += 1;
   addTokens(target.tokens, usage);
 }
@@ -133,7 +147,7 @@ export function accumulateTurn(target: SessionUsage, usage: CortexUsage): void {
  * (not the turn count) and the category's bucket.
  */
 export function accumulateUtility(target: SessionUsage, category: string, usage: CortexUsage): void {
-  target.totalCost += usage.cost.total;
+  addCost(target, usage);
   addTokens(target.tokens, usage);
   target.utility ??= {};
   const bucket = (target.utility[category] ??= zeroBucket());

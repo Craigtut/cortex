@@ -3,6 +3,7 @@
  * ModelInfo, with legacy generations and alias duplicates filtered out.
  */
 
+import type { Api, Model } from '@earendil-works/pi-ai';
 import type { ModelInfo } from '../provider-registry.js';
 import type { ThinkingLevel } from '../types.js';
 import { THINKING_LEVEL_ORDER } from '../types.js';
@@ -121,10 +122,10 @@ function mapRawToModelInfo(
 }
 
 /** The models a provider offers, as the model picker should list them. */
-export async function listProviderModels(provider: string): Promise<ModelInfo[]> {
+export async function listProviderModels(provider: string, catalog?: readonly Model<Api>[]): Promise<ModelInfo[]> {
   const piAi = await loadPiAi();
-  const rawModels = piAi.getModels(provider);
-  const models = rawModels.map(raw => mapRawToModelInfo(raw, piAi.getSupportedThinkingLevels));
+  const rawModels = catalog ?? piAi.getModels(provider);
+  const models = rawModels.map(raw => mapRawToModelInfo(raw as unknown as Record<string, unknown>, piAi.getSupportedThinkingLevels));
 
   // Filter pipeline:
   // 1. Remove legacy/deprecated generation models

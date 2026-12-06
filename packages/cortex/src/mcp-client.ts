@@ -19,7 +19,6 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
-import { Type } from 'typebox';
 import type {
   McpTransportConfig,
   McpConnectionState,
@@ -654,7 +653,6 @@ export class McpClientManager {
    *
    * Key details:
    * - Name is prefixed with serverName__ for namespacing
-   * - JSON Schema from MCP is wrapped via Type.Unsafe() for TypeBox
    * - execute() calls tools/call on the MCP connection using the original name
    * - Errors are caught and returned as error results (not thrown)
    */
@@ -666,11 +664,6 @@ export class McpClientManager {
   ): AgentTool {
     const namespacedName = sanitizeToolName(`${serverName}__${mcpTool.name}`);
 
-      // Wrap the MCP JSON Schema as a TypeBox type via Type.Unsafe()
-    const inputSchema = mcpTool.inputSchema ?? { type: 'object', properties: {} };
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const parameters = Type.Unsafe(inputSchema as any);
-
     // Capture the per-server timeout (if any). `resetTimeoutOnProgress` is
     // enabled whenever a timeout is configured so a server that emits regular
     // progress can outlive its wall-clock window. The execute closure below is
@@ -681,7 +674,7 @@ export class McpClientManager {
     return {
       name: namespacedName,
       description: mcpTool.description ?? '',
-      parameters,
+      parameters: mcpTool.inputSchema ?? { type: 'object', properties: {} },
       // Marks this tool as MCP-sourced so AgentLoop's deferred-tool
       // partitioning can identify it without rechecking by name prefix.
       isMcp: true,

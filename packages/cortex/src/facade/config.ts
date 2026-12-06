@@ -270,6 +270,7 @@ export const CONFIG_ROUTING: { [K in keyof Required<CortexAgentConfig>]: ConfigD
   getApiKey: 'shared',
   getAuth: 'shared',
   ambientCredentials: 'shared',
+  identity: 'shared',
   sandbox: 'shared',
   envOverrides: 'shared',
   logger: 'shared',

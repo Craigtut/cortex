@@ -86,7 +86,7 @@ export { THINKING_LEVEL_ORDER } from './types.js';
 export { NOOP_LOGGER } from './noop-logger.js';
 
 // Schema Converter
-export { zodToTypebox } from './schema-converter.js';
+export { zodToTypebox, zodToolParameters } from './schema-converter.js';
 
 // Token Estimator
 export { charsForTokens, estimateTokens } from './token-estimator.js';
@@ -475,6 +475,8 @@ export type {
 export { PRIMARY_MODEL_DEFAULTS, resolveDefaultModelId } from './model-defaults.js';
 
 // Provider Manager (Phase 1D)
+export type { ClassifierContext, ClassifierResult, ClassifierQuestion, ClassifierAnswer, ClientIdentity } from '@earendil-works/pi-ai';
+export type { ClassificationOptions, ListModelsOptions } from './provider-manager.js';
 export { ProviderManager, OAuthError } from './provider-manager.js';
 export type {
   OAuthErrorCode,

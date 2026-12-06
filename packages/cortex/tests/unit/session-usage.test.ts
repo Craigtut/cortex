@@ -31,6 +31,19 @@ function sample(): SessionUsage {
 }
 
 describe('session-usage', () => {
+  it('carries the billed portion through a mixed session and a restore', () => {
+    const baseline = sample();
+    const live = cloneSessionUsage(baseline);
+    const billed = usage(7, 3, 0.125);
+    billed.cost.totalFromProvider = true;
+    accumulateUtility(live, 'observer', billed);
+    accumulateTurn(live, billed);
+    accumulateTurn(live, usage(5, 2, 0.5));
+    expect(live.totalCost).toBe(1.75);
+    expect(live.providerReportedCost).toBe(0.25);
+    expect(addSessionUsage(baseline, diffSessionUsage(live, baseline))).toEqual(live);
+  });
+
   it('zero is zero, and a utility bucket makes it non-zero', () => {
     expect(isZeroSessionUsage(zeroSessionUsage())).toBe(true);
     const withBucket = zeroSessionUsage();

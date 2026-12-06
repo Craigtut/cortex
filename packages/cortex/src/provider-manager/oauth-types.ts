@@ -20,6 +20,8 @@ export interface OAuthAuthInfo {
   flowType: OAuthFlowType;
   /** Device code extracted from provider instructions, when available. */
   deviceCode?: string | undefined;
+  openBrowserOnConfirm?: boolean | undefined;
+  copyCodeOnConfirm?: boolean | undefined;
   /** Whether a remote/headless environment should show a manual paste input. */
   manualCodeRecommended?: boolean | undefined;
   /** Fixed localhost callback port, for callback-server flows. */

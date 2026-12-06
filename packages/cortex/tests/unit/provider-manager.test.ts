@@ -26,13 +26,17 @@ vi.mock('@earendil-works/pi-ai', async (importOriginal) => ({
 // mirror that split here: catalog reads from providers/all, wired to the
 // same mock fns as the root mock above. Requests go through the model
 // runtime, mocked below.
-vi.mock('@earendil-works/pi-ai/providers/all', () => ({
-  getBuiltinModel: (...args: unknown[]) => mockGetModel(...args),
-  getBuiltinModels: (...args: unknown[]) => mockGetModels(...args),
-  // OAuth moved here: pi dropped its global registry entrypoint in favour of
-  // a per-provider auth.oauth on the builtin provider list.
-  builtinProviders: () => mockBuiltinProviders(),
-}));
+const mockBuiltinProviders = vi.hoisted(() => vi.fn());
+vi.mock('@earendil-works/pi-ai/providers/all', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@earendil-works/pi-ai/providers/all')>();
+  return {
+    getBuiltinModel: (...args: unknown[]) => mockGetModel(...args),
+    getBuiltinModels: (...args: unknown[]) => mockGetModels(...args),
+    // OAuth moved here: pi dropped its global registry entrypoint in favour of
+    // a per-provider auth.oauth on the builtin provider list.
+    builtinProviders: () => mockBuiltinProviders() ?? actual.builtinProviders(),
+  };
+});
 
 vi.mock('../../src/model-runtime.js', async (importOriginal) => ({
   ...await importOriginal<Record<string, unknown>>(),
@@ -61,12 +65,12 @@ function oauthProvider(id: string, name: string, login: unknown) {
   };
 }
 
-const mockBuiltinProviders = vi.fn(() => [
+const testProviders = () => [
   oauthProvider('anthropic', 'Anthropic', mockLoginAnthropic),
   oauthProvider('openai-codex', 'OpenAI Codex', mockLoginCodex),
   oauthProvider('github-copilot', 'GitHub Copilot', vi.fn()),
   { id: 'openai', name: 'OpenAI', auth: {} },
-]);
+];
 
 const PI_OAUTH_SUCCESS_HTML = `<!doctype html>
 <html lang="en">
@@ -164,8 +168,9 @@ describe('ProviderManager', () => {
   let pm: ProviderManager;
 
   beforeEach(() => {
-    pm = makeProviderManager();
     vi.clearAllMocks();
+    mockBuiltinProviders.mockImplementation(testProviders);
+    pm = makeProviderManager();
     mockGetSupportedThinkingLevels.mockReturnValue([]);
     mockGetModels.mockReturnValue([
       {
@@ -504,6 +509,8 @@ describe('ProviderManager', () => {
         interaction.notify({
           type: 'device_code',
           userCode: 'ABCD-1234',
+          openBrowserOnConfirm: false,
+          copyCodeOnConfirm: false,
           verificationUri: 'https://github.com/login/device',
         });
         return {};
@@ -523,6 +530,8 @@ describe('ProviderManager', () => {
         url: 'https://github.com/login/device',
         flowType: 'device_code',
         deviceCode: 'ABCD-1234',
+        openBrowserOnConfirm: false,
+        copyCodeOnConfirm: false,
       }));
     });
 
