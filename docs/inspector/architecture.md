@@ -274,7 +274,7 @@ A process can host several agents, each with its own session log whose seqs star
 
 JSON over `/api/*`, cookie-authenticated, consumed by TanStack Query. Resources: sessions, agents and loops, calls (list with filters, detail with `include`), blobs, manifests, cache analysis per loop, memory timeline and state per loop, decisions, duplex log and edges, snapshots, logs, search. `/live` is a WebSocket pushing `{ session, kinds, seqRange }` notices so the UI invalidates or appends.
 
-Attach control: `POST /api/sessions/:id/attach` and `/detach`. The hub sends `enable` or `disable` to the app.
+Attach control: `POST /api/sessions/:id/attach` and `/detach`. The hub sends `enable` or `disable` to the app. `POST /api/sessions/:id/snapshot` sends `snapshot`, so the UI can refresh state that otherwise dates from attach.
 
 ### MCP tools
 

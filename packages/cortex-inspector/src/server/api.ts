@@ -16,6 +16,8 @@ export interface ApiDeps {
   sessions: Sessions;
   auth: BrowserAuth;
   attach(sessionId: string, attached: boolean): Promise<{ ok: boolean; error?: string }>;
+  /** Ask an attached app for fresh state snapshots (they otherwise date from attach). */
+  refreshState(sessionId: string): Promise<{ ok: boolean; error?: string }>;
   selection: { get(): Selection; set(next: Partial<Selection>): Selection };
 }
 
@@ -112,6 +114,7 @@ export function createApi(deps: ApiDeps): (req: IncomingMessage, res: ServerResp
   route('GET', '/api/sessions/:id/alerts', ({ params }) => session(params['id']).queries.alerts());
   route('POST', '/api/sessions/:id/attach', ({ params }) => deps.attach(params['id']!, true));
   route('POST', '/api/sessions/:id/detach', ({ params }) => deps.attach(params['id']!, false));
+  route('POST', '/api/sessions/:id/snapshot', ({ params }) => deps.refreshState(params['id']!));
   route('GET', '/api/blobs/:hash', ({ params }) => {
     const json = deps.store.blob(params['hash']!);
     if (json === undefined) throw new HttpError(404, `No blob ${params['hash']}`);

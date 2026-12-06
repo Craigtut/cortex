@@ -21,6 +21,7 @@ import type {
   SearchHit,
   SessionListItem,
   SessionSummary,
+  StateSnapshot,
   ToolCallItem,
 } from '../../../src/api/types';
 
@@ -40,6 +41,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 export const api = {
   whoami: () => request<{ authenticated: boolean }>('/api/whoami'),
   login: (token: string) => request<{ ok: boolean }>('/api/auth', { method: 'POST', body: JSON.stringify({ token }) }),
+  refreshState: (id: string) => request<{ ok: boolean; error?: string }>(`/api/sessions/${id}/snapshot`, { method: 'POST' }),
   attach: (id: string, attached: boolean) => request<{ ok: boolean; error?: string }>(`/api/sessions/${id}/${attached ? 'attach' : 'detach'}`, { method: 'POST' }),
   /** Tell the hub what is open, so coding agents can ask (MCP get_selection). */
   setSelection: (selection: Partial<Selection>) => request<Selection>('/api/selection', { method: 'PUT', body: JSON.stringify(selection) }),
@@ -115,6 +117,11 @@ export function useTools(id: string) {
 
 export function useDuplexLog(id: string) {
   return useQuery({ queryKey: keys.part(id, 'duplex-log'), queryFn: () => request<DuplexLogEntry[]>(`/api/sessions/${id}/duplex-log`) });
+}
+
+/** The latest state snapshot of each domain (budget, skills, MCP, queues, ...), per loop and agent. */
+export function useStateSnapshots(id: string) {
+  return useQuery({ queryKey: keys.part(id, 'state'), queryFn: () => request<StateSnapshot[]>(`/api/sessions/${id}/state`) });
 }
 
 /** Full-text search across the session; idle below three characters. */

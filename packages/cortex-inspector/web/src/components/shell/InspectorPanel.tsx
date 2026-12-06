@@ -13,6 +13,7 @@ import { useSelection } from '../../state/selection';
 import { Chip, Disclosure, Empty, EntityLink, Readout, SectionLabel, mono } from '../common/primitives';
 import { CallInspector } from '../inspector/CallInspector';
 import { ExchangePanel } from '../inspector/ExchangePanel';
+import { LoopState } from '../inspector/LoopState';
 import { LineDiff } from '../inspector/ChangesTab';
 import { BlobText, BlobTree, MessageBlob } from '../inspector/content';
 import { ContextBar, PartLegend } from '../viz/ContextBar';
@@ -215,13 +216,14 @@ function LoopPanel({ sessionId, loopPath }: { sessionId: string; loopPath: strin
           </span>
         </div>
       )}
+      <LoopState sessionId={sessionId} loopPath={loopPath} agentId={loop.agentId} />
       <div>
         <SectionLabel>recent calls</SectionLabel>
         {recent.map((c) => (
-          <button key={c.callId} onClick={() => select({ type: 'call', id: c.callId })} className={css({ display: 'grid', gridTemplateColumns: '40px 14px 70px 1fr 56px', gap: '2', alignItems: 'center', width: '100%', textAlign: 'left', paddingY: '1', background: 'transparent', _hover: { background: 'hover' } })}>
+          <button key={c.callId} onClick={() => select({ type: 'call', id: c.callId })} className={css({ display: 'grid', gridTemplateColumns: '40px 14px 100px 1fr 56px', gap: '2', alignItems: 'center', width: '100%', textAlign: 'left', paddingY: '1', background: 'transparent', _hover: { background: 'hover' } })}>
             <span className={cx(mono, css({ fontSize: '11px', color: 'muted' }))}>{c.callId}</span>
             <VerdictGlyph verdict={c.purpose === 'turn' ? c.verdict : 'none'} />
-            <span className={cx(mono, css({ fontSize: '11px', color: 'faint' }))}>{c.purpose}</span>
+            <span className={cx(mono, css({ fontSize: '11px', color: 'faint', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }))}>{c.purpose}</span>
             <ContextBar parts={c.parts} capacity={loop.contextWindow} size="micro" />
             <span className={cx(mono, css({ fontSize: '11px', color: 'faint', textAlign: 'right' }))}>{c.durationMs ? duration(c.durationMs) : ''}</span>
           </button>

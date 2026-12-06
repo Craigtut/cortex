@@ -77,6 +77,28 @@ describe('hub', () => {
     expect(h.sessions.list()[0]!.state).toBe('attached');
   });
 
+  it('asks an attached app for fresh state snapshots on request', async () => {
+    const h = await hub();
+    inspectorProbe.resetForTesting({ paths: h.paths, env: {}, appName: 'hub-e2e', connection: { dialIntervalMs: 20, maxBackoffMs: 40 } });
+    let asked = 0;
+    const handle = inspectorProbe.registerAgent({ mode: 'standalone', label: 'state agent' });
+    handle.setSnapshotProvider(() => [{ domain: 'budget', build: () => ({ turns: ++asked }) }]);
+    await waitFor(() => h.connections().some((c) => c.ready));
+    const sessionId = h.connections()[0]!.sessionId!;
+    const turns = () => (h.sessions.get(sessionId)?.queries.state({ domain: 'budget' })[0]?.data as { turns?: number } | undefined)?.turns;
+    const login = await http(h, '/api/auth', { method: 'POST', body: { token: h.auth.mintToken() } });
+    const cookie = login.setCookie!.split(';')[0]!;
+
+    // Before attach the app refuses: snapshots are only sent while attached.
+    expect(JSON.parse((await http(h, `/api/sessions/${sessionId}/snapshot`, { method: 'POST', cookie })).body)).toMatchObject({ ok: false });
+    expect(await h.connections()[0]!.attach()).toBe(true);
+    await waitFor(() => turns() === 1);
+    const res = await http(h, `/api/sessions/${sessionId}/snapshot`, { method: 'POST', cookie });
+    expect(JSON.parse(res.body)).toEqual({ ok: true });
+    await waitFor(() => turns() === 2);
+    expect(JSON.parse((await http(h, '/api/sessions/nope/snapshot', { method: 'POST', cookie })).body)).toEqual({ ok: false, error: 'session is not connected' });
+  });
+
   it('drops an app that cannot prove it holds the key', async () => {
     const h = await hub();
     const socket = connect(h.port, '127.0.0.1');

@@ -12,7 +12,8 @@ import { buildEdges, buildLanes, lastActivity } from '../web/src/components/time
 import { catalog, fuzzyScore, hitTarget, rank } from '../web/src/lib/palette';
 import { foldTools, handoffTrail } from '../web/src/lib/handoffs';
 import { filterLogs } from '../web/src/lib/logs';
-import type { CallListItem, DuplexLogEntry, Exchange, LogLine, LoopSummary, MemoryEventItem, SearchHit, ToolCallItem } from '../src/api/types';
+import { loopState } from '../web/src/lib/loop-state';
+import type { CallListItem, DuplexLogEntry, Exchange, LogLine, LoopSummary, MemoryEventItem, SearchHit, StateSnapshot, ToolCallItem } from '../src/api/types';
 
 describe('web formatting', () => {
   it('formats token counts as readouts', () => {
@@ -275,5 +276,39 @@ describe('console filter', () => {
     expect(filterLogs(lines, { min: 'debug', loop: 'main', text: '' }).map((l) => l.seq)).toEqual([1, 2, 3]);
     expect(filterLogs(lines, { min: 'debug', loop: null, text: ' dead-letter ' }).map((l) => l.seq)).toEqual([2]);
     expect(filterLogs(lines, { min: 'debug', loop: null, text: 'sub' }).map((l) => l.seq)).toEqual([4]);
+  });
+});
+
+describe('loop state', () => {
+  const snap = (domain: string, loopPath: string | null, data: unknown, ts = 100, agentId: string | null = 'a1') => ({ domain, loopPath, data, ts, agentId }) as StateSnapshot;
+
+  it('picks this loop\'s domains and its agent\'s notes, dates them by the oldest, and drops mistyped fields', () => {
+    const s = loopState(
+      [
+        // Another agent's loop with the same path, listed first so only the agent filter keeps it out.
+        snap('budget', 'main', { turns: 77 }, 100, 'a2'),
+        snap('resolution', null, { notes: [{ code: 'other-agent' }] }, 80, 'a2'),
+        snap('budget', 'main', { turns: 4, costUsd: 1.5, maxTurns: null, maxCostUsd: 10, breached: false }, 120),
+        snap('budget', 'main/sub', { turns: 99 }),
+        snap('mcp', 'main', { servers: [{ serverName: 'files', connected: false, reconnectAttempts: 3, tools: ['read', 7] }, 'junk'] }, 90),
+        snap('queues', 'main', { parked: [{}], silent: [], piNext: null, background: [], deadLetters: [{ kind: 'subagent', taskId: 't', attempts: 3, lastError: 'boom', deadLetteredAt: 5 }] }, 110),
+        snap('resolution', null, { notes: [{ code: 'duplex-cost-cap-unset', severity: 'info', summary: 's', remedy: 'r' }] }, 80),
+      ],
+      'main',
+      'a1',
+    );
+    expect(s.budget).toEqual({ turns: 4, costUsd: 1.5, maxTurns: null, maxCostUsd: 10, breached: false });
+    expect(s.mcp).toEqual([{ serverName: 'files', connected: false, reconnectAttempts: 3, tools: ['read'] }]);
+    expect(s.queues).toMatchObject({ parked: 1, piNext: null, deadLetters: [{ lastError: 'boom', at: 5 }] });
+    expect(s.resolution!.map((n) => n.code)).toEqual(['duplex-cost-cap-unset']);
+    expect(s.asOf).toBe(80);
+    expect(s.skills).toBeNull();
+  });
+
+  it('reports fields an older probe left out as unknown, not zero', () => {
+    const s = loopState([snap('context', 'main', { slots: [{ name: 'notes', content: 'ref' }], currentContextTokens: 2100 })], 'main', 'a1');
+    expect(s.context).toEqual({ slots: [{ name: 'notes', content: 'ref' }], ephemeral: null, toolNames: null, messages: null, tokens: 2100, thinkingLevel: null });
+    const full = loopState([snap('context', 'main', { slots: [], toolNames: ['Read'], messages: ['m1', 'm2'] })], 'main', 'a1');
+    expect(full.context).toMatchObject({ toolNames: ['Read'], messages: 2 });
   });
 });

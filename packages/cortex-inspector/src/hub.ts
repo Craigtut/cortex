@@ -90,6 +90,12 @@ export async function startHub(options: HubOptions = {}): Promise<Hub> {
       const ok = attached ? await connection.attach() : await connection.detach();
       return ok ? { ok } : { ok, error: `the app did not ${attached ? 'attach' : 'detach'}` };
     },
+    refreshState: async (sessionId) => {
+      const connection = connectionFor(sessionId);
+      if (!connection) return { ok: false, error: 'session is not connected' };
+      const result = await connection.command('snapshot');
+      return result.ok ? { ok: true } : { ok: false, error: result.error ?? 'the app did not send a snapshot' };
+    },
     selection: {
       get: () => selection,
       set: (next) => (selection = { ...selection, ...next, updatedAt: Date.now() }),
