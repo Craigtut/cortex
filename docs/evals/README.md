@@ -83,7 +83,7 @@ The dev subset comes from the baseline: tasks that always pass or always fail ca
 
 Terminal-Bench 2.0 (`terminal-bench@2.0` in Harbor's registry, 89 tasks) with Cortex Code on a model the leaderboard already has entries for. Match the published run conditions (dataset version, trial count, timeouts) so the number sits on the same scale as the listed harnesses. Record the result with its full configuration (see Reading the results).
 
-This needs only `cortex exec` and the Harbor adapter. No live runs of other harnesses. `evals/configs/tb2-smoke.yaml` runs 5 tasks once; `tb2-baseline.yaml` runs all 89 once. The smoke run (2026-12-05, Opus 5.5, passthrough) passed 4 of 5 for $1.96; the fifth was an Anthropic cyber-safeguard refusal on the first call.
+This needs only `cortex exec` and the Harbor adapter. No live runs of other harnesses. `evals/configs/tb2-smoke.yaml` runs 5 tasks once; `tb2-baseline.yaml` runs all 89 once. The smoke run (2026-12-05, Opus 5.5, passthrough) passed 4 of 5 for $1.96; the fifth was an Anthropic cyber-safeguard refusal on the first call. The first baseline (2026-12-06, build `7e26965`) scored 56 of 89 tasks before Docker's disk filled: 25 passed (45%) for $19.90. Six of the 31 failures were Anthropic refusals on the first calls (four cyber, two biology). The other 33 tasks never started and need a resume.
 
 ## Reading the results
 
@@ -98,7 +98,7 @@ This needs only `cortex exec` and the Harbor adapter. No live runs of other harn
 2. The session stream in Cortex. Done.
 3. `cortex exec`. Done.
 4. `evals/` at the repo root: the Harbor adapter, the pack script and the job configs. Outside `packages/` because it targets the Cortex Code CLI and isn't published. Done.
-5. The first Terminal-Bench run. Smoke run done. The baseline pass waits for Craig's go-ahead.
+5. The first Terminal-Bench run. Smoke run done. Baseline 56 of 89 scored; the 33 tasks lost to a full Docker disk need a resume.
 
 ## Later
 
