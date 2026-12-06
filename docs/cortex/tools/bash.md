@@ -168,12 +168,14 @@ Before spawning any command, build the child process environment by inheriting `
 
 ### Layer 2: Command assessment (macOS and Linux)
 
-The command is parsed (tree-sitter-bash, `src/tools/bash/parse/`) and assessed (`src/tools/bash/assess/`). The assessment follows `cd`, simple variables, loops, wrappers such as `sudo` and `env`, links, and scripts handed to a shell (`bash -c '...'`, a heredoc on a shell's stdin). It reports two things.
+The command is parsed (tree-sitter-bash, `src/tools/bash/parse/`) and assessed (`src/tools/bash/assess/`). The assessment follows `cd`, simple variables, loops, wrappers such as `sudo` and `env`, links, and scripts handed to a shell (`bash -c '...'`, a heredoc on a shell's stdin, `find -exec sh -c '...'`, a literal `echo '...' | sh`). It reports two things.
 
 **A refusal.** Final in every mode, with no approval path:
 
 - Anything on the catastrophic floor (Layer 0).
-- A parsed write into a system directory: `/etc`, `/usr`, `/bin`, `/sbin`, `/lib*`, `/boot`, `/efi`, `/sys`, `/proc`, `/dev`, `/var`, `/run`, and on macOS `/System`, `/Library`, `/cores`. Carve-outs that are ordinary places to write: `/usr/local`, `/var/www`, `/var/opt`, `/var/local`, `/run/user`, the temp directories (`/tmp`, `/var/tmp`, `/dev/shm`, `/var/folders`), and devices that discard or echo output (`/dev/null`, `/dev/stderr`). A project checked out below a system directory (`/usr/src/app`) is still the project.
+- A parsed write into a system directory: `/etc`, `/usr`, `/bin`, `/sbin`, `/lib*`, `/boot`, `/efi`, `/sys`, `/proc`, `/dev`, `/var`, `/run`, `/root` (unless it is the user's own home), and on macOS `/System`, `/Library`, `/cores`. Carve-outs that are ordinary places to write: `/usr/local`, `/var/www`, `/var/opt`, `/var/local`, `/run/user`, the temp directories (`/tmp`, `/var/tmp`, `/dev/shm`, `/var/folders`), and devices that discard or echo output (`/dev/null`, `/dev/stderr`). A project checked out below a system directory (`/usr/src/app`) is still the project.
+
+- A recursive delete of the whole home directory, however it is spelled: `mv ~ /tmp/x`, `git clean -fdx` run there, `rsync -a --delete empty/ ~/`.
 
 A command that only reads or mentions a system directory is not refused: `cp /etc/hosts ./hosts.bak`, `du -sh /usr`, a heredoc whose text contains `/etc`.
 
@@ -185,11 +187,11 @@ A command that only reads or mentions a system directory is not refused: `cp /et
 | `unresolved-write-target` | `echo x > "$OUT/file"` | A person or a classifier |
 | `link-outside-project` | `ln -s /etc/nginx conf` | A person or a classifier |
 | `elevated` | `sudo apt-get install nginx` | A person or a classifier |
-| `uncertain` | a syntax error, `curl ... \| sh`, `bash -c "$CMD"` | A person or a classifier |
+| `uncertain` | a syntax error, `curl ... \| sh`, `curl ... \| python3`, `bash -c "$CMD"`, `source <(...)`, a file the command downloads and then runs | A person or a classifier |
 | `destructive-unresolved-target` | `rm -rf "$X/build/cache"` | A person or a classifier. A person only when the worst case is a protected directory (`rm -rf "$DIR"`, `rm -rf "$X"/*`) |
-| `deletes-project` | `rm -rf .`, `find . -delete`, `rm -rf ~/Documents` | A person only |
+| `deletes-project` | `rm -rf .`, `find . -delete`, `git clean -fdx` at the project root, `mv * /tmp/`, `rm -rf ~/Documents` | A person only |
 
-No concerns means these checks found nothing. It does not mean the command is safe: a program can do anything once it runs, and containing that is the sandbox's job.
+No concerns means these checks found nothing. It does not mean the command is safe: a program can do anything once it runs, and containing that is the sandbox's job. `tests/unit/tools/danger/posix-corpus.ts` lists the dangerous commands these checks must catch, and, separately, the ones they deliberately leave to a classifier, a person and the sandbox (a program in another language, a script already on disk, `git push --force`, `kill -9 -1`).
 
 **Who judges the concerns.** The consumer does, in `resolvePermission`: call `assessBashCommand(command, { cwd, projectRoots })`, decide who approves what it reports, and set `bash.concernsGated: true` in the loop config. The Bash tool then blocks only refusals. Without `concernsGated` nothing can judge a concern, so the tool refuses the ones that need a judge: every person-only concern, `write-outside-project`, `link-outside-project` and `destructive-unresolved-target`. The other concerns do not block on their own. `bash.projectRoots` names project roots beyond the working directory.
 
@@ -203,6 +205,8 @@ Windows commands are PowerShell, which the parser does not read yet. Until it do
 - `C:\Users\<user>\AppData`
 
 Block message: "This command would modify a critical system directory. This cannot be auto-allowed."
+
+The catastrophic floor (Layer 0) is the only other Windows protection for now. `tests/unit/tools/danger/windows-corpus.ts` lists what it must refuse and, by reason, what Windows does not catch until the PowerShell front end exists.
 
 ### Layer 3: Command Classification
 

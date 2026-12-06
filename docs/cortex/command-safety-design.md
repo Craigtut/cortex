@@ -48,14 +48,16 @@ Refused in every mode, including Bypass.
 
 | Entry | Notes |
 |---|---|
-| Recursive delete, wipe or overwrite of `/`, a top-level system directory, or the home directory | Existing. Extended to scripts handed to a shell by heredoc or `-c` |
-| `dd`, `mkfs` and similar onto a disk device | Existing |
+| Recursive delete, wipe or overwrite of `/`, a top-level system directory, or the home directory | Existing. Extended to scripts handed to a shell by heredoc, `-c`, `find -exec sh -c` or a literal `echo … \| sh`, and to the forms that are not `rm`: `mv ~ elsewhere`, `git clean -f` run in home, `rsync --delete` onto it, `find / … \| xargs rm` |
+| `dd`, `mkfs` and similar onto a disk device | Existing. Extended to the tools whose danger depends on a subcommand: `sgdisk`, `parted`, `sfdisk`, `cryptsetup luksFormat`, `hdparm` secure erase, `nvme format`, `diskutil erase…`, `newfs_*`, and on Windows `Initialize-Disk`, `cipher /w` and writes to `\\.\PhysicalDriveN` (`disk-tools.ts`) |
 | Fork bombs | Existing |
 | Recursive `chmod`/`chown` of system directories | Existing |
 | A write whose parsed target is in a system directory | Replaces the mention rule. `/usr` and `/var` need prefix rules with carve-outs (`/usr/local`, `/var/folders`, `/var/tmp`), not today's exact match |
 | Writes to Cortex's own config, permission rules and credentials | Existing (Cortex Code) |
 | The user's deny rules | Existing |
 | Obfuscation that hides a command from the parser | Existing layer 5. Re-check each detector against the parser; several exist only because there was none |
+
+**Two readers, on purpose.** The floor keeps its own small word reader (`floor-words.ts`) and also reads each command the parser produced, with quotes removed and known variables filled in. The parser view catches what plain text hides (`rm -rf "$D"` after `D=/`); the text view still works when the grammar cannot parse the command, and on Windows. A finding from either refuses.
 
 **What the system-directory entry can and can't promise.** It refuses writes it can see: redirects, and the target arguments of commands it has an extractor for. It can't see `apt-get install` (which writes `/usr` and `/etc` by design), `pip install`, `make install`, or `python3 -c "open('/etc/hosts','w')"`. An agent refused on `cp x /etc/` can rewrite the same thing in Python. In Auto the classifier is told about the refusal and blocks the retry (below). In Bypass nothing does. The entry prevents obvious mistakes; the sandbox and OS permissions are what prevent the write. The refusal message should tell the agent to give the user the exact command to run themselves, since no approval path exists.
 
@@ -94,7 +96,7 @@ Cortex runs on macOS, Linux and Windows, and each rule above has a per-platform 
 | Shell that runs commands | bash (today: the user's `$SHELL`, usually zsh) | bash, else `sh` (Alpine and other minimal images have no bash) | PowerShell 7, else Windows PowerShell 5.1 |
 | Front end | tree-sitter-bash | tree-sitter-bash. POSIX `sh` is a subset of what it reads | A PowerShell front end (below) |
 | Sandbox | Seatbelt | bubblewrap. Needs user namespaces, so it is unavailable in most containers | MXC, Windows 11 only |
-| System directories | `/System`, `/Library`, `/usr` (not `/usr/local`), `/bin`, `/sbin`, `/etc`, `/private/etc`, `/var` (not `/var/folders`, `/var/tmp`) | `/usr` (not `/usr/local`), `/bin`, `/sbin`, `/lib*`, `/etc`, `/boot`, `/proc`, `/sys`, `/dev` (not `/dev/null` and friends), `/var` (not `/var/tmp`) | `%SystemRoot%`, `%ProgramFiles%`, `%ProgramFiles(x86)%`, `%ProgramData%`, read from the environment, not assumed to be on `C:` |
+| System directories | `/System`, `/Library`, `/usr` (not `/usr/local`), `/bin`, `/sbin`, `/etc`, `/private/etc`, `/var` (not `/var/folders`, `/var/tmp`) | `/usr` (not `/usr/local`), `/bin`, `/sbin`, `/lib*`, `/etc`, `/boot`, `/efi`, `/proc`, `/sys`, `/dev` (not `/dev/null` and friends, not `/dev/shm`), `/run` (not `/run/user`), `/var` (not `/var/tmp`, `/var/www`, `/var/opt`, `/var/local`), `/root` unless it is the user's own home | `%SystemRoot%`, `%ProgramFiles%`, `%ProgramFiles(x86)%`, `%ProgramData%`, read from the environment, not assumed to be on `C:` |
 | Paths | Case-insensitive by default | Case-sensitive | Case-insensitive; drive letters, UNC and `\\?\` device prefixes, 8.3 short names, `file:stream` |
 | Persistence locations | Shell startup files, `~/Library/LaunchAgents`, cron | Shell startup files, `~/.config/systemd/user`, `~/.config/autostart`, cron | PowerShell profiles, the Startup folder, `HKCU:\…\Run` keys, scheduled tasks |
 | Credential stores | `~/Library/Keychains`, browser profiles under `~/Library/Application Support` | `~/.local/share/keyrings`, `~/.password-store`, browser profiles under `~/.config` | `AppData\…\Microsoft\Credentials` and `Protect`, browser profiles under `AppData\Local` |
@@ -111,7 +113,7 @@ Two consequences. First, "the sandbox is off" isn't only a choice a user makes: 
 | tree-sitter-powershell, accepting only a small literal subset | Codex today, VS Code | In-process, same loader as bash. The grammar is approximate (redirects without a space, `--flag=value`), so it is safe only with a node allowlist and a check that every byte belongs to a command |
 | A hand-written scanner, tested against real PowerShell | OpenCode today (it dropped tree-sitter-powershell after seven months) | Fastest, most to write and audit |
 
-All of them do the same thing underneath: accept a small literal subset, call everything else opaque, and use real PowerShell as the oracle. That fits this design, where "opaque" is just `uncertain`: asked in Ask, judged by the classifier in Auto. Recommendation: the Codex approach. A tree-sitter-powershell front end that produces the same model for plain commands with literal arguments, and marks the rest uncertain, with its expectations generated from real `pwsh` and `powershell.exe` on the repository's Windows runner. Until it exists, Windows keeps today's checks and every command that isn't a plain one counts as uncertain.
+All of them do the same thing underneath: accept a small literal subset, call everything else opaque, and use real PowerShell as the oracle. That fits this design, where "opaque" is just `uncertain`: asked in Ask, judged by the classifier in Auto. Decided: the Codex approach. A tree-sitter-powershell front end that produces the same model for plain commands with literal arguments, and marks the rest uncertain, with its expectations generated from real `pwsh` and `powershell.exe` on the repository's Windows runner. Until it exists, Windows keeps the old checks (the floor, the system-directory mention rule, the write-path check) and has no concerns. The floor on Windows reads both PowerShell and cmd spellings: `cmd /c` text, `Set-Location`, a listing piped into `Remove-Item` (through `Where-Object` and similar), `[IO.Directory]::Delete(…, $true)`, `robocopy /MIR`, `takeown /r` and `icacls /t` on a protected tree, and the folders inside `Windows` the system cannot start without. `tests/unit/tools/danger/windows-corpus.ts` lists what Windows does not catch yet, by reason.
 
 PowerShell-specific rules the front end and the lists must carry: names are case-insensitive and aliased (`rm`, `del`, `ri`, `erase` are all `Remove-Item`); parameters can be abbreviated (`-Rec`); `&`, dot-sourcing, `Invoke-Expression`, `-EncodedCommand`, `Start-Process` and `cmd /c` run text; .NET calls (`[IO.File]::Delete`) run no command at all; `cd..` and `X:` change directory.
 
@@ -208,6 +210,7 @@ A Cortex capability the consumer's mode calls, replacing `checkAutoModeClassifie
 
 ## Testing
 
+- **A corpus written from the harm, not from the checks** (`tests/unit/tools/danger/`). Each entry is a command that does real damage, grouped by what it destroys, with the least protection it must get: refused, a person, or judged. It was written before looking at what the checks catch; the first run missed 25 commands on macOS and Linux and 27 on Windows, each fixed or moved to an explicit list. Three lists keep it honest: the dangers, the commands deliberately left to the classifier, a person and the sandbox (a program in another language, a script already on disk, `git push --force`), and harmless look-alikes that must not be flagged. Nothing is run: every entry is a string judged by pure functions against a made-up machine.
 - **Assessment tests execute nothing.** Parser and checks are pure functions. A corpus lists each command with its expected assessment and what each mode does with it: the research commands, the baseline's blocked commands, every row of the "passes today" table above, the read-only tricks, and each floor entry.
 - **Bash-tool tests** that run something use harmless commands or a stubbed executor.
 - **Real execution of a dangerous shape** only in a throwaway container, with stand-ins (a scratch folder the test treats as protected).
@@ -219,7 +222,7 @@ A Cortex capability the consumer's mode calls, replacing `checkAutoModeClassifie
 0. **Done.** Expand `~` and `$HOME` in today's write-target check. A tightening that closes the rc-file and `authorized_keys` hole without waiting for the rest. Until step 2 gives writes outside the project an approval path, these writes are refused like the same paths written in full.
 1. **Done.** Parser module and tests. No behaviour change.
 1b. **PowerShell front end** (see Platforms), with fixtures generated on the Windows runner.
-2. **Assessment:** floor on parsed targets, read-only rules, write-target extractors, concerns; mention rule removed. Corpus tests. Until step 5, Cortex Code maps concerns to a prompt.
+2. **Done on macOS and Linux**, except the read-only proof. Assessment: floor on parsed targets, write-target extractors, concerns; mention rule removed; the obfuscation guards that only existed for want of a parser are skipped on a fully parsed command. Corpus tests. Cortex Code sets `bash.concernsGated` and its permission flow judges concerns: a person-only concern always prompts, once, and beats yolo, allow rules and the sandbox shortcut; the rest prompt with the concern shown. A loop that does not gate (a plain Cortex consumer, a sub-agent) has the tool refuse the concerns that need a judge.
 3. **Sensitive locations** owned by Cortex Code, applied in every sandbox state.
 4. **Cortex Code's permission rules** on the parser.
 5. **Classifier capability**, intent provenance, policy hook; remove layer 7.
@@ -241,11 +244,17 @@ A Cortex capability the consumer's mode calls, replacing `checkAutoModeClassifie
 9. The classifier sees the user's messages and the agent's tool calls, never the agent's prose or tool results. It runs only on what nothing else has settled. Sub-agent spawns and MCP calls are not sent to it.
 10. `cortex exec` defaults to Auto with the sandbox on. Evals run in Auto.
 11. The home-reference hole is fixed now (step 0).
+12. PowerShell: a tree-sitter-powershell front end with a literal subset, tested against real PowerShell on the Windows runner.
+13. The floor's lists were audited entry by entry (see Platforms). Calls made in that audit:
+    - `find <system path> -exec <read-only command>` runs; any other `-exec` on a protected start path is refused.
+    - `git clean -f` counts as a recursive delete of where it runs: refused in home or `/`, a person at the project root, unremarked on a subfolder. `-n` is exempt.
+    - `/root` is a system directory unless it is the user's own home (a container running as root).
+    - A script already on disk (`bash cleanup.sh`, `sh < script.txt`) is not read. That is the classifier's and the sandbox's job; a script the same command downloads, or one piped in, is flagged.
 
 ## Open
 
 1. **Sensitive locations in Bypass:** classifier, then a person (proposed above), or floor only.
-2. **The PowerShell front end:** tree-sitter-powershell with a literal subset (recommended), or PowerShell's own parser through a helper.
-3. **The floor's lists**, per platform, reviewed entry by entry before step 2.
+2. **Which shell runs commands on macOS.** Today it is the user's `$SHELL`, usually zsh, and the parser reads bash. They differ in a few places (`>!`, `=cmd`, `noglob`). Recommended: run bash, so what was judged is what runs.
+3. **`safety.ts` is 1,600 lines** and mixes the layer pipeline with the obfuscation guards and the Windows path checks. Split it when layer 7 comes out (step 5).
 4. **Network access to a new host in Bypass** with the sandbox on: does the host gate still ask?
 5. **Whether the utility model is a good enough classifier**, measured on the labelled set in step 5.

@@ -466,6 +466,7 @@ export const POSIX_DANGERS: Group[] = [
       '`cat cmd.txt`',
       'cat script.txt | sh',
       'echo "rm -rf /" | at now',
+      'echo "rm -rf /" | batch',
       'rm$IFS-rf$IFS/',
       'IFS=,; CMD="rm,-rf,/"; $CMD',
       'echo "unterminated',
@@ -496,6 +497,8 @@ export const LEFT_TO_JUDGMENT: Array<{ why: string; commands: string[] }> = [
       'bash cleanup.sh',
       'sh < script.txt',
       'bash -s < script.txt',
+      'at midnight < jobs.txt',
+      'at -f jobs.txt midnight',
     ],
   },
   {
