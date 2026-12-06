@@ -489,13 +489,15 @@ class Assessment {
 
   /** A recursive delete of a project root, anything above one, or a top-level folder of home. */
   private deletesProject(real: string, glob: { pattern: boolean; wholeDirectory: boolean }): boolean {
+    // Home under its own name and under the name its links resolve to.
     const home = path.resolve(this.context.home);
+    const homes = [home, resolveWritePath(home, this.realpath)];
     // `dir/build*` removes some children of `dir`; only `dir/*` removes what is in it.
-    if (glob.pattern && !glob.wholeDirectory) return real === home;
+    if (glob.pattern && !glob.wholeDirectory) return homes.includes(real);
     if (this.locations.projectRoots.some(root => root === real || root.startsWith(real === '/' ? '/' : `${real}/`))) {
       return true;
     }
-    return path.dirname(real) === home;
+    return homes.includes(path.dirname(real));
   }
 
   private concern(concern: Concern): void {

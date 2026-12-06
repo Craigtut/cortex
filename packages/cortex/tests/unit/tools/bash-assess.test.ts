@@ -273,6 +273,19 @@ describe('command assessment', () => {
       expect(assessment.humanOnly).toBe(humanOnly);
     });
 
+    it('knows a home directory that is reached through a link', () => {
+      // macOS mounts /home on the data volume; a resolved path comes back under that name.
+      const linkedHome = {
+        realpath: (target: string) => (target === '/home' ? '/System/Volumes/Data/home' : realpath(target)),
+      };
+      const copy = assess('cp notes.txt ~/elsewhere/', linkedHome);
+      expect(copy.refusal).toBeNull();
+      expect(kinds(copy)).toEqual(['write-outside-project']);
+      const wipe = assess('rm -rf ~/Documents', linkedHome);
+      expect(wipe.refusal).toBeNull();
+      expect(kinds(wipe)).toEqual(['deletes-project', 'write-outside-project']);
+    });
+
     it('does not carry a directory change out of a subshell', () => {
       expect(assess('(cd /opt); echo x > out.txt').concerns).toEqual([]);
       expect(kinds(assess('(cd /opt && echo x > out.txt)'))).toEqual(['write-outside-project']);
@@ -314,6 +327,10 @@ describe('write locations', () => {
     ['/private/var/db/x', 'system'],
     ['/private/var/www/html/index.html', 'outside'],
     ['/private/notes.txt', 'outside'],
+    ['/System/Volumes/Data/home/u/notes.txt', 'outside'],
+    ['/System/Volumes/Data/private/etc/hosts', 'system'],
+    ['/System/Volumes/Data', 'system'],
+    ['/System/Library/CoreServices/x', 'system'],
     ['/dev/shm/x', 'temp'],
     ['/custom/tmp/x', 'temp'],
     ['/', 'system'],

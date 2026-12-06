@@ -57,12 +57,16 @@ const TEMP_ROOTS = [
 ];
 
 /**
- * On macOS `/etc`, `/var` and `/tmp` are links into `/private`, so a resolved
- * path arrives as `/private/var/...`. Read it under its usual name, so every
- * list above has one spelling.
+ * macOS reaches some paths through another name, and a resolved path arrives
+ * under that name. Read it under its usual one, so every list above has one
+ * spelling: `/etc`, `/var` and `/tmp` are links into `/private`, and the data
+ * volume (where `/home` and user files live) is mounted at
+ * `/System/Volumes/Data`, which is not part of the system.
  */
 function canonical(target: string): string {
-  return target.replace(/^\/private(?=\/(?:etc|var|tmp)(?:\/|$))/, '');
+  return target
+    .replace(/^\/System\/Volumes\/Data(?=\/)/i, '')
+    .replace(/^\/private(?=\/(?:etc|var|tmp)(?:\/|$))/i, '');
 }
 
 const SINKS = new Set([
