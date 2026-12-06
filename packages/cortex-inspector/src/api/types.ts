@@ -192,7 +192,14 @@ export interface CacheAnalysis {
   sentence: string;
 }
 
+export interface HttpAttempt {
+  attempt: number;
+  status: number;
+  retryAfter?: string;
+}
+
 export interface CallDetail extends CallListItem {
+  httpAttempts: HttpAttempt[];
   callParts: CallPart[];
   messages: MessageRow[];
   cache: CacheAnalysis;

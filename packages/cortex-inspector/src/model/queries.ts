@@ -245,6 +245,7 @@ export class SessionQueries {
       nextCallId: call.nextCallId,
       systemRef: call.systemRef,
       payloadRef: call.payloadRef,
+      httpAttempts: call.httpAttempts,
       responseRef: call.responseRef,
       breakpoints: call.manifest?.breakpoints ?? null,
       removed: {

@@ -15,7 +15,7 @@ import type {
   SessionLogEntryData,
   UsageData,
 } from '@animus-labs/cortex/inspector';
-import type { CacheAnalysis } from '../api/types.js';
+import type { CacheAnalysis, HttpAttempt } from '../api/types.js';
 import type { Calibration } from '../analysis/tokens.js';
 
 /** Where content lives: the hub store. */
@@ -41,6 +41,7 @@ export interface CallState {
     breakpoints: ManifestBreakpoints;
     removed: ManifestRemoved;
   } | null;
+  httpAttempts: HttpAttempt[];
   payloadRef: string | null;
   responseRef: string | null;
   firstTokenMs: number | null;

@@ -68,7 +68,7 @@ export function CallInspector({ sessionId, callId }: { sessionId: string; callId
           <Readout label="first token" value={duration(d.ttftMs)} />
           <Readout label="input" value={`~${tokens(d.totalTokens)}`} />
           <Readout label="output" value={tokens(d.usage?.output)} />
-          <Readout label="cost" value={usd(d.usage?.costUsd)} />
+          <Readout label={d.usage?.totalFromProvider ? 'billed cost' : 'estimated cost'} value={usd(d.usage?.costUsd)} />
         </div>
         <div className={css({ display: 'flex', flexDirection: 'column', gap: '1.5' })}>
           <div className={cx(mono, css({ display: 'flex', alignItems: 'center', gap: '2', fontSize: '11px', color: 'muted' }))}>
@@ -114,7 +114,12 @@ export function CallInspector({ sessionId, callId }: { sessionId: string; callId
         {tab === 'response' && <ResponseTab call={d} />}
         {tab === 'raw' && (
           <div className={css({ display: 'flex', flexDirection: 'column', gap: '4' })}>
-            <SectionLabel>provider payload as sent</SectionLabel>
+            {d.httpAttempts?.map(a => (
+              <div key={a.attempt} className={mono}>
+                Attempt {a.attempt} · HTTP {a.status}{a.retryAfter && ` · Retry-After ${a.retryAfter}`}
+              </div>
+            ))}
+            <SectionLabel>logical provider request</SectionLabel>
             <BlobTree blobRef={d.payloadRef} depth={1} />
             <SectionLabel>response</SectionLabel>
             <BlobTree blobRef={d.responseRef} depth={1} />

@@ -112,6 +112,15 @@ export class SessionModel {
         if (call) call.payloadRef = record.data.payload;
         return;
       }
+      case 'llm.response_headers': {
+        const { callId, status, headers, attempt } = record.data;
+        const call = this.calls.get(callId);
+        if (call) {
+          const retryAfter = headers['retry-after'];
+          call.httpAttempts.push({ attempt: attempt ?? call.httpAttempts.length + 1, status, ...(retryAfter && { retryAfter }) });
+        }
+        return;
+      }
       case 'llm.first_token': {
         const call = this.calls.get(record.data.callId);
         if (call) call.firstTokenMs = record.data.msSinceRequest;
@@ -301,6 +310,7 @@ export class SessionModel {
       messageRefs: d.messages,
       manifest: manifest ? { segments: manifest.segments, breakpoints: manifest.breakpoints, removed: manifest.removed } : null,
       payloadRef: null,
+      httpAttempts: [],
       responseRef: null,
       firstTokenMs: null,
       durationMs: null,
