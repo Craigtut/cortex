@@ -1,0 +1,110 @@
+/**
+ * McpClientManager against real MCP servers over stdio: a 2025-era server
+ * built with the v1 SDK and a server built with the v2 SDK. Unlike
+ * mcp-client.test.ts nothing is mocked, so these pin the wire behavior the
+ * manager depends on (pagination, progress, cancellation, crash handling,
+ * the message cap).
+ */
+
+import { afterEach, describe, expect, it } from 'vitest';
+import { fileURLToPath } from 'node:url';
+import { McpClientManager } from '../../src/mcp-client.js';
+import type { McpStdioConfig } from '../../src/types.js';
+
+const LEGACY_SERVER = fileURLToPath(new URL('../helpers/mcp-servers/legacy-server.mjs', import.meta.url));
+const MODERN_SERVER = fileURLToPath(new URL('../helpers/mcp-servers/modern-server.mjs', import.meta.url));
+
+function stdio(script: string, extra: Partial<McpStdioConfig> = {}): McpStdioConfig {
+  return { transport: 'stdio', command: process.execPath, args: [script], ...extra };
+}
+
+function textOf(result: unknown): string {
+  const content = (result as { content: Array<{ type: string; text?: string }> }).content;
+  return content.map((block) => block.text ?? '').join('\n');
+}
+
+describe('McpClientManager against real servers', () => {
+  const managers: McpClientManager[] = [];
+  function createManager(): McpClientManager {
+    const manager = new McpClientManager();
+    managers.push(manager);
+    return manager;
+  }
+  function tool(manager: McpClientManager, name: string) {
+    const found = manager.getTools().find((t) => t.name === name);
+    if (!found) throw new Error(`no tool ${name}; have ${manager.getTools().map((t) => t.name).join(', ')}`);
+    return found;
+  }
+
+  afterEach(async () => {
+    await Promise.all(managers.splice(0).map((manager) => manager.closeAll()));
+  });
+
+  describe('2025-era server (v1 SDK)', () => {
+    it('discovers every page of a paginated tool list', async () => {
+      const manager = createManager();
+      await manager.connect('legacy', stdio(LEGACY_SERVER));
+      expect(manager.getTools().map((t) => t.name)).toEqual([
+        'legacy__echo', 'legacy__fails', 'legacy__slow', 'legacy__hang',
+        'legacy__crash', 'legacy__big', 'legacy__add_tool',
+      ]);
+      expect(textOf(await tool(manager, 'legacy__echo').execute({ text: 'hi' }))).toBe('echo:hi');
+    });
+
+    it('surfaces an isError result as a thrown error with the server text', async () => {
+      const manager = createManager();
+      await manager.connect('legacy', stdio(LEGACY_SERVER));
+      await expect(tool(manager, 'legacy__fails').execute({})).rejects.toThrow('boom');
+    });
+
+    it('delivers progress notifications to listeners', async () => {
+      const manager = createManager();
+      const progress: number[] = [];
+      manager.addToolCallProgressListener((event) => progress.push(event.progress));
+      await manager.connect('legacy', stdio(LEGACY_SERVER, { toolTimeoutMs: 5_000 }));
+      await tool(manager, 'legacy__slow').execute({});
+      expect(progress).toEqual([1, 2, 3]);
+    });
+
+    it('cancels the server-side call when the turn aborts', async () => {
+      const manager = createManager();
+      await manager.connect('legacy', stdio(LEGACY_SERVER));
+      const controller = new AbortController();
+      const pending = tool(manager, 'legacy__hang').execute({}, { toolCallId: 'c1', signal: controller.signal });
+      setTimeout(() => controller.abort(new Error('turn aborted')), 50);
+      await expect(pending).rejects.toThrow();
+      // The server saw notifications/cancelled and released its handler.
+      expect(textOf(await tool(manager, 'legacy__slow').execute({}))).toContain('cancelled so far: 1');
+    });
+
+    it('rejects an in-flight call promptly when the server dies', async () => {
+      const manager = createManager();
+      await manager.connect('legacy', stdio(LEGACY_SERVER, { toolTimeoutMs: 30_000 }));
+      const started = Date.now();
+      await expect(tool(manager, 'legacy__crash').execute({})).rejects.toThrow();
+      expect(Date.now() - started).toBeLessThan(2_000);
+      expect(manager.isConnected('legacy')).toBe(false);
+    });
+
+    it('accepts messages past the SDK default 10 MB cap', async () => {
+      const manager = createManager();
+      await manager.connect('legacy', stdio(LEGACY_SERVER));
+      const bytes = 12 * 1024 * 1024;
+      expect(textOf(await tool(manager, 'legacy__big').execute({ bytes }))).toHaveLength(bytes);
+    });
+
+    it('fails a call whose result exceeds a configured maxMessageBytes', async () => {
+      const manager = createManager();
+      await manager.connect('legacy', stdio(LEGACY_SERVER, { maxMessageBytes: 4_096, toolTimeoutMs: 5_000 }));
+      await expect(tool(manager, 'legacy__big').execute({ bytes: 10_000 })).rejects.toThrow();
+    });
+  });
+
+  describe('v2 SDK server', () => {
+    it('serves the legacy handshake to a default client', async () => {
+      const manager = createManager();
+      await manager.connect('modern', stdio(MODERN_SERVER));
+      expect(textOf(await tool(manager, 'modern__echo').execute({ text: 'hi' }))).toBe('echo:hi');
+    });
+  });
+});

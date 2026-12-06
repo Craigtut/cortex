@@ -40,4 +40,6 @@ See [evals/README.md](./evals/README.md#later) for each:
 
 ## Housekeeping
 
+- **MCP SDK v2 migration.** `@modelcontextprotocol/sdk` is now the v1.x maintenance line, supported until late January 2027 at the earliest; move to `@modelcontextprotocol/client`. Two existing bugs (in-flight calls hang when a server crashes; turn aborts don't cancel MCP calls) should be fixed first. Trigger: before v1.x support ends. See [mcp-sdk-v2-migration.md](./cortex/mcp-sdk-v2-migration.md).
+
 - **MXC launcher tests need Node 24.** `tests/unit/sandbox/mxc-launcher.test.ts` executes the launcher's `.ts` file directly, which Node 22 can't do, so those three tests fail on a Node 22 machine. The repo requires Node 24; local machines on 22 see them fail.

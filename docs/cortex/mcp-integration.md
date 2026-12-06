@@ -48,7 +48,9 @@ Cortex owns an `McpClientManager` that manages connections to one or more MCP se
 | **stdio** | Cortex spawns the MCP server as a subprocess, communicates over stdin/stdout with JSON-RPC | Consumer's domain tool server, stdio-based plugins |
 | **Streamable HTTP** | Cortex connects to an already-running HTTP server via POST requests | HTTP-based plugins |
 
-Both transports use the `@modelcontextprotocol/sdk` `Client` class, which handles the JSON-RPC protocol, capability negotiation, and transport abstraction.
+Both transports use the `Client` class from `@modelcontextprotocol/client` (the MCP TypeScript SDK v2), which handles the JSON-RPC protocol, capability negotiation, pagination, and transport abstraction. `tools/list` is walked to the last page, so servers that paginate their tool list expose every tool.
+
+A single stdio message is capped at 64 MB by default (`maxMessageBytes` on the stdio config overrides it). The SDK closes the connection when a message exceeds the cap, which the manager treats as a disconnect.
 
 ### Tool Wrapping
 
@@ -76,8 +78,8 @@ Key details:
 
 - **`name`**: Prefixed with the server name for namespacing (see below)
 - **`description`**: Passed through from the MCP tool definition
-- **`parameters`**: JSON Schema from MCP, wrapped via `Type.Unsafe()`
-- **`execute()`**: Calls `client.callTool()` on the MCP connection, returns the result
+- **`parameters`**: JSON Schema from MCP, passed through to Pi (see Tool schemas)
+- **`execute()`**: Calls `client.callTool()` on the MCP connection, returns the result. The turn's abort signal is passed along, so aborting a turn cancels the call on the server (`notifications/cancelled`).
 
 ### Namespacing
 
@@ -218,6 +220,8 @@ For Cortex-authored tools, pass a Zod object directly as `parameters`. Cortex ex
 
 MCP tool call errors are re-thrown as standard `Error` instances for pi-agent-core to handle. If the MCP result has `isError: true`, the error text is extracted from the content blocks and thrown. Non-`Error` exceptions are wrapped in a new `Error` with the tool name for traceability. This lets pi-agent-core's built-in error handling (retry, surface to model, etc.) govern the behavior rather than returning a silent error result.
 
+Errors a server returns over JSON-RPC carry the server's message verbatim (the SDK no longer prefixes `MCP error <code>:`). Local failures (timeouts, aborts, a closed connection) are the SDK's `SdkError`, with a string `code` such as `REQUEST_TIMEOUT` or `CONNECTION_CLOSED`.
+
 ### Connection Errors
 
 | Failure | Response |
@@ -226,7 +230,7 @@ MCP tool call errors are re-thrown as standard `Error` instances for pi-agent-co
 | HTTP timeout | Retry with backoff; if persistent, deregister tools and log the failure |
 | `tools/list` failure | Treat as connection failure (no tools available from this server) |
 
-Connection health is monitored by the `McpClientManager`. On connection loss, the manager attempts reconnect. If reconnect fails, tools from that server are deregistered and the failure is logged. The agent continues operating with its remaining tools.
+Connection health is monitored by the `McpClientManager` through the client's `onclose`. The transport's own `onclose` belongs to the SDK, which uses it to reject in-flight requests, so a call to a server that dies fails at once instead of waiting out its timeout. On connection loss, the manager attempts reconnect. If reconnect fails, tools from that server are deregistered and the failure is logged. The agent continues operating with its remaining tools.
 
 ## Shared Infrastructure with Sub-Agents
 
@@ -244,7 +248,7 @@ Child agents inherit the parent's live MCP wrappers at spawn time instead of rec
 
 ## Design Decisions
 
-1. **Connection persistence**: Connections are persistent (kept alive between ticks). The `McpClientManager` includes health monitoring via transport `onclose` handlers and automatic reconnection with up to 3 retry attempts before deregistering a server's tools. A brief delay separates retry attempts.
+1. **Connection persistence**: Connections are persistent (kept alive between ticks). The `McpClientManager` includes health monitoring via the client's `onclose` handler and automatic reconnection with up to 3 retry attempts before deregistering a server's tools. A brief delay separates retry attempts.
 
 2. **MCP resources and prompts**: Cortex intentionally supports only `tools/list` and `tools/call`. Resources and prompts are deferred. The current scope focuses on tool integration, which covers all consumer and plugin use cases. Resources could enable richer plugin context injection in a future iteration.
 

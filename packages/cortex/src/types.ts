@@ -1295,6 +1295,12 @@ export interface McpStdioConfig {
    * human decision). Omit to inherit the SDK default.
    */
   toolTimeoutMs?: number;
+  /**
+   * Largest single message the server may send, in bytes. A larger message
+   * closes the connection (and triggers reconnection). Defaults to 64 MB;
+   * raise it for servers that return very large images or files.
+   */
+  maxMessageBytes?: number;
 }
 
 /**
@@ -1317,7 +1323,7 @@ export interface McpHttpConfig {
  * Progress event surfaced when an MCP server emits `notifications/progress`
  * during a long-running `tools/call`. Consumers can wire this to a UI
  * notification ("still waiting on connection accept...") without depending
- * on `@modelcontextprotocol/sdk` directly.
+ * on the MCP SDK directly.
  */
 export interface McpToolCallProgress {
   /** The MCP server that emitted the progress notification. */

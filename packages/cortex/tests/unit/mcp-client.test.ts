@@ -1,11 +1,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { McpClientManager } from '../../src/mcp-client.js';
+import { Client } from '@modelcontextprotocol/client';
+import { DEFAULT_MCP_STDIO_MAX_MESSAGE_BYTES, McpClientManager } from '../../src/mcp-client.js';
+import { cortexPackageVersion } from '../../src/package-version.js';
 import type { McpStdioConfig, McpHttpConfig } from '../../src/types.js';
 
 /**
  * McpClientManager unit tests.
  *
- * These tests mock the @modelcontextprotocol/sdk Client and transport classes
+ * These tests mock the @modelcontextprotocol/client Client and transport classes
  * to test the manager's connection lifecycle, tool wrapping, namespacing,
  * reconnection logic, and cleanup behavior without spawning real subprocesses.
  */
@@ -64,6 +66,8 @@ const {
   let _clientOnclose: (() => void) | undefined;
 
   class MockStdioClass {
+    static lastParams: Record<string, unknown> | undefined;
+    constructor(params: Record<string, unknown>) { MockStdioClass.lastParams = params; }
     start = vi.fn();
     close = vi.fn();
     send = vi.fn();
@@ -99,7 +103,7 @@ const {
   };
 });
 
-vi.mock('@modelcontextprotocol/sdk/client/index.js', () => ({
+vi.mock('@modelcontextprotocol/client', () => ({
   Client: vi.fn().mockImplementation(() => ({
     connect: mockClientConnect,
     close: mockClientClose,
@@ -108,18 +112,12 @@ vi.mock('@modelcontextprotocol/sdk/client/index.js', () => ({
     get onclose() { return getClientOnclose(); },
     set onclose(handler: (() => void) | undefined) { setClientOnclose(handler); },
   })),
-}));
-
-vi.mock('@modelcontextprotocol/sdk/client/stdio.js', () => ({
-  StdioClientTransport: MockStdioClass,
-}));
-
-vi.mock('@modelcontextprotocol/sdk/client/streamableHttp.js', () => ({
   StreamableHTTPClientTransport: MockHttpClass,
 }));
 
-// Also mock the Transport type import (it's used only for casting)
-vi.mock('@modelcontextprotocol/sdk/shared/transport.js', () => ({}));
+vi.mock('@modelcontextprotocol/client/stdio', () => ({
+  StdioClientTransport: MockStdioClass,
+}));
 
 // ---------------------------------------------------------------------------
 // Test setup
@@ -203,6 +201,20 @@ describe('McpClientManager', () => {
       await manager.connect('weather', config);
 
       expect(spawnedPids).toContain(12345);
+    });
+
+    it('raises the stdio message cap above the SDK default, overridable per server', async () => {
+      await manager.connect('weather', { transport: 'stdio', command: 'node' });
+      expect(MockStdioClass.lastParams?.maxBufferSize).toBe(DEFAULT_MCP_STDIO_MAX_MESSAGE_BYTES);
+
+      await manager.connect('images', { transport: 'stdio', command: 'node', maxMessageBytes: 1024 });
+      expect(MockStdioClass.lastParams?.maxBufferSize).toBe(1024);
+    });
+
+    it('identifies itself with the Cortex package version', async () => {
+      await manager.connect('weather', { transport: 'stdio', command: 'node' });
+      const [info] = vi.mocked(Client).mock.calls.at(-1)!;
+      expect(info).toEqual({ name: 'cortex-weather', version: cortexPackageVersion() });
     });
 
     it('disconnects existing server before reconnecting with same name', async () => {
@@ -1018,12 +1030,11 @@ describe('McpClientManager', () => {
       await tools[0].execute({ location: 'NYC' });
 
       expect(mockCallTool).toHaveBeenCalledTimes(1);
-      const [params, schema, options] = mockCallTool.mock.calls[0];
+      const [params, options] = mockCallTool.mock.calls[0];
       expect(params).toEqual({
         name: 'get_forecast',
         arguments: { location: 'NYC' },
       });
-      expect(schema).toBeUndefined();
       expect(options).toMatchObject({
         timeout: 600_000,
         resetTimeoutOnProgress: true,
@@ -1055,7 +1066,7 @@ describe('McpClientManager', () => {
       // Capture the onprogress passed into callTool and invoke it manually
       // to simulate the SDK firing a progress notification.
       let capturedOnprogress: ((p: { progress: number; total?: number; message?: string }) => void) | undefined;
-      mockCallTool.mockImplementationOnce(async (_params: unknown, _schema: unknown, options: { onprogress?: (p: { progress: number; total?: number; message?: string }) => void }) => {
+      mockCallTool.mockImplementationOnce(async (_params: unknown, options: { onprogress?: (p: { progress: number; total?: number; message?: string }) => void }) => {
         capturedOnprogress = options?.onprogress;
         capturedOnprogress?.({ progress: 1, total: 10, message: 'still waiting' });
         capturedOnprogress?.({ progress: 2 });
@@ -1084,7 +1095,7 @@ describe('McpClientManager', () => {
       });
 
       let capturedOnprogress: ((p: { progress: number }) => void) | undefined;
-      mockCallTool.mockImplementationOnce(async (_params: unknown, _schema: unknown, options: { onprogress?: (p: { progress: number }) => void }) => {
+      mockCallTool.mockImplementationOnce(async (_params: unknown, options: { onprogress?: (p: { progress: number }) => void }) => {
         capturedOnprogress = options?.onprogress;
         // Firing onprogress with a consumer that throws must not bubble out.
         expect(() => capturedOnprogress?.({ progress: 5 })).not.toThrow();

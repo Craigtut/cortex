@@ -15,10 +15,10 @@
  *   - docs/cortex/plans/phase-3-plugin-tools.md
  */
 
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
+import type { CallToolRequestOptions } from '@modelcontextprotocol/client';
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
+import { cortexPackageVersion } from './package-version.js';
 import type {
   McpTransportConfig,
   McpConnectionState,
@@ -64,6 +64,13 @@ interface McpConnection {
 // ---------------------------------------------------------------------------
 
 const MAX_RECONNECT_ATTEMPTS = 3;
+
+/**
+ * Largest single stdio message accepted by default. The SDK's own cap is
+ * 10 MB and it closes the connection past it, which a large base64 image
+ * result can reach. Overridable per server via `maxMessageBytes`.
+ */
+export const DEFAULT_MCP_STDIO_MAX_MESSAGE_BYTES = 64 * 1024 * 1024;
 
 /**
  * Providers constrain tool names to `^[a-zA-Z0-9_-]{1,128}$` (Anthropic
@@ -119,6 +126,7 @@ function transportConfigsEqual(a: McpTransportConfig, b: McpTransportConfig): bo
     if (a.command !== b.command) return false;
     if (a.cwd !== b.cwd) return false;
     if (a.toolTimeoutMs !== b.toolTimeoutMs) return false;
+    if (a.maxMessageBytes !== b.maxMessageBytes) return false;
     if (!stringArrayEqual(a.args ?? [], b.args ?? [])) return false;
     return stringRecordEqual(a.env ?? {}, b.env ?? {});
   }
@@ -288,13 +296,10 @@ export class McpClientManager {
     this.logger.info('[MCP] connecting', { serverName, transport: config.transport });
 
     const transport = await this.createTransport(config);
-    const client = new Client(
-      { name: `cortex-${serverName}`, version: '1.0.0' },
-      { capabilities: {} },
-    );
+    const client = this.createClient(serverName);
 
     try {
-      await client.connect(transport as Transport);
+      await client.connect(transport);
     } catch (err) {
       this.logger.error('[MCP] connection failed', { serverName, error: err instanceof Error ? err.message : String(err) });
       throw new Error(`MCP connection failed for "${serverName}": ${err instanceof Error ? err.message : String(err)}`);
@@ -492,8 +497,15 @@ export class McpClientManager {
   }
 
   // -----------------------------------------------------------------------
-  // Private: Transport creation
+  // Private: Client and transport creation
   // -----------------------------------------------------------------------
+
+  private createClient(serverName: string): Client {
+    return new Client(
+      { name: `cortex-${serverName}`, version: cortexPackageVersion() },
+      { capabilities: {} },
+    );
+  }
 
   private async createTransport(config: McpTransportConfig): Promise<StdioClientTransport | StreamableHTTPClientTransport> {
     if (config.transport === 'stdio') {
@@ -536,11 +548,13 @@ export class McpClientManager {
       env: Record<string, string>;
       cwd?: string;
       stderr: 'pipe';
+      maxBufferSize: number;
     } = {
       command,
       args,
       env,
       stderr: 'pipe',
+      maxBufferSize: config.maxMessageBytes ?? DEFAULT_MCP_STDIO_MAX_MESSAGE_BYTES,
     };
     if (config.cwd !== undefined) params.cwd = config.cwd;
 
@@ -691,7 +705,7 @@ export class McpClientManager {
           const signal = context?.signal;
           let result;
           if (hasTimeout || hasProgressCallback || signal) {
-            const callOptions: Parameters<typeof client.callTool>[2] = {};
+            const callOptions: CallToolRequestOptions = {};
             if (signal) callOptions.signal = signal;
             if (hasTimeout) {
               callOptions.timeout = toolTimeoutMs;
@@ -723,7 +737,6 @@ export class McpClientManager {
                 name: mcpTool.name,  // Original name (no prefix)
                 arguments: (args ?? {}) as Record<string, unknown>,
               },
-              undefined,
               callOptions,
             );
           } else {
@@ -783,8 +796,8 @@ export class McpClientManager {
             }
           }
 
+          const structuredContent = result.structuredContent;
           if (normalizedContent.length === 0) {
-            const structuredContent = (result as Record<string, unknown>)['structuredContent'];
             if (structuredContent !== undefined) {
               normalizedContent.push({
                 type: 'text',
@@ -801,7 +814,7 @@ export class McpClientManager {
           return {
             content: normalizedContent,
             details: {
-              structuredContent: (result as Record<string, unknown>)['structuredContent'] ?? null,
+              structuredContent: structuredContent ?? null,
               rawContent: result.content ?? null,
             },
           };
@@ -868,12 +881,9 @@ export class McpClientManager {
     try {
       // Attempt fresh connection
       const transport = await this.createTransport(config);
-      client = new Client(
-        { name: `cortex-${serverName}`, version: '1.0.0' },
-        { capabilities: {} },
-      );
+      client = this.createClient(serverName);
 
-      await client.connect(transport as Transport);
+      await client.connect(transport);
 
       // Track subprocess PID
       if (transport instanceof StdioClientTransport) {
