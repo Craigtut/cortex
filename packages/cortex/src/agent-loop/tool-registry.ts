@@ -35,6 +35,10 @@ export interface ToolRegistryPorts {
   /** The loop's refreshTools(), so a spy on it sees every re-sync. */
   refreshTools(): void;
   slots: Pick<ContextManager, 'getSlot' | 'setSlot'>;
+  /** Whether the provider's prompt cache is cold (expired, unused, or never written). */
+  cacheCold(): boolean;
+  /** Whether a run is in flight. */
+  isPrompting(): boolean;
   logger: CortexLogger;
   loopPath: string;
   /** Told when an oversized result was persisted or bookended (observability). */
@@ -285,13 +289,77 @@ export class ToolRegistry {
     return false;
   }
 
-  /** Skip no-op writes: identical slot bytes keep the cached prefix valid. */
+  /**
+   * The `_available_tools` slot sits right after the system head, so
+   * rewriting it costs nearly the whole cached prefix. While the cache is
+   * warm a change leaves the slot alone and is announced by the
+   * `tool_updates` injection after the cache boundary instead
+   * ({@link renderToolUpdates}); the slot catches up at the next point where
+   * the cache is lost anyway ({@link foldAvailableToolsSlot}). Never written
+   * mid-run: pi's run works on its own copy of the messages.
+   */
   private updateAvailableToolsSlot(): void {
+    if (this.ports.slots.getSlot('_available_tools') === null
+      || (!this.ports.isPrompting() && this.ports.cacheCold())) {
+      this.foldAvailableToolsSlot();
+    }
+  }
+
+  /**
+   * Write the current deferred-tool names into the `_available_tools` slot,
+   * retiring any pending `tool_updates` notice. Call only between runs (or
+   * before a run snapshots its messages) and where the cached prefix is lost
+   * anyway: an expired cache, a model switch, another slot changing. No-op
+   * writes are skipped, so identical slot bytes keep the cache valid.
+   */
+  foldAvailableToolsSlot(): void {
+    if (!this.deferredEnabled) return;
     const newContent = this.deferredRegistry.formatSlotContent();
     const current = this.ports.slots.getSlot('_available_tools');
     if (newContent !== current) {
       this.ports.slots.setSlot('_available_tools', newContent);
     }
+  }
+
+  /** Fold pending slot changes if the cache has expired (a run is about to start). */
+  foldAvailableToolsSlotIfCold(): void {
+    if (this.ports.cacheCold() && this.renderToolUpdates() !== null) {
+      this.foldAvailableToolsSlot();
+    }
+  }
+
+  /**
+   * The `tool_updates` injection: deferred tools added or removed since the
+   * `_available_tools` slot was last written, or null when it is current.
+   * Read from the slot itself, so a restored or rewritten slot stays right.
+   */
+  renderToolUpdates(): string | null {
+    if (!this.deferredEnabled) return null;
+    const listed = listedInSlot(this.ports.slots.getSlot('_available_tools'));
+    const current = this.deferredRegistry.getUndiscoveredNames();
+    const currentSet = new Set(current);
+    const discovered = this.deferredRegistry.getDiscovered();
+    const added = current.filter((name) => !listed.has(name));
+    // A listed tool that was loaded is not gone, only no longer deferred.
+    const removed = [...listed].filter((name) => !currentSet.has(name) && !discovered.has(name)).sort();
+    if (added.length === 0 && removed.length === 0) return null;
+    const lines = ['# Tool Updates', ''];
+    if (added.length > 0) {
+      lines.push(
+        'These tools became available after the Available Tools list was written. Use ToolSearch to load one before calling it.',
+        '',
+        ...added.map((name) => `- ${name}`),
+      );
+    }
+    if (removed.length > 0) {
+      if (added.length > 0) lines.push('');
+      lines.push(
+        'These tools from the Available Tools list are no longer available. Do not load or call them.',
+        '',
+        ...removed.map((name) => `- ${name}`),
+      );
+    }
+    return lines.join('\n');
   }
 
   /** A child's inherited tools: requested (or all) non-built-in tools, never SubAgent or load_skill. */
@@ -320,6 +388,15 @@ export class ToolRegistry {
 
     return filteredTools;
   }
+}
+
+/** Tool names listed in `_available_tools` content (`DeferredToolRegistry.formatSlotContent`). */
+function listedInSlot(content: string | null): Set<string> {
+  const names = new Set<string>();
+  for (const line of (content ?? '').split('\n')) {
+    if (line.startsWith('- ')) names.add(line.slice(2));
+  }
+  return names;
 }
 
 /** Identifying tool-arg fields for logs (paths, commands, patterns), never content. */

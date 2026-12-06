@@ -1,6 +1,6 @@
 # Live MCP tool-list updates
 
-> **STATUS: PARTLY IMPLEMENTED** (December 6, 2026). Build steps 1 to 3 are done; step 4 (the `tool_updates` injection for deferred-tool names) is not built. Rewritten after tracing the tool path through Cortex, pi-agent-core and pi-ai, and checking how Anthropic, OpenAI, Claude Code and Codex handle tools that appear mid-session.
+> **STATUS: IMPLEMENTED** (December 6, 2026). Rewritten after tracing the tool path through Cortex, pi-agent-core and pi-ai, and checking how Anthropic, OpenAI, Claude Code and Codex handle tools that appear mid-session.
 
 ## Goal
 
@@ -68,7 +68,7 @@ liveToolUpdates?: boolean; // default true
 1. ~~Defects 1 and 2, with tests.~~ Done.
 2. ~~Receiving `list_changed` in the manager, applied immediately end to end.~~ Done.
 3. ~~Inspector attribution.~~ Already covered: on collapsing transports a tool change rewrites the head, which the inspector attributes as "The tool list changed"; on native transports nothing breaks. Naming the server in that cause would need a new probe record; not built.
-4. Defect 3: the `tool_updates` injection for the `_available_tools` slot, folded at cache-lost points, with the inspector labeling the fold.
+4. ~~Defect 3: the `tool_updates` injection for the `_available_tools` slot.~~ Done (`ToolRegistry.renderToolUpdates` / `foldAvailableToolsSlot`). The pending changes are derived from the slot's own content, so nothing extra is stored or persisted. The slot is written directly before the first request (nothing cached yet) and folds when a run starts on a cold cache and on a model switch; it is never written mid-run, since pi's run works on its own copy of the messages. Not yet folded on compaction or observation swaps or other slot changes; those only mean the notice lasts until the cache next expires. The inspector shows the injection as a `tool_updates` stable injection.
 
 ## Sources
 

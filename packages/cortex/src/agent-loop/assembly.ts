@@ -238,6 +238,9 @@ export function assembleLoop(params: {
       getSlot: (name) => contextManager.getSlot(name),
       setSlot: (name, content) => contextManager.setSlot(name, content),
     },
+    // Compaction is built below; before it exists no request has been sent.
+    cacheCold: () => parts?.compactionManager.isCacheCold() ?? true,
+    isPrompting: () => runner.isPrompting,
     logger,
     loopPath,
     // The inspection is built below; results only arrive once the loop runs.
@@ -264,7 +267,11 @@ export function assembleLoop(params: {
     },
     // Null until built below; the settings sync it once it exists.
     compaction: () => parts?.compactionManager ?? null,
-    onModelChanged: () => skills.rebuildDescription(),
+    onModelChanged: () => {
+      skills.rebuildDescription();
+      // A different model has no cache to keep.
+      if (!runner.isPrompting) tools.foldAvailableToolsSlot();
+    },
     logger,
   });
   const inspection = new LoopInspection({
@@ -354,7 +361,8 @@ export function assembleLoop(params: {
   tools.bindPersistence(config, compactionConfig.microcompaction);
 
   // Slot ordering by stability (most stable first):
-  //   1. `_available_tools` (changes only on MCP server connect/disconnect)
+  //   1. `_available_tools` (rewritten only where the cache is lost anyway;
+  //      changes in between go in the `tool_updates` injection)
   //   2. consumer slots (consumer decides their own ordering)
   //   3. `_observations`   (changes potentially every turn)
   const slots: string[] = [];
@@ -457,6 +465,13 @@ export function assembleLoop(params: {
         stable.push(skillText);
         stableLabels.push('skills');
       }
+      // Deferred-tool changes the `_available_tools` slot has not caught up
+      // with, kept out of the cached prefix until it is lost anyway.
+      const toolUpdates = tools.renderToolUpdates();
+      if (toolUpdates) {
+        stable.push(toolUpdates);
+        stableLabels.push('tool_updates');
+      }
       // Background task state gives the agent visibility into running
       // sub-agents and background bash processes.
       const backgroundState = backgroundTaskState(subAgentManager, tools);
@@ -518,6 +533,9 @@ export function assembleLoop(params: {
   // loop's refreshTools before its constructor finished. Every later
   // refresh goes through the host.
   tools.refresh();
+  // Before the run snapshots its messages: an expired cache lets the
+  // `_available_tools` slot catch up for free.
+  runner.runStarted.add(() => tools.foldAvailableToolsSlotIfCold());
 
   const compactionManager = new CompactionManager(compactionConfig, contextManager.historyStart);
   compactionManager.setLogger(logger);
