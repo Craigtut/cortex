@@ -184,7 +184,7 @@ export function isCriticalPathOrDescendant(targetPath: string): boolean {
 const UNIX_READ_COMMANDS = new Set([
   'cd', 'ls', 'find', 'cat', 'head', 'tail', 'sort', 'wc', 'diff',
   'grep', 'echo', 'pwd', 'env', 'which', 'file', 'stat', 'strings',
-  'hexdump', 'less', 'more', 'tree',
+  'hexdump', 'less', 'more', 'tree', 'df', 'du',
 ]);
 
 const UNIX_WRITE_COMMANDS = new Set([
@@ -537,7 +537,8 @@ function higherRisk(a: CommandClassification, b: CommandClassification): Command
  */
 function classifySingleCommand(singleCommand: string): CommandClassification {
   const tokens = tokenizeShellWords(singleCommand);
-  if (extractRedirectionWritePaths(tokens).length > 0) return 'write';
+  // Discarding output (`2>/dev/null`) writes nothing, so it leaves a read a read.
+  if (extractRedirectionWritePaths(tokens).some(target => !isAllowedExternalWriteTarget(target))) return 'write';
 
   const cmdName = extractCommandName(singleCommand);
   const isWindows = process.platform === 'win32';

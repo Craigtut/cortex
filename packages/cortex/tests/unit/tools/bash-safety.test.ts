@@ -134,6 +134,10 @@ describe('Bash safety layers', () => {
       expect(classifyCommand('grep pattern file')).toBe('read');
       expect(classifyCommand('echo hello')).toBe('read');
       expect(classifyCommand('pwd')).toBe('read');
+      expect(classifyCommand('df -h /')).toBe('read');
+      expect(classifyCommand('du -sh /usr')).toBe('read');
+      expect(classifyCommand('ls /usr/lib 2>/dev/null')).toBe('read');
+      expect(classifyCommand('ls /usr/lib > out.txt')).toBe('write');
     });
 
     it('classifies write commands', () => {
@@ -690,6 +694,12 @@ describe('Bash safety layers', () => {
       );
       expect(result.allowed).toBe(false);
       expect(result.reason).toContain('outside the working directory');
+    });
+
+    it('allows checking disk space on critical paths', async () => {
+      // From a Terminal-Bench trial: an agent out of disk space checking why.
+      const result = await runSafetyChecks('df -h /app /tmp /; du -sh /usr 2>/dev/null', '/tmp', '/tmp');
+      expect(result.allowed).toBe(true);
     });
 
     it('allows compound command with only safe sub-commands', async () => {
