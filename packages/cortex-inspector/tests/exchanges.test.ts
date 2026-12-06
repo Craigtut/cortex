@@ -3,11 +3,11 @@ import { groupExchanges } from '../src/analysis/exchanges.js';
 import type { LogEntryState, RunState } from '../src/model/state.js';
 
 function entry(seq: number, type: string, ts: number, extra: Partial<LogEntryState> = {}): LogEntryState {
-  return { seq, type, timestamp: ts, recordTs: ts, loopPath: extra.loopPath ?? 'talker', ...extra };
+  return { seq, type, timestamp: ts, recordTs: ts, agentId: null, loopPath: extra.loopPath ?? 'talker', ...extra };
 }
 
 function run(loopPath: string, runId: string, startedAt: number, endedAt: number | null, cause?: { kind: string; seq: number }): RunState {
-  return { key: `${loopPath}#${runId}`, loopPath, runId, startedAt, endedAt, outcome: 'ok', error: null, causeTags: cause ? [cause] : [], callIds: [], toolCallIds: [] };
+  return { key: `${loopPath}#${runId}`, agentId: null, loopPath, runId, startedAt, endedAt, outcome: 'ok', error: null, causeTags: cause ? [cause] : [], callIds: [], toolCallIds: [] };
 }
 
 describe('groupExchanges', () => {
@@ -41,9 +41,9 @@ describe('groupExchanges', () => {
     // A sub-agent joins the exchange of its parent's run at the time.
     expect(byRun.get('reasoner/task-1#1')).toBe('x2');
     // The uncaused reply was spoken in talker run 2.
-    expect(byEntry.get(6)).toBe('x2');
+    expect(byEntry.get(':6')).toBe('x2');
     expect(byRun.get('talker#3')).toBe('x7');
-    expect(byEntry.get(8)).toBe('x7');
+    expect(byEntry.get(':8')).toBe('x7');
   });
 
   it('makes each top-level run its own exchange when there is no session log', () => {

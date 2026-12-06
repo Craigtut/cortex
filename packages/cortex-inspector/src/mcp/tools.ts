@@ -11,6 +11,8 @@ import * as z from 'zod';
 import type { CallDetail, SessionListItem } from '../api/types.js';
 import { groupAlerts } from '../analysis/alert-groups.js';
 import { diffMessages } from '../analysis/message-diff.js';
+import { renderBlob } from '../analysis/blob-text.js';
+import { causalTree } from '../analysis/duplex-log.js';
 import { diffLines, foldDiff } from '../analysis/text-diff.js';
 import type { InspectorSource } from './source.js';
 import {
@@ -24,7 +26,6 @@ import {
   messageRows,
   partOf,
   promptMap,
-  renderBlob,
   toolOutcome,
   toolRow,
 } from './render.js';
@@ -409,6 +410,141 @@ export function registerInspectorTools(server: McpServer, source: () => Promise<
   );
 
   tool(
+    'list_decisions',
+    'Gate verdicts in order: permission rulings (who decided, how long the ask waited), Bash safety checks (the layer that blocked) and sandbox denials. Answers "why was this tool refused?".',
+    z.object({
+      sessionId,
+      deniedOnly: z.boolean().optional().describe('Only denials and blocks'),
+      kind: z.enum(['permission', 'safety', 'sandbox']).optional(),
+      loopPath: z.string().optional(),
+      toolCallId: z.string().optional(),
+      limit: z.number().int().min(1).max(1000).optional().describe('Default 100, newest kept'),
+    }),
+    async (args, src) => {
+      const id = await resolveSession(src, args.sessionId);
+      let rows = need(await src.decisions(id), `Session ${id}`);
+      if (args.deniedOnly) rows = rows.filter((d) => d.decision !== 'allow');
+      if (args.kind) rows = rows.filter((d) => d.kind === args.kind);
+      if (args.loopPath) rows = rows.filter((d) => d.loopPath === args.loopPath);
+      if (args.toolCallId) rows = rows.filter((d) => d.toolCallId === args.toolCallId);
+      return {
+        sessionId: id,
+        total: rows.length,
+        denied: rows.filter((d) => d.decision !== 'allow').length,
+        decisions: rows.slice(-(args.limit ?? 100)).map((d) => ({
+          at: new Date(d.ts).toISOString(),
+          kind: d.kind,
+          decision: d.decision,
+          tool: d.toolName,
+          toolCallId: d.toolCallId,
+          loop: d.loopPath,
+          by: d.by,
+          ...(d.reason ? { reason: d.reason } : {}),
+          ...(d.command ? { command: clip(d.command, 300) } : {}),
+          ...(d.waitMs !== null ? { waitMs: d.waitMs } : {}),
+          ...(d.askId ? { askId: d.askId } : {}),
+        })),
+      };
+    },
+  );
+
+  tool(
+    'get_state',
+    'The latest state snapshots the app reported (on attach and on request): topology, context, memory, duplex router, sub-agents, queues, MCP connections, skills, budget, usage, model resolution. Without `domain`, lists what is available.',
+    z.object({ sessionId, domain: z.string().optional().describe('e.g. budget, mcp, skills, duplex, subagents, queues, resolution, usage, context, memory'), loopPath: z.string().optional(), maxChars }),
+    async (args, src) => {
+      const id = await resolveSession(src, args.sessionId);
+      const all = need(await src.state(id), `Session ${id}`);
+      const where = (s: { loopPath: string | null }) => (s.loopPath ? `loop ${s.loopPath}` : 'agent');
+      if (!args.domain) {
+        return { sessionId: id, available: all.map((s) => ({ domain: s.domain, scope: where(s), at: new Date(s.ts).toISOString() })) };
+      }
+      const hits = all.filter((s) => s.domain === args.domain && (!args.loopPath || s.loopPath === args.loopPath));
+      if (hits.length === 0) throw new ToolError(`${args.domain} snapshot${args.loopPath ? ` for loop ${args.loopPath}` : ''} not found. Call get_state without a domain to see what is available.`);
+      const max = args.maxChars ?? DEFAULT_MAX_CHARS * 4;
+      return {
+        sessionId: id,
+        snapshots: hits.map((s) => ({ domain: s.domain, scope: where(s), at: new Date(s.ts).toISOString(), data: JSON.parse(clipJson(s.data, max)) as unknown })),
+      };
+    },
+  );
+
+  tool(
+    'get_duplex_log',
+    "The duplex session log with handoff edges: what caused each entry and what it caused, the run it was written in, runs it started (with their first call), when a delivery reached the talker and in which call, and the talker tool call behind each directive. `root` returns one entry's causal tree.",
+    z.object({
+      sessionId,
+      root: z.number().int().optional().describe('An entry seq: return it and everything it caused'),
+      agentId: z.string().optional().describe('Whose log, when the process hosts several agents (seqs count per agent)'),
+      exchangeId: z.string().optional(),
+      type: z.string().optional().describe('utterance, reply, directive, delivery, lifecycle, ask, ask_answer, error, ...'),
+      limit: z.number().int().min(1).max(1000).optional().describe('Default 100, newest kept'),
+      maxChars,
+    }),
+    async (args, src) => {
+      const id = await resolveSession(src, args.sessionId);
+      let entries = need(await src.duplexLog(id), `Session ${id}`);
+      if (entries.length === 0) return { sessionId: id, note: 'No duplex log: this session has no CortexAgent in duplex mode, or it was not attached while the log was written.' };
+      if (args.root !== undefined) {
+        entries = causalTree(entries, args.root, args.agentId);
+        if (entries.length === 0) throw new ToolError(`Log entry ${args.root} not found.`);
+      }
+      else if (args.agentId) entries = entries.filter((e) => e.agentId === args.agentId);
+      if (args.exchangeId) entries = entries.filter((e) => e.exchangeId === args.exchangeId);
+      if (args.type) entries = entries.filter((e) => e.type === args.type);
+      const max = args.maxChars ?? 600;
+      const multiAgent = new Set(entries.map((e) => e.agentId)).size > 1;
+      const shown = entries.slice(-(args.limit ?? 100));
+      return {
+        sessionId: id,
+        total: entries.length,
+        entries: await Promise.all(
+          shown.map(async (e) => ({
+            seq: e.seq,
+            ...(multiAgent ? { agentId: e.agentId } : {}),
+            at: new Date(e.ts).toISOString(),
+            type: e.type,
+            loop: e.loopPath,
+            exchange: e.exchangeId,
+            text: e.text !== null ? clip(e.text, max) : e.textRef ? clip(renderBlob(await src.blob(e.textRef)), max) : null,
+            ...(e.data ? { data: e.data } : {}),
+            ...(e.causedBy !== null ? { causedBy: e.causedBy } : {}),
+            ...(e.causes.length ? { causes: e.causes } : {}),
+            ...(e.writtenIn ? { writtenIn: e.writtenIn } : {}),
+            ...(e.started.length ? { started: e.started } : {}),
+            ...(e.delivered ? { delivered: e.delivered } : {}),
+            ...(e.issuedBy ? { issuedBy: e.issuedBy } : {}),
+          })),
+        ),
+      };
+    },
+  );
+
+  tool(
+    'search',
+    "Full-text search over a session's recorded content: request messages, responses, tool arguments and results, duplex log text, and observations. Each hit names where it was found (call and message index, tool call, log seq, memory event) with a snippet.",
+    z.object({ sessionId, query: z.string().min(2), limit: z.number().int().min(1).max(500).optional().describe('Default 50') }),
+    async (args, src) => {
+      const id = await resolveSession(src, args.sessionId);
+      const hits = need(await src.search(id, args.query, args.limit ?? 50), `Session ${id}`);
+      return {
+        sessionId: id,
+        hits: hits.map((h) => ({
+          kind: h.kind,
+          at: new Date(h.ts).toISOString(),
+          loop: h.loopPath,
+          ...(h.callId ? { callId: h.callId } : {}),
+          ...(h.index !== null ? { messageIndex: h.index } : {}),
+          ...(h.toolCallId ? { toolCallId: h.toolCallId } : {}),
+          ...(h.logSeq !== null ? { logSeq: h.logSeq, agentId: h.agentId } : {}),
+          ...(h.memoryEventId ? { memoryEventId: h.memoryEventId } : {}),
+          snippet: h.snippet,
+        })),
+      };
+    },
+  );
+
+  tool(
     'get_blob',
     'Raw recorded content by hash (message, payload, response, tool arguments or result), rendered as text. The escape hatch when another tool returned a ref.',
     z.object({ hash: z.string(), maxChars }),
@@ -418,6 +554,15 @@ export function registerInspectorTools(server: McpServer, source: () => Promise<
       return clip(renderBlob(value), args.maxChars ?? DEFAULT_MAX_CHARS);
     },
   );
+}
+
+/** JSON clipped to about `max` characters while staying valid: long strings shorten first. */
+function clipJson(value: unknown, max: number): string {
+  let json = JSON.stringify(value) ?? 'null';
+  for (let limit = 2000; json.length > max && limit >= 50; limit = Math.floor(limit / 2)) {
+    json = JSON.stringify(value, (_k, v: unknown) => (typeof v === 'string' && v.length > limit ? `${v.slice(0, limit)}… (${v.length} chars)` : v));
+  }
+  return json.length > max ? JSON.stringify({ clipped: true, chars: json.length, preview: json.slice(0, max) }) : json;
 }
 
 function sessionRow(s: SessionListItem) {

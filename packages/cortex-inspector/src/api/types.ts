@@ -320,6 +320,73 @@ export interface LogLine {
   data?: unknown;
 }
 
+/** A gate's verdict: a permission ruling, a Bash safety check, or a sandbox denial. */
+export interface Decision {
+  seq: number;
+  ts: number;
+  kind: 'permission' | 'safety' | 'sandbox';
+  loopPath: string | null;
+  toolCallId: string | null;
+  toolName: string;
+  decision: 'allow' | 'deny' | 'block';
+  /** Permission: who decided (hook, auto, sandbox). Safety: the layer that blocked. Sandbox: the denied dimension. */
+  by: string | null;
+  reason: string | null;
+  waitMs: number | null;
+  askId: string | null;
+  /** The Bash command, for safety checks and sandbox denials. */
+  command: string | null;
+}
+
+/** The latest snapshot of a state domain, as the app reported it. */
+export interface StateSnapshot {
+  agentId: string | null;
+  loopPath: string | null;
+  domain: string;
+  ts: number;
+  data: unknown;
+}
+
+/** A duplex session log entry with its handoff edges. */
+export interface DuplexLogEntry {
+  /** Per agent: entries of different agents can share a seq. */
+  seq: number;
+  agentId: string | null;
+  ts: number;
+  type: string;
+  loopPath: string;
+  text: string | null;
+  textRef: string | null;
+  data: Record<string, unknown> | null;
+  exchangeId: string | null;
+  causedBy: number | null;
+  /** Entries this one caused. */
+  causes: number[];
+  /** The run this entry was written in. */
+  writtenIn: { loopPath: string; runId: string } | null;
+  /** Runs it started (their cause tags name it), each with its first model call. */
+  started: Array<{ loopPath: string; runId: string; firstCallId: string | null }>;
+  /** For a delivery: when it landed, how, and the talker call that first carried it. */
+  delivered: { ts: number; via: string | null; heldMs: number | null; inCallId: string | null } | null;
+  /** For a directive: the talker tool call that issued it (matched by tool name and time). */
+  issuedBy: { toolCallId: string; toolName: string } | null;
+}
+
+export interface SearchHit {
+  kind: 'message' | 'response' | 'tool_args' | 'tool_result' | 'log' | 'observations';
+  /** For log hits: whose log (seqs count per agent). */
+  agentId: string | null;
+  ref: string;
+  callId: string | null;
+  index: number | null;
+  toolCallId: string | null;
+  logSeq: number | null;
+  memoryEventId: string | null;
+  loopPath: string | null;
+  ts: number;
+  snippet: string;
+}
+
 export interface Selection {
   sessionId: string | null;
   view: string | null;

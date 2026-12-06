@@ -113,7 +113,7 @@ describe('inspector MCP server', () => {
     const { init, rpc } = await connect(source);
     expect(init.result.instructions).toContain('get_selection');
     const tools = (await rpc('tools/list', {})).result.tools.map((t: { name: string }) => t.name);
-    expect(tools).toEqual(expect.arrayContaining(['get_selection', 'list_sessions', 'get_session', 'list_calls', 'get_call', 'diff_calls', 'get_message', 'get_tool', 'get_memory', 'list_memory_events', 'get_memory_event', 'list_alerts', 'get_logs', 'get_blob', 'list_exchanges', 'get_exchange']));
+    expect(tools).toEqual(expect.arrayContaining(['get_selection', 'list_sessions', 'get_session', 'list_calls', 'get_call', 'diff_calls', 'get_message', 'get_tool', 'get_memory', 'list_memory_events', 'get_memory_event', 'list_alerts', 'get_logs', 'get_blob', 'list_exchanges', 'get_exchange', 'list_decisions', 'get_state', 'get_duplex_log', 'search']));
   });
 
   it('explains a cache break from the store: verdict, the part that changed, and a line diff', async () => {

@@ -77,8 +77,24 @@ export interface ToolState {
   persisted: { mode: string; originalSize: number; keptSize: number } | null;
 }
 
+export interface DecisionState {
+  seq: number;
+  ts: number;
+  kind: 'permission' | 'safety' | 'sandbox';
+  loopPath: string | null;
+  toolCallId: string | null;
+  toolName: string;
+  decision: 'allow' | 'deny' | 'block';
+  by: string | null;
+  reason: string | null;
+  waitMs: number | null;
+  askId: string | null;
+  command: string | null;
+}
+
 export interface RunState {
   key: string;
+  agentId: string | null;
   loopPath: string;
   runId: string;
   startedAt: number;
@@ -142,10 +158,13 @@ export interface MemoryMoment {
 
 export interface LogEntryState extends SessionLogEntryData {
   recordTs: number;
+  /** The agent whose log this is. Log seqs (and `causedBy`, cause tags) count per agent. */
+  agentId: string | null;
 }
 
 export interface DeliveryDecision {
   ts: number;
+  agentId: string | null;
   decision: 'delivered' | 'dropped';
   wake: string | null;
   via: string | null;

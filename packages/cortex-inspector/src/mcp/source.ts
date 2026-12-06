@@ -8,7 +8,8 @@
 
 import { existsSync } from 'node:fs';
 import { readInspectorKey, type InspectorPaths } from '@animus-labs/cortex/inspector';
-import type { Alert, CallDetail, CallListItem, Exchange, LogLine, MemoryEventItem, MemoryView, Selection, SessionListItem, SessionSummary, ToolCallItem } from '../api/types.js';
+import type { Alert, CallDetail, CallListItem, Decision, DuplexLogEntry, Exchange, LogLine, MemoryEventItem, MemoryView, SearchHit, Selection, SessionListItem, SessionSummary, StateSnapshot, ToolCallItem } from '../api/types.js';
+import { searchSession } from '../analysis/search.js';
 import { Sessions } from '../model/sessions.js';
 import { mcpToken } from '../server/mcp-token.js';
 import { Store } from '../store/store.js';
@@ -30,6 +31,10 @@ export interface InspectorSource {
   memoryEvents(sessionId: string, loopPath?: string): Promise<MemoryEventItem[] | null>;
   alerts(sessionId: string): Promise<Alert[] | null>;
   logs(sessionId: string): Promise<LogLine[] | null>;
+  decisions(sessionId: string): Promise<Decision[] | null>;
+  state(sessionId: string): Promise<StateSnapshot[] | null>;
+  duplexLog(sessionId: string): Promise<DuplexLogEntry[] | null>;
+  search(sessionId: string, query: string, limit: number): Promise<SearchHit[] | null>;
   blob(hash: string): Promise<unknown>;
   /** What the person has open in the web UI. Null without a hub. */
   selection(): Promise<Selection | null>;
@@ -110,6 +115,18 @@ export class HubSource implements InspectorSource {
   logs(id: string) {
     return this.get<LogLine[]>(`${this.s(id)}/logs`);
   }
+  decisions(id: string) {
+    return this.get<Decision[]>(`${this.s(id)}/decisions`);
+  }
+  state(id: string) {
+    return this.get<StateSnapshot[]>(`${this.s(id)}/state`);
+  }
+  duplexLog(id: string) {
+    return this.get<DuplexLogEntry[]>(`${this.s(id)}/duplex-log`);
+  }
+  search(id: string, query: string, limit: number) {
+    return this.get<SearchHit[]>(`${this.s(id)}/search?${new URLSearchParams({ q: query, limit: String(limit) })}`, 60_000);
+  }
   async blob(hash: string) {
     return (await this.get<unknown>(`/api/blobs/${encodeURIComponent(hash)}`)) ?? undefined;
   }
@@ -165,6 +182,19 @@ export class StoreSource implements InspectorSource {
   }
   async logs(id: string) {
     return this.loaded(id)?.model.logs.slice(-5000) ?? null;
+  }
+  async decisions(id: string) {
+    return this.loaded(id)?.queries.decisions() ?? null;
+  }
+  async state(id: string) {
+    return this.loaded(id)?.queries.state() ?? null;
+  }
+  async duplexLog(id: string) {
+    return this.loaded(id)?.queries.duplexLog() ?? null;
+  }
+  async search(id: string, query: string, limit: number) {
+    const loaded = this.loaded(id);
+    return loaded ? searchSession(loaded.model, this.store, query, limit) : null;
   }
   async blob(hash: string) {
     const json = this.store.blob(hash);

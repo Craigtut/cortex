@@ -5,6 +5,9 @@
 
 import type {
   CostBreakdown,
+  Decision,
+  DuplexLogEntry,
+  StateSnapshot,
   Alert,
   CallDetail,
   CallListItem,
@@ -24,10 +27,11 @@ import type {
 } from '../api/types.js';
 import { exchangeStart, groupExchanges, type ExchangeIndex } from '../analysis/exchanges.js';
 import { costBreakdown, usageBaselines } from '../analysis/cost.js';
+import { duplexLog } from '../analysis/duplex-log.js';
 import { formatDuration, formatTokens, formatUsd } from '../analysis/format.js';
 import type { SessionRow } from '../store/store.js';
 import type { SessionModel } from './session-model.js';
-import { runKey } from './session-model.js';
+import { logKey, runKey } from './session-model.js';
 import type { CallState, LoopState, MemoryRunState, MemoryMoment, ToolState } from './state.js';
 
 export class SessionQueries {
@@ -333,6 +337,33 @@ export class SessionQueries {
     return this.exchangeCache.index;
   }
 
+  /** Gate verdicts in order, optionally only denials and blocks, or one loop's. */
+  decisions(filter: { loopPath?: string; deniedOnly?: boolean; kind?: Decision['kind'] } = {}): Decision[] {
+    return this.model.decisions.filter(
+      (d) => (!filter.loopPath || d.loopPath === filter.loopPath) && (!filter.kind || d.kind === filter.kind) && (!filter.deniedOnly || d.decision !== 'allow'),
+    );
+  }
+
+  /** The latest snapshot of each state domain, optionally one domain or one loop's. */
+  state(filter: { domain?: string; loopPath?: string } = {}): StateSnapshot[] {
+    return [...this.model.snapshots.values()]
+      .filter((s) => (!filter.domain || s.domain === filter.domain) && (!filter.loopPath || s.loopPath === filter.loopPath))
+      .map((s) => ({ agentId: s.agentId, loopPath: s.loopPath, domain: s.domain, ts: s.ts, data: s.data }));
+  }
+
+  duplexLog(): DuplexLogEntry[] {
+    const m = this.model;
+    const index = this.exchanges_();
+    return duplexLog({
+      log: m.log,
+      runs: m.runOrder.map((key) => m.runs.get(key)!),
+      calls: m.calls,
+      tools: m.tools,
+      deliveries: m.deliveries,
+      exchangeOfEntry: (entry) => index.byEntry.get(logKey(entry.agentId, entry.seq)) ?? null,
+    });
+  }
+
   cost(): CostBreakdown {
     const m = this.model;
     return costBreakdown(m.calls.values(), usageBaselines(m.snapshots.values(), (loopPath) => m.loops.get(loopPath)?.info.parentLoopPath));
@@ -345,7 +376,7 @@ export class SessionQueries {
    */
   private exchangeOfCall(call: CallState, index: ExchangeIndex): string | null {
     if (call.loopPath && call.runId) {
-      const id = index.byRun.get(runKey(call.loopPath, call.runId));
+      const id = index.byRun.get(runKey(call.agentId, call.loopPath, call.runId));
       if (id) return id;
     }
     let found: string | null = null;

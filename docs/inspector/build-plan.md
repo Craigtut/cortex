@@ -47,7 +47,7 @@ Check the WeakMap hash cache assumption at step 1: find every site that mutates 
 - Server, with Host and Origin checks and session cookies.
 - The `/app` endpoint and handshake.
 - `AppSession` ingest, the SQLite store and migrations, recording import.
-- Analysis: call summaries, cache verdicts, memory lifecycle, handoff edges.
+- Analysis: call summaries, cache verdicts, memory lifecycle, handoff edges (built: `analysis/duplex-log.ts`), decisions, state snapshots, search.
 - HTTP API, the `/live` feed, selection.
 - MCP server: stdio built ([agents.md](agents.md)); HTTP `/mcp` not built.
 - Retention and pruning (built: `store/retention.ts`, `prune`, `rotate-key`).

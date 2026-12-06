@@ -228,7 +228,7 @@ The `/app` upgrade is handled directly on `node:http`. The UI's `/live` feed is 
 | `calls` | denormalized summary per call for listing: scope, purpose, model, timings, usage, stop reason, cache verdict, error |
 | `memory_events` | normalized memory lifecycle rows per loop |
 | `decisions` | normalized safety and permission decisions |
-| `search` | FTS5 virtual table over message text, responses and tool results (verified that `node:sqlite` ships FTS5) |
+| `search` | Designed as an FTS5 table. Built instead as a scan: search collects a session's blob refs (messages, responses, tool arguments and results, log text, observations) and asks SQLite which contain the text (`instr` over the blob JSON), so nothing is indexed and no table is kept in step. About 0.3 s on a 200-call session. An FTS table is the upgrade if cross-session search arrives |
 
 Retention deletes whole sessions by age and total size (oldest first, never a session still connected), then deletes orphaned blobs: any 22-character blob hash in a remaining record, or in an array blob such as a tool list, keeps its blob. The hub applies it on start and every 6 hours; `cortex-inspector prune` applies it now (through the running hub when there is one, so its sessions stay in step) and vacuums the file when it runs without a hub. Recordings are pruned by the same limits, and only directories holding a `meta.json` are ever removed. `src/store/retention.ts`.
 
@@ -264,6 +264,10 @@ The attach snapshot seeds this model, so the memory view is correct immediately 
 
 The hub links duplex causation into edges: talker tool call to `directive` entry, to the composed dispatch message, to the reasoner run it started (cause tags), to the reasoner's `llm.request` containing it. Back the other way: reasoner `Deliver` to `delivery` entry, to the scheduler decision, to the talker request where it appears as a message or an injection. The UI draws these edges, and MCP returns them.
 
+Built in `analysis/duplex-log.ts` (`GET /api/sessions/:id/duplex-log`, MCP `get_duplex_log`): each entry carries `causedBy` and `causes`, the run it was written in, the runs it started with each one's first call, for a delivery the scheduler decision that landed it and the first talker call after that, and for a directive the talker tool call that issued it. Two links are inferred rather than recorded: the directive's tool call (matched by tool name and time, since the log does not carry the tool call id) and the carrying talker call (the first after the landing, not checked against message content).
+
+A process can host several agents, each with its own session log whose seqs start at 1, so log entries, runs (`runKey(agentId, loopPath, runId)`) and every edge are keyed per agent. Exchange ids are `x<seq>` with one agent and `x<seq>.<agentId>` with more. Loops are still keyed by loop path alone, so two agents' `main` loops merge in loop summaries.
+
 ### HTTP API
 
 JSON over `/api/*`, cookie-authenticated, consumed by TanStack Query. Resources: sessions, agents and loops, calls (list with filters, detail with `include`), blobs, manifests, cache analysis per loop, memory timeline and state per loop, decisions, duplex log and edges, snapshots, logs, search. `/live` is a WebSocket pushing `{ session, kinds, seqRange }` notices so the UI invalidates or appends.
@@ -272,17 +276,13 @@ Attach control: `POST /api/sessions/:id/attach` and `/detach`. The hub sends `en
 
 ### MCP tools
 
-Built (stdio; usage and setup in [agents.md](agents.md)): `get_selection`, `list_sessions`, `get_session`, `list_exchanges`, `get_exchange`, `list_calls`, `get_call` (`include`: `messages`, `response`, `tools`, `payload`; cache analysis and prompt map always), `diff_calls`, `get_message`, `get_tool`, `get_memory`, `list_memory_events`, `get_memory_event`, `list_alerts`, `get_logs`, `get_blob`. Every tool reads through one source interface, so the hub and store paths answer identically.
+Built (stdio; usage and setup in [agents.md](agents.md)): `get_selection`, `list_sessions`, `get_session`, `list_exchanges`, `get_exchange`, `list_calls`, `get_call` (`include`: `messages`, `response`, `tools`, `payload`; cache analysis and prompt map always), `diff_calls`, `get_message`, `get_tool`, `get_memory`, `list_memory_events`, `get_memory_event`, `list_alerts`, `get_logs`, `list_decisions`, `get_state`, `get_duplex_log`, `search`, `get_blob`. Every tool reads through one source interface, so the hub and store paths answer identically.
 
 Designed, not built yet:
 
 | Tool | Returns | Needs |
 |---|---|---|
 | `get_topology` | agents and loops for a session | (partly covered by `get_session`) |
-| `get_duplex_log` | session log entries by range or cause, with handoff edges | the handoff edge model |
-| `list_decisions` | safety and permission decisions | a decisions query (per-tool decisions are in `get_tool`) |
-| `get_state` | the latest snapshot for a domain | an API over the snapshots the model already keeps |
-| `search` | full text over messages, responses and tool results | an FTS table in the store |
 | `query` and `get_schema` | read-only SQL over the store | a query surface worth exposing (the store holds raw records) |
 
 Results are sized for agents: summaries and refs first, long text clipped with a note, content on request.

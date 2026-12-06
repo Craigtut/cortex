@@ -4,7 +4,9 @@
  */
 
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import type { Selection } from '../api/types.js';
+import type { Decision, Selection } from '../api/types.js';
+import { causalTree } from '../analysis/duplex-log.js';
+import { searchSession } from '../analysis/search.js';
 import type { Sessions } from '../model/sessions.js';
 import type { Store } from '../store/store.js';
 import type { BrowserAuth } from './browser-auth.js';
@@ -79,6 +81,30 @@ export function createApi(deps: ApiDeps): (req: IncomingMessage, res: ServerResp
   route('GET', '/api/sessions/:id/logs', ({ params, query }) => {
     const after = Number(query.get('after') ?? 0);
     return session(params['id']).model.logs.filter((line) => line.seq > after).slice(-5000);
+  });
+  route('GET', '/api/sessions/:id/decisions', ({ params, query }) => {
+    const filter: { loopPath?: string; deniedOnly?: boolean; kind?: Decision['kind'] } = {};
+    if (query.get('loop')) filter.loopPath = query.get('loop')!;
+    if (query.get('denied') === '1') filter.deniedOnly = true;
+    const kind = query.get('kind');
+    if (kind === 'permission' || kind === 'safety' || kind === 'sandbox') filter.kind = kind;
+    return session(params['id']).queries.decisions(filter);
+  });
+  route('GET', '/api/sessions/:id/state', ({ params, query }) => {
+    const filter: { domain?: string; loopPath?: string } = {};
+    if (query.get('domain')) filter.domain = query.get('domain')!;
+    if (query.get('loop')) filter.loopPath = query.get('loop')!;
+    return session(params['id']).queries.state(filter);
+  });
+  route('GET', '/api/sessions/:id/duplex-log', ({ params, query }) => {
+    const entries = session(params['id']).queries.duplexLog();
+    const root = query.get('root');
+    return root ? causalTree(entries, Number(root), query.get('agent') ?? undefined) : entries;
+  });
+  route('GET', '/api/sessions/:id/search', ({ params, query }) => {
+    const q = query.get('q') ?? '';
+    if (q.trim().length < 2) throw new HttpError(400, 'search needs at least 2 characters');
+    return searchSession(session(params['id']).model, deps.store, q, Math.min(Number(query.get('limit') ?? 50) || 50, 500));
   });
   route('GET', '/api/sessions/:id/alerts', ({ params }) => session(params['id']).queries.alerts());
   route('POST', '/api/sessions/:id/attach', ({ params }) => deps.attach(params['id']!, true));

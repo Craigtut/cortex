@@ -15,6 +15,7 @@ import type {
   AgentState,
   BlobSource,
   CallState,
+  DecisionState,
   DeliveryDecision,
   LogEntryState,
   LoopState,
@@ -41,6 +42,7 @@ export class SessionModel {
   readonly memoryMoments: MemoryMoment[] = [];
   readonly logs: LogLine[] = [];
   readonly alerts: Alert[] = [];
+  readonly decisions: DecisionState[] = [];
   readonly gaps: Array<{ dropped: number; fromSeq: number; toSeq: number; reason: string }> = [];
   readonly snapshots = new Map<string, { agentId: string | null; domain: string; loopPath: string | null; ts: number; data: unknown }>();
   /** Calls by toolCallId announced in a response, for linking tool calls to the call that asked. */
@@ -90,7 +92,7 @@ export class SessionModel {
       case 'loop.run_start':
         return this.runStart(record);
       case 'loop.run_end': {
-        const run = this.runs.get(runKey(record.scope.loopPath, record.data.runId));
+        const run = this.runs.get(runKey(record.scope.agentId, record.scope.loopPath, record.data.runId));
         if (run) {
           run.endedAt = record.ts;
           run.outcome = record.data.outcome;
@@ -144,6 +146,12 @@ export class SessionModel {
         return;
       }
       case 'permission.decision': {
+        this.decisions.push({
+          seq: record.seq, ts: record.ts, kind: 'permission', loopPath: record.scope.loopPath ?? null,
+          toolCallId: record.data.toolCallId ?? null, toolName: record.data.toolName, decision: record.data.decision,
+          by: record.data.decidedBy, reason: record.data.reason ?? null, waitMs: record.data.waitMs ?? null,
+          askId: record.data.askId ?? null, command: null,
+        });
         if (record.data.toolCallId) {
           const tool = this.toolFor(record.data.toolCallId, record, record.data.toolName);
           tool.permission = {
@@ -159,6 +167,11 @@ export class SessionModel {
         return;
       }
       case 'safety.bash': {
+        this.decisions.push({
+          seq: record.seq, ts: record.ts, kind: 'safety', loopPath: record.scope.loopPath ?? null,
+          toolCallId: record.data.toolCallId ?? null, toolName: 'Bash', decision: record.data.decision,
+          by: record.data.layer ?? null, reason: record.data.reason ?? null, waitMs: null, askId: null, command: record.data.command,
+        });
         if (record.data.toolCallId) {
           const tool = this.toolFor(record.data.toolCallId, record, 'Bash');
           tool.safety = { decision: record.data.decision, layer: record.data.layer ?? null, reason: record.data.reason ?? null, command: record.data.command };
@@ -169,6 +182,12 @@ export class SessionModel {
         return;
       }
       case 'safety.sandbox': {
+        this.decisions.push({
+          seq: record.seq, ts: record.ts, kind: 'sandbox', loopPath: record.scope.loopPath ?? null,
+          toolCallId: record.data.toolCallId ?? null, toolName: 'Bash', decision: 'deny',
+          by: record.data.kind, reason: record.data.detail, waitMs: null, askId: null,
+          command: record.data.toolCallId ? this.tools.get(record.data.toolCallId)?.safety?.command ?? null : null,
+        });
         if (record.data.toolCallId) this.toolFor(record.data.toolCallId, record, 'Bash').sandbox = { kind: record.data.kind, detail: record.data.detail };
         this.alert(record, 'sandbox_denial', 'warning', `Sandbox denied ${record.data.kind}: ${record.data.detail}`, record.data.toolCallId ? { type: 'tool', id: record.data.toolCallId } : null);
         return;
@@ -198,14 +217,14 @@ export class SessionModel {
         this.alert(record, 'memory_error', 'serious', `Memory ${record.data.operation} failed: ${record.data.message}`, null);
         return;
       case 'duplex.log_entry':
-        this.log.push({ ...record.data, recordTs: record.ts });
+        this.log.push({ ...record.data, recordTs: record.ts, agentId: record.scope.agentId ?? null });
         return;
       case 'duplex.delivery_decision': {
         const d = record.data;
         this.deliveries.push(
           d.decision === 'delivered'
-            ? { ts: record.ts, decision: 'delivered', wake: d.wake, via: d.via, heldMs: d.heldMs, count: null }
-            : { ts: record.ts, decision: 'dropped', wake: null, via: null, heldMs: null, count: d.count },
+            ? { ts: record.ts, agentId: record.scope.agentId ?? null, decision: 'delivered', wake: d.wake, via: d.via, heldMs: d.heldMs, count: null }
+            : { ts: record.ts, agentId: record.scope.agentId ?? null, decision: 'dropped', wake: null, via: null, heldMs: null, count: d.count },
         );
         return;
       }
@@ -275,7 +294,7 @@ export class SessionModel {
 
   private runStart(record: Rec<'loop.run_start'>): void {
     const loopPath = record.scope.loopPath ?? 'main';
-    const key = runKey(loopPath, record.data.runId);
+    const key = runKey(record.scope.agentId, loopPath, record.data.runId);
     const causeTags = (record.data.causeTags ?? []).flatMap((tag) => {
       try {
         const parsed = JSON.parse(tag) as { kind?: unknown; seq?: unknown };
@@ -292,7 +311,7 @@ export class SessionModel {
       return;
     }
     this.loopFor(loopPath);
-    this.runs.set(key, { key, loopPath, runId: record.data.runId, startedAt: record.ts, endedAt: null, outcome: null, error: null, causeTags, callIds: [], toolCallIds: [] });
+    this.runs.set(key, { key, agentId: record.scope.agentId ?? null, loopPath, runId: record.data.runId, startedAt: record.ts, endedAt: null, outcome: null, error: null, causeTags, callIds: [], toolCallIds: [] });
     this.runOrder.push(key);
   }
 
@@ -346,7 +365,7 @@ export class SessionModel {
       if (!loop.info.modelId) loop.info.modelId = d.modelId;
       if (!loop.info.provider) loop.info.provider = d.provider;
     }
-    const run = call.runId && loopPath ? this.runs.get(runKey(loopPath, call.runId)) : undefined;
+    const run = call.runId && loopPath ? this.runs.get(runKey(call.agentId, loopPath, call.runId)) : undefined;
     run?.callIds.push(call.callId);
     // A first estimate while the call is in flight.
     call.calibration = this.calibrateCall(call);
@@ -434,7 +453,7 @@ export class SessionModel {
         persisted: null,
       };
       this.tools.set(toolCallId, tool);
-      const run = tool.runId && loopPath ? this.runs.get(runKey(loopPath, tool.runId)) : undefined;
+      const run = tool.runId && loopPath ? this.runs.get(runKey(tool.agentId, loopPath, tool.runId)) : undefined;
       run?.toolCallIds.push(toolCallId);
     }
     return tool;
@@ -606,8 +625,14 @@ export class SessionModel {
   }
 }
 
-export function runKey(loopPath: string | undefined | null, runId: string): string {
-  return `${loopPath ?? 'main'}#${runId}`;
+/** A run's key. Run ids count per loop and loop paths repeat across agents, so both qualify it. */
+export function runKey(agentId: string | null | undefined, loopPath: string | undefined | null, runId: string): string {
+  return `${agentId ? `${agentId}:` : ''}${loopPath ?? 'main'}#${runId}`;
+}
+
+/** A log entry's key: seqs count per agent's session log. */
+export function logKey(agentId: string | null | undefined, seq: number): string {
+  return `${agentId ?? ''}:${seq}`;
 }
 
 function streamKey(call: Pick<CallState, 'loopPath' | 'purpose' | 'modelId'>): string {

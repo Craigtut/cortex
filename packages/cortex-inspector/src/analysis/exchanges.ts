@@ -12,8 +12,14 @@
  *
  * Without a session log (a bare AgentLoop) each top-level run is its own
  * exchange. Calls, tool calls and memory runs join the exchange of their run.
+ *
+ * A process can host several agents, each with its own log whose seqs start
+ * at 1, so every causal link (causedBy, cause tags, deliveries, runs) stays
+ * within one agent. Exchange ids are `x<seq>` with one agent and
+ * `x<seq>.<agentId>` with more.
  */
 
+import { logKey } from '../model/session-model.js';
 import type { LogEntryState, RunState } from '../model/state.js';
 
 export interface ExchangeGroup {
@@ -27,57 +33,60 @@ export interface ExchangeGroup {
 export interface ExchangeIndex {
   groups: ExchangeGroup[];
   byRun: Map<string, string>;
-  byEntry: Map<number, string>;
+  /** Keyed by `logKey(agentId, seq)`. */
+  byEntry: Map<string, string>;
 }
 
 export function groupExchanges(log: readonly LogEntryState[], runs: readonly RunState[]): ExchangeIndex {
   const groups: ExchangeGroup[] = [];
   const byId = new Map<string, ExchangeGroup>();
-  const byEntry = new Map<number, string>();
+  const byEntry = new Map<string, string>();
+  const key = (e: { agentId: string | null; seq: number }) => logKey(e.agentId, e.seq);
+  const multiAgent = new Set(log.map((e) => e.agentId)).size > 1;
   const byRun = new Map<string, string>();
   const open = (group: ExchangeGroup) => {
     groups.push(group);
     byId.set(group.id, group);
   };
 
-  const entries = [...log].sort((a, b) => a.seq - b.seq);
+  const entries = [...log].sort((a, b) => a.recordTs - b.recordTs || a.seq - b.seq);
   const sortedRuns = [...runs].sort((a, b) => a.startedAt - b.startedAt);
 
   // Pass 1: utterances open exchanges; caused entries follow their cause.
   for (const entry of entries) {
     if (entry.type === 'utterance') {
-      const id = `x${entry.seq}`;
+      const id = multiAgent && entry.agentId ? `x${entry.seq}.${entry.agentId}` : `x${entry.seq}`;
       open({ id, openedBy: { kind: 'utterance', entry }, entries: [entry], runs: [] });
-      byEntry.set(entry.seq, id);
+      byEntry.set(key(entry), id);
       continue;
     }
     if (entry.causedBy !== undefined) {
-      const id = byEntry.get(entry.causedBy);
+      const id = byEntry.get(logKey(entry.agentId, entry.causedBy));
       if (id) {
-        byEntry.set(entry.seq, id);
+        byEntry.set(key(entry), id);
         byId.get(id)!.entries.push(entry);
       }
     }
   }
 
   // Pass 2: runs. Cause tags first, then the delivery rule, then the clock.
-  const deliveries = entries.filter((e) => e.type === 'delivery' && byEntry.has(e.seq));
+  const deliveries = entries.filter((e) => e.type === 'delivery' && byEntry.has(key(e)));
   for (const run of sortedRuns) {
     let id: string | undefined;
     for (const tag of run.causeTags) {
-      id = byEntry.get(tag.seq);
+      id = byEntry.get(logKey(run.agentId, tag.seq));
       if (id) break;
     }
     if (!id && run.loopPath.includes('/')) {
       // A sub-agent: the exchange of the lifecycle entry that spawned it, else its parent's run.
       const taskId = run.loopPath.slice(run.loopPath.lastIndexOf('/') + 1);
-      const spawn = entries.find((e) => e.type === 'lifecycle' && (e.data as { taskId?: unknown } | undefined)?.taskId === taskId);
-      id = spawn ? byEntry.get(spawn.seq) : undefined;
-      if (!id) id = exchangeAtTime(sortedRuns, byRun, run.loopPath.slice(0, run.loopPath.lastIndexOf('/')), run.startedAt);
+      const spawn = entries.find((e) => e.agentId === run.agentId && e.type === 'lifecycle' && (e.data as { taskId?: unknown } | undefined)?.taskId === taskId);
+      id = spawn ? byEntry.get(key(spawn)) : undefined;
+      if (!id) id = exchangeAtTime(sortedRuns, byRun, run.agentId, run.loopPath.slice(0, run.loopPath.lastIndexOf('/')), run.startedAt);
     }
     if (!id && run.causeTags.length === 0) {
-      const delivery = latestBefore(deliveries, run.startedAt);
-      if (delivery) id = byEntry.get(delivery.seq);
+      const delivery = latestBefore(deliveries.filter((e) => e.agentId === run.agentId), run.startedAt);
+      if (delivery) id = byEntry.get(key(delivery));
     }
     if (!id) id = groups.length > 0 ? latestGroupBefore(groups, run.startedAt)?.id : undefined;
     if (!id) {
@@ -90,12 +99,12 @@ export function groupExchanges(log: readonly LogEntryState[], runs: readonly Run
 
   // Pass 3: uncaused entries join the run they were spoken in, else the latest exchange.
   for (const entry of entries) {
-    if (byEntry.has(entry.seq)) continue;
+    if (byEntry.has(key(entry))) continue;
     const ts = entry.timestamp;
-    const run = sortedRuns.find((r) => r.loopPath === entry.loopPath && r.startedAt <= ts && (r.endedAt === null || r.endedAt >= ts));
+    const run = sortedRuns.find((r) => r.agentId === entry.agentId && r.loopPath === entry.loopPath && r.startedAt <= ts && (r.endedAt === null || r.endedAt >= ts));
     const id = (run && byRun.get(run.key)) ?? latestGroupBefore(groups, ts)?.id;
     if (!id) continue;
-    byEntry.set(entry.seq, id);
+    byEntry.set(key(entry), id);
     byId.get(id)!.entries.push(entry);
   }
 
@@ -133,10 +142,10 @@ function latestGroupBefore(groups: readonly ExchangeGroup[], ts: number): Exchan
   return found;
 }
 
-function exchangeAtTime(runs: readonly RunState[], byRun: ReadonlyMap<string, string>, loopPath: string, ts: number): string | undefined {
+function exchangeAtTime(runs: readonly RunState[], byRun: ReadonlyMap<string, string>, agentId: string | null, loopPath: string, ts: number): string | undefined {
   for (let i = runs.length - 1; i >= 0; i--) {
     const run = runs[i]!;
-    if (run.loopPath === loopPath && run.startedAt <= ts) return byRun.get(run.key);
+    if (run.agentId === agentId && run.loopPath === loopPath && run.startedAt <= ts) return byRun.get(run.key);
   }
   return undefined;
 }

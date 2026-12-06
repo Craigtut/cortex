@@ -270,6 +270,20 @@ export class Store {
     return { deleted, bytes };
   }
 
+  /** Which of `hashes` contain `needle` (case-insensitive), checked in SQL. */
+  blobsContaining(hashes: readonly string[], needle: string): Set<string> {
+    const found = new Set<string>();
+    const lower = needle.toLowerCase();
+    for (let i = 0; i < hashes.length; i += 500) {
+      const chunk = hashes.slice(i, i + 500);
+      const rows = this.db
+        .prepare(`SELECT hash FROM blobs WHERE hash IN (${chunk.map(() => '?').join(',')}) AND instr(lower(json), ?) > 0`)
+        .all(...chunk, lower) as Array<{ hash: string }>;
+      for (const row of rows) found.add(row.hash);
+    }
+    return found;
+  }
+
   /** Give freed pages back to the filesystem. Slow on a large store; for explicit prunes. */
   vacuum(): void {
     this.db.exec('VACUUM');
