@@ -287,6 +287,40 @@ The user can always edit the pattern. The suggestions are just sensible defaults
 - Escape dismisses the prompt and denies the action (same as selecting Deny)
 - Only one permission prompt is active at a time (queued)
 
+### MCP Elicitation
+
+An MCP server can ask the user for input in the middle of a tool call (see [mcp-integration.md](../cortex/mcp-integration.md#elicitation)). The request shows in the same prompt region and waits its turn behind tool and network prompts (one shared lock, `mcp/elicitation.ts`). The header always names the server.
+
+A **form** goes one field at a time: an intro (Answer or Decline), then each field, then a review (Submit, Start over, Decline). Strings and numbers are typed and checked against their type, format and bounds before moving on; booleans and single enums are a select list; multi-select arrays are a checklist (Space toggles). Defaults are prefilled, and optional fields can be left empty.
+
+```
+  ─── MCP Input Request ────────────────────────────────────────
+  MCP server "github" is asking for input
+  Pick a repository to link.
+
+  Repository * (1/2)
+  owner/name
+ › octo/app
+
+  Enter to continue · Esc to cancel
+```
+
+A **URL** shows the host prominently and the full URL. Nothing is opened or fetched unless the user picks "Open in browser", which opens it with the platform opener (no shell).
+
+```
+  ─── MCP Browser Request ────────────────────────────────────────
+  MCP server "stripe" wants you to open a page in your browser
+  Connect your account
+
+  Host: connect.stripe.com
+  URL:  https://connect.stripe.com/oauth?x=1
+
+ → Open in browser
+   Decline
+```
+
+Esc cancels at any step. If the server withdraws the request or the tool call is cancelled, the prompt disappears and the server gets `cancel`. Everything the server sends is stripped of terminal escapes before it is drawn.
+
 ## Slash Command Picker
 
 Triggered when the user types `/` as the first character in the input editor. Renders as an overlay anchored to `bottom-left`, positioned just above the editor:

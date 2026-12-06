@@ -49,6 +49,8 @@ export interface PermissionBrokerDeps {
   sandbox: { getStatus(): SandboxStatus | undefined; getPolicy(): SandboxPolicy | undefined };
   getApp: () => Pick<App, 'showPermissionPrompt' | 'showNetworkPrompt'> | null;
   getYoloMode: () => boolean;
+  /** The on-screen prompt lock, when shared with other asks (MCP elicitation). */
+  promptLock?: PromptLock;
 }
 
 export class PermissionBroker {
@@ -56,7 +58,7 @@ export class PermissionBroker {
   private readonly networkGrants: NetworkGrantStore;
   private readonly networkAccess: NetworkAccessController;
   /** One prompt on screen at a time, tool and network asks alike. */
-  private readonly promptLock = new PromptLock();
+  private readonly promptLock: PromptLock;
   private readonly cwd: string;
   private readonly sandbox: PermissionBrokerDeps['sandbox'];
   private readonly getApp: PermissionBrokerDeps['getApp'];
@@ -67,6 +69,7 @@ export class PermissionBroker {
     this.sandbox = deps.sandbox;
     this.getApp = deps.getApp;
     this.getYoloMode = deps.getYoloMode;
+    this.promptLock = deps.promptLock ?? new PromptLock();
     this.rules = new PermissionRuleManager(deps.cwd);
     this.networkGrants = new NetworkGrantStore(deps.settingsPath);
     this.networkAccess = new NetworkAccessController({

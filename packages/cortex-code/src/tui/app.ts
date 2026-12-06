@@ -10,13 +10,14 @@ import { StatusBar, type StatusBarState } from './status.js';
 import { TranscriptManager } from './transcript.js';
 import { PermissionPromptComponent, type InlinePromptComponent, type PermissionResult } from './permissions.js';
 import { NetworkPromptComponent } from './network-prompt.js';
+import { ElicitationPromptComponent } from './elicitation-prompt.js';
 import { StatusSpinner } from './spinner.js';
 import { editorTheme } from './theme.js';
 import { TuiHost, type ApplyDisplayResult } from './screen/tui-host.js';
 import { HoverTracker } from './pointer-hover.js';
 import type { DisplayMode, DisplaySettings } from '../config/display-settings.js';
 import type { FreezeDiagnostics } from '../diagnostics/freeze.js';
-import type { NetworkAccessRequest } from '@animus-labs/cortex';
+import type { McpElicitationRequest, McpElicitationResult, NetworkAccessRequest } from '@animus-labs/cortex';
 import type { NetworkPromptChoice } from '../permissions/network.js';
 
 export interface AppCallbacks {
@@ -271,6 +272,31 @@ export class App {
       // An out-of-band decision (companion app) can answer first. It carries
       // no scope, so an external allow is applied to this request only.
       externalDecision?.then((decision) => finish(decision === 'allow' ? 'once' : 'deny')).catch(() => {});
+    });
+  }
+
+  /**
+   * Show an MCP elicitation prompt (a server asking for input mid tool call)
+   * and wait for the answer. The session layer queues it behind any other
+   * prompt. Dismissed with `cancel` when the request's signal aborts.
+   */
+  showElicitationPrompt(request: McpElicitationRequest): Promise<McpElicitationResult> {
+    return new Promise<McpElicitationResult>((resolve) => {
+      let settled = false;
+      let prompt!: ElicitationPromptComponent;
+      const onAbort = (): void => finish({ action: 'cancel' });
+      const finish = (result: McpElicitationResult) => {
+        if (settled) return;
+        settled = true;
+        request.signal.removeEventListener('abort', onAbort);
+        this.hidePrompt(prompt);
+        resolve(result);
+      };
+
+      prompt = new ElicitationPromptComponent(request, finish);
+      this.showPrompt(prompt);
+      if (request.signal.aborted) onAbort();
+      else request.signal.addEventListener('abort', onAbort, { once: true });
     });
   }
 

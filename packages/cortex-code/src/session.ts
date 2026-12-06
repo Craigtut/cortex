@@ -7,6 +7,7 @@
  * - model, provider and effort selection (session/model-selection)
  * - the agent's getAuth credentials (providers/api-key-resolver)
  * - tool and network permission prompts (permissions/prompt-broker)
+ * - MCP elicitation prompts (mcp/elicitation)
  * - the sandbox rung and status (session/sandbox-state)
  * - trust gates for project MCP servers, hooks and skills (session/trust-gates)
  * - busy state keyed on work settlement (session/work-tracker)
@@ -31,6 +32,7 @@ import {
   type CortexModel,
   type CortexAgentConfig,
   type CortexAgentStateV2,
+  type McpElicitationHandler,
   type ResolutionNote,
   type SandboxPolicy,
   type SandboxRung,
@@ -145,6 +147,7 @@ export class Session {
   private readonly auth: AuthResolver;
   private readonly sandbox: SessionSandbox;
   private readonly permissions: PermissionBroker;
+  private readonly elicitation: McpElicitationHandler;
   private readonly status: SessionStatusView;
   private readonly work: WorkTracker;
   private readonly commands = new CancellableCommands();
@@ -221,6 +224,7 @@ export class Session {
     this.auth = services.auth;
     this.sandbox = services.sandbox;
     this.permissions = services.permissions;
+    this.elicitation = services.elicitation;
     this.status = services.status;
     this.work = services.work;
     this.trust = services.trust;
@@ -646,6 +650,7 @@ export class Session {
       models: this.models,
       status: this.status,
       trust: this.trust,
+      elicitation: this.elicitation,
     };
   }
 

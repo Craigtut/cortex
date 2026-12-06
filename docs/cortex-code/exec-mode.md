@@ -92,6 +92,8 @@ The stream is the Cortex [session stream](../cortex/session-stream.md), wrapped 
 
 Between them come the session stream's events: `session.opened`, log entries, tool calls, memory events, and `settled`.
 
+**`exec.elicitation_declined`**: an MCP server asked for user input and exec declined it (see [Permissions](#permissions)). Fields: `serverName`, `mode` (`'form'` or `'url'`), `message`.
+
 Agent facts (mode, models, loops) live in `session.opened`. Invocation facts (version, cwd, policy) live in `exec.started`. Neither repeats the other.
 
 ## When a run is done
@@ -121,6 +123,7 @@ No one is present to answer a prompt, so:
 - Everything that's decided without asking still runs: allow and deny rules, the catastrophic floor, read-only access inside the project, sandbox-enforced shell auto-approval.
 - Anything that would prompt is blocked, and the model is told why ("no one is available to approve this"), so it can work around it.
 - Network egress that would prompt is denied.
+- An MCP server's request for user input (elicitation: a form or a URL) is declined, even under `--yolo`, and never silently: it is logged, and reported as an `exec.elicitation_declined` event in `--json` or a `mcp: ... was declined` line on stderr in plain mode. Exec registers a handler to do this, so servers see the elicitation capability and get an explicit decline.
 - `--yolo` approves every ask. Evals always pass it and run inside a container, which is the real isolation boundary, together with `--sandbox off`.
 
 Project trust gates (project MCP servers, hooks, skills) can't prompt either. A workspace that was already trusted interactively keeps its trust. An untrusted one runs without its project extensions. Exec never grants trust.

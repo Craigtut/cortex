@@ -132,6 +132,12 @@ class ExecRun {
       getTitleManager: () => null,
       getHookHandlers: () => this.hookHandlers,
       onWorkSettled: () => {},
+      // Declined (no one to answer), and said so in the output, never silently.
+      onUnattendedElicitation: (request) => this.sink.elicitationDeclined({
+        serverName: request.serverName,
+        mode: request.mode,
+        message: request.message,
+      }),
     });
   }
 
@@ -182,6 +188,7 @@ class ExecRun {
         models: services.models,
         status: services.status,
         trust: services.trust,
+        elicitation: services.elicitation,
         onCreated: (created) => {
           this.agent = created;
           wireSessionRecords(created, services);

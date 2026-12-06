@@ -9,16 +9,26 @@
  * handles a missing app, so a headless front end passes `() => null`.
  */
 
-import type { CortexAgent, CortexAgentConfig, ProviderManager, SandboxRung, ThinkingLevel } from '@animus-labs/cortex';
+import type {
+  CortexAgent,
+  CortexAgentConfig,
+  McpElicitationHandler,
+  McpElicitationRequest,
+  ProviderManager,
+  SandboxRung,
+  ThinkingLevel,
+} from '@animus-labs/cortex';
 import type { FileSessionActivityReporter } from '../activity/session-activity.js';
 import type { CortexCodeConfig } from '../config/config.js';
 import type { CredentialStore } from '../config/credentials.js';
 import { FreezeDiagnostics } from '../diagnostics/freeze.js';
 import { applyPreTurnHooks } from '../hooks/pre-turn.js';
 import type { HookEvent, HookHandler } from '../hooks/types.js';
+import { createElicitationHandler } from '../mcp/elicitation.js';
 import { SessionFiles } from '../persistence/session-files.js';
 import type { Mode } from '../modes/types.js';
 import { PermissionBroker } from '../permissions/prompt-broker.js';
+import { PromptLock } from '../permissions/prompt-lock.js';
 import { workspaceSettingsPath } from '../permissions/rules.js';
 import type { SessionCheckpoints } from '../persistence/session-checkpoints.js';
 import type { TranscriptWriter } from '../persistence/transcript-writer.js';
@@ -58,6 +68,8 @@ export interface SessionServicesOptions {
   getHookHandlers: () => Record<HookEvent, HookHandler[]> | null;
   /** The end-of-work UI, applied once per settled exchange. */
   onWorkSettled: () => void;
+  /** Told about each MCP elicitation declined because there is no app to ask. */
+  onUnattendedElicitation?: (request: McpElicitationRequest) => void;
 }
 
 export interface SessionServices {
@@ -74,6 +86,8 @@ export interface SessionServices {
   auth: AuthResolver;
   sandbox: SessionSandbox;
   permissions: PermissionBroker;
+  /** Answers MCP servers' requests for user input. */
+  elicitation: McpElicitationHandler;
   status: SessionStatusView;
   checkpoints: SessionCheckpoints;
   work: WorkTracker;
@@ -136,6 +150,8 @@ export function createSessionServices(options: SessionServicesOptions): SessionS
       contextTokenCount: statusView.displayedContextTokens(),
     }),
   });
+  // One prompt on screen at a time: tool, network and MCP elicitation asks.
+  const promptLock = new PromptLock();
   const permissions = new PermissionBroker({
     cwd,
     settingsPath,
@@ -143,6 +159,12 @@ export function createSessionServices(options: SessionServicesOptions): SessionS
     sandbox,
     getApp,
     getYoloMode: options.getYoloMode,
+    promptLock,
+  });
+  const elicitation = createElicitationHandler({
+    getApp,
+    promptLock,
+    ...(options.onUnattendedElicitation ? { onUnattended: options.onUnattendedElicitation } : {}),
   });
   const work = new WorkTracker({
     getAgent,
@@ -176,6 +198,7 @@ export function createSessionServices(options: SessionServicesOptions): SessionS
     auth,
     sandbox,
     permissions,
+    elicitation,
     status: statusView,
     files,
     get checkpoints() { return files.checkpoints; },

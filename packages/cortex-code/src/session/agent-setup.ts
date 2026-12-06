@@ -8,7 +8,13 @@
  * differs between front ends is only whether a human can be asked.
  */
 
-import { CortexAgent, type CortexAgentConfig, type CortexModel, type ThinkingLevel } from '@animus-labs/cortex';
+import {
+  CortexAgent,
+  type CortexAgentConfig,
+  type CortexModel,
+  type McpElicitationHandler,
+  type ThinkingLevel,
+} from '@animus-labs/cortex';
 import type { CortexCodeConfig } from '../config/config.js';
 import { discoverProjectContext } from '../discovery/context.js';
 import type { HookEvent, HookHandler } from '../hooks/types.js';
@@ -41,6 +47,8 @@ export interface AgentSetupDeps {
   models: Pick<ModelSelection, 'applyInitialUtilityModel' | 'reconcileEffort'>;
   status: Pick<SessionStatusView, 'refreshEnvironment'>;
   trust: Pick<ProjectTrustGates, 'connectMcpServers' | 'loadHooks' | 'registerSkills'>;
+  /** Answers MCP servers' requests for user input (session-services). */
+  elicitation: McpElicitationHandler;
 
   /**
    * Called the moment the agent exists, before anything configures it. The
@@ -63,7 +71,7 @@ export interface AgentSetupResult {
  * the assembled config is assertable without a sandbox or an agent. Reads
  * the sandbox options, so it is meaningful only after `sandbox.init()`.
  */
-export function agentConfigFor(deps: Omit<AgentSetupDeps, 'onCreated' | 'models' | 'status' | 'trust'>): CortexAgentConfig {
+export function agentConfigFor(deps: Omit<AgentSetupDeps, 'onCreated' | 'models' | 'status' | 'trust' | 'elicitation'>): CortexAgentConfig {
   return buildAgentConfig({
     agentMode: deps.agentMode,
     model: deps.model,
@@ -94,6 +102,9 @@ export async function setUpAgent(deps: AgentSetupDeps): Promise<AgentSetupResult
   // Built-in tools are auto-registered by Cortex.
   const agent = await CortexAgent.create(agentConfigFor(deps));
   deps.onCreated(agent);
+  // Before any MCP server connects: the elicitation capability is declared
+  // in the handshake only when a handler is set.
+  agent.setMcpElicitationHandler(deps.elicitation);
   deps.sandbox.applyState(agent.getSandboxState());
 
   if (deps.initialUtilityModelId) {

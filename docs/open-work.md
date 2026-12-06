@@ -8,8 +8,8 @@ Work we've decided to do later, in one place. Each item says what it is, what wo
 
 ## Headless and embedding (Cortex Code)
 
-- **Host interface for interactive prompts.** Today a front end with no UI blocks permission asks, denies network asks and skips trust prompts. A host app (Reverie, an IDE) wants to show and answer them itself. What we know about the shape:
-  - Three kinds of prompt: tool permission, network access, and project trust (MCP servers, hooks, skills). Notices and status updates go the same direction but take no answer.
+- **Host interface for interactive prompts.** Today a front end with no UI blocks permission asks, denies network asks, skips trust prompts and declines MCP elicitation. A host app (Reverie, an IDE) wants to show and answer them itself. What we know about the shape:
+  - Four kinds of prompt: tool permission, network access, project trust (MCP servers, hooks, skills), and MCP elicitation (a server's form or URL, `mcp/elicitation.ts`; not yet recorded in the activity stream). Notices and status updates go the same direction but take no answer.
   - The permission broker already serializes tool and network prompts and records each ask in the activity stream so a companion app can answer out-of-band.
   - Likely interface: a host object with `ask(request) -> Promise<decision>` over a typed union of those kinds, plus `notify` and `status`, replacing the `getApp: () => App | null` the collaborators take now. The TUI, exec and an embedding app each implement it.
   - Trigger: Reverie needing it, or stream input below (its first real consumer).
