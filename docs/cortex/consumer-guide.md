@@ -602,6 +602,28 @@ There are two guards, and reading the wrong one is easy:
 - **`getBudgetGuard()`** returns the guard built from your `budgetGuard` config, in both modes. This is the one to check a `maxCost` you set against, because it is the object that holds your number.
 - **`getAggregateBudgetGuard()`** returns the facade's lifetime guard across both loops, sub-agents, lookups, and utility spend, capped by `duplex.maxTotalCost`. This is the guard that stops a duplex session, so a UI reporting "the agent halted on budget" reads `isBreached()` here. It is `null` in passthrough, where the reasoner's own guard is the whole story.
 
+## The Inspector
+
+Every Cortex process can be debugged with the [inspector](../inspector/README.md) without code on your side. Run `cortex-inspector` on the same machine, pick your process in the UI, and it streams the exact context of each LLM call, cache breaks and their causes, observational memory, tool gates, duplex handoffs and cost. Coding agents read the same data over MCP ([agents.md](../inspector/agents.md)).
+
+The probe is dormant until an inspector attaches. Before that it costs a `stat` of `~/.cortex/inspector/key` every 3 seconds and records nothing. It only talks to a hub that proves it holds that key, over loopback.
+
+```ts
+const agent = await CortexAgent.create({
+  // ...
+  inspector: {
+    label: 'support-bot',              // how this agent is named in the inspector
+    redact: (value) => scrub(value),   // runs on every record and blob before it leaves the process
+  },
+});
+```
+
+- **`enabled: false`** turns it off for the life of the process: no dialing, `CORTEX_INSPECT` ignored, no instrumentation installed. Use it where debugging access must be impossible, not merely unused.
+- **`redact`** sees record data plus message, payload and tool result content, and returns what to record. Credentials in request headers are already removed; use this for user content you must not copy to disk.
+- **`CORTEX_INSPECT=record`** writes the session to `~/.cortex/inspector/recordings` (or `CORTEX_INSPECT_DIR`) from process start, for runs nobody is watching. `cortex-inspector import <dir>` loads them. `CORTEX_INSPECT=off` is the same as `enabled: false`.
+
+Spend recorded before the inspector attached still shows: the probe sends `getSessionUsage()` as a snapshot on attach, so the inspector's lifetime cost matches yours.
+
 ## Direct Model Calls
 
 Use `prompt()` for tool-using agent loops. Use direct completion helpers for single LLM calls that should not use tools or mutate conversation history. `directComplete()` and `structuredComplete()` use the primary model; `utilityComplete()` uses the cheaper utility model.

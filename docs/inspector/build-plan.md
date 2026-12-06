@@ -61,7 +61,7 @@ Built so far: the shell, Story, Context, Memory, Cache (`analysis/cache-report.t
 ### F. Consumer integration
 
 - Cortex Code shows an "inspector attached" indicator in its status line.
-- Consumer docs: a short section in `docs/cortex/consumer-guide.md` on what the inspector is, the hard-off switch and the redact hook.
+- Consumer docs: a short section in `docs/cortex/consumer-guide.md` on what the inspector is, the hard-off switch and the redact hook. (built: "The Inspector")
 - A root script to run the hub from source during development.
 
 ## Milestones
