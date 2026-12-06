@@ -18,11 +18,11 @@ export function SessionsPage() {
         <span className={css({ fontFamily: 'mono', color: 'faint' })}>// inspector</span>
       </div>
       {(refused.data ?? []).map((r) => (
-        <div key={String(r.version)} role="alert" className={css({ display: 'flex', flexDirection: 'column', gap: '1', marginBottom: '4', paddingY: '3', paddingX: '4', border: '1px solid', borderColor: 'rgba(229,172,81,0.45)', borderRadius: '8px', background: 'rgba(229,172,81,0.06)' })}>
-          <span className={css({ color: 'warn', fontSize: '13px' })}>An app can't connect: its inspector protocol doesn't match this hub.</span>
+        <div key={`${r.version}:${r.pid ?? 'handshake'}:${r.firstAt}`} role="alert" className={css({ display: 'flex', flexDirection: 'column', gap: '1', marginBottom: '4', paddingY: '3', paddingX: '4', border: '1px solid', borderColor: 'rgba(229,172,81,0.45)', borderRadius: '8px', background: 'rgba(229,172,81,0.06)' })}>
+          <span className={css({ color: 'warn', fontSize: '13px' })}>{r.connected ? "An app is connected but can't be inspected: its inspector protocol doesn't match this hub." : "An app can't connect: its inspector protocol doesn't match this hub."}</span>
           <span className={css({ color: 'fg', fontSize: '13px' })}>{refusalFix(r)}</span>
           <span className={`${mono} ${css({ color: 'faint', fontSize: '11px' })}`}>
-            {r.attempts} attempt{r.attempts === 1 ? '' : 's'} since {clock(r.firstAt)} · last {clock(r.lastAt)} · clears once it stops retrying
+            {r.connected ? `held since ${clock(r.firstAt)} · clears when the app exits` : `${r.attempts} attempt${r.attempts === 1 ? '' : 's'} since ${clock(r.firstAt)} · last ${clock(r.lastAt)} · clears once it stops retrying`}
           </span>
         </div>
       ))}

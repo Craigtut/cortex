@@ -142,9 +142,16 @@ export async function startHub(options: HubOptions = {}): Promise<Hub> {
         sessions,
         autoAttach: () => options.autoAttach ?? false,
         onReady: () => {},
-        onClose: (c) => connections.delete(c),
+        onClose: (c) => {
+          connections.delete(c);
+          if (refused.unpark(c)) live.notify({ sessionId: null });
+        },
         onVersionRefused: (version) => {
           if (refused.record(version)) live.notify({ sessionId: null });
+        },
+        onParked: (c, app) => {
+          refused.park(c, app);
+          live.notify({ sessionId: null });
         },
       });
       connections.add(connection);

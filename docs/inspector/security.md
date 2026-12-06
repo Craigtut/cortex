@@ -37,7 +37,7 @@ hub → app   auth.ok
 - The app verifies `proofH` with `crypto.timingSafeEqual` before sending anything else, including `hello`. A failure closes the socket. The app then waits a full backoff interval before dialing again.
 - The hub verifies `proofA` the same way. An unauthenticated socket gets a 5-second deadline and a 4 KB message cap, then is closed.
 - The role labels (`"hub"`, `"app"`) stop a reflection attack, where an attacker replays one side's proof as the other's.
-- The protocol version travels in the challenge. A mismatch fails the handshake. The hub shows it to the person using the inspector (the session list and MCP `list_sessions` name which side to update) for as long as the app keeps retrying. The app stays quiet by design: the inspector's user needs to know, not the app or its consumer. Only the version number from an unauthenticated socket is kept.
+- The protocol version travels in the challenge. On a mismatch the hub still runs the key check, so the app can prove itself and send `hello`. The hub then holds the connection open without creating a session or attaching: the app stops redialing, and the inspector shows it by name and pid, with which side to update (session list banner and MCP `list_sessions`), until it exits. Identity is trusted only after the key check, as for any app. If the handshake itself fails (a protocol that changed it), the hub can report only the version from the unauthenticated challenge, counted per retry. The app stays quiet in every case: the inspector's user needs to know, not the app or its consumer.
 - Traffic isn't encrypted. Sniffing loopback traffic needs root, which is outside the threat model.
 
 ## No key, no dialing

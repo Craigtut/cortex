@@ -4,7 +4,7 @@ import { connect } from 'node:net';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { INSPECTOR_PROTOCOL_VERSION, createNonce, readInspectorKey } from '@animus-labs/cortex/inspector';
+import { INSPECTOR_PROTOCOL_VERSION, appProof, createNonce, hubProof, readInspectorKey } from '@animus-labs/cortex/inspector';
 import { inspectorProbe } from '../../cortex/src/inspector/probe.js';
 import { startHub, type Hub } from '../src/hub.js';
 import { requestLink } from '../src/running-hub.js';
@@ -29,6 +29,37 @@ async function waitFor(predicate: () => boolean, timeoutMs = 3000): Promise<void
     if (Date.now() - start > timeoutMs) throw new Error('timed out');
     await new Promise((r) => setTimeout(r, 10));
   }
+}
+
+/** A hand-driven app socket on the hub's /app endpoint, for handshake tests. */
+function rawApp(port: number) {
+  const socket = connect(port, '127.0.0.1');
+  cleanup.push(() => void socket.destroy());
+  let received = '';
+  let open = true;
+  const closed = new Promise<void>((resolve) => socket.on('close', () => ((open = false), resolve())));
+  socket.on('data', (c: Buffer) => (received += c.toString()));
+  socket.on('error', () => undefined);
+  socket.write(`GET /app HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nUpgrade: cortex-inspector\r\nConnection: Upgrade\r\n\r\n`);
+  const upgraded = waitFor(() => received.includes('\r\n\r\n'));
+  return {
+    closed,
+    received: () => received,
+    isOpen: () => open,
+    destroy: () => socket.destroy(),
+    send(message: unknown) {
+      void upgraded.then(() => socket.write(JSON.stringify(message) + '\n'));
+    },
+    async next(t: string): Promise<Record<string, unknown>> {
+      let found: Record<string, unknown> | undefined;
+      await waitFor(() => {
+        const body = received.slice(received.indexOf('\r\n\r\n') + 4);
+        found = body.split('\n').filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>).find((m) => m['t'] === t);
+        return found !== undefined;
+      });
+      return found!;
+    },
+  };
 }
 
 function http(h: Hub, path: string, opts: { method?: string; host?: string; origin?: string; cookie?: string; body?: unknown; headers?: Record<string, string> } = {}): Promise<{ status: number; body: string; setCookie?: string }> {
@@ -116,32 +147,100 @@ describe('hub', () => {
     expect(h.sessions.list()).toEqual([]);
   });
 
-  it('shows the UI an app it refuses for a protocol mismatch, once per version, with which side to update', async () => {
+  it('holds an app on an unsupported protocol open, unattached, and shows it by name until it exits', async () => {
     const h = await hub();
     const login = await http(h, '/api/auth', { method: 'POST', body: { token: h.auth.mintToken() } });
     const cookie = login.setCookie!.split(';')[0]!;
-    const refusedList = async () => JSON.parse((await http(h, '/api/refused', { cookie })).body) as Array<{ version: number; update: string; attempts: number }>;
-    const tryVersion = async (v: number) => {
-      const socket = connect(h.port, '127.0.0.1');
-      cleanup.push(() => void socket.destroy());
-      let received = '';
-      socket.on('data', (c: Buffer) => (received += c.toString()));
-      const closed = new Promise<void>((resolve) => socket.on('close', () => resolve()));
-      socket.write(`GET /app HTTP/1.1\r\nHost: 127.0.0.1:${h.port}\r\nUpgrade: cortex-inspector\r\nConnection: Upgrade\r\n\r\n`);
-      await waitFor(() => received.includes('101'));
-      socket.write(JSON.stringify({ t: 'auth.challenge', v, nonceA: createNonce() }) + '\n');
-      return { closed, received: () => received };
+    const refusedList = async () => JSON.parse((await http(h, '/api/refused', { cookie })).body) as Array<{ version: number | null; appName: string | null; pid: number | null; connected: boolean; update: string; attempts: number }>;
+    const key = readInspectorKey(h.paths)!;
+
+    const app = rawApp(h.port);
+    const nonceA = createNonce();
+    app.send({ t: 'auth.challenge', v: INSPECTOR_PROTOCOL_VERSION + 1, nonceA });
+    const response = (await app.next('auth.response')) as { nonceH: string; proofH: string };
+    expect(response.proofH).toBe(hubProof(key, nonceA, response.nonceH));
+    app.send({ t: 'auth.confirm', proofA: appProof(key, nonceA, response.nonceH) });
+    await app.next('auth.ok');
+    app.send({ t: 'hello', pid: 4242, appName: 'mismatched-app', cortexVersion: '9.0.0', platform: 'darwin', nodeVersion: 'v24', startedAt: Date.now(), agents: [], loops: [], recording: false, somethingNew: true });
+
+    let list = await refusedList();
+    for (let i = 0; i < 100 && list.length === 0; i++) list = await new Promise((r) => setTimeout(r, 10)).then(refusedList);
+    expect(list).toMatchObject([{ version: INSPECTOR_PROTOCOL_VERSION + 1, appName: 'mismatched-app', pid: 4242, connected: true, update: 'inspector' }]);
+    // No session, nothing attached, and the socket stays open so the app stops redialing.
+    expect(h.sessions.list()).toEqual([]);
+    // Larger than the pre-authentication cap: a parked app's traffic is dropped, not buffered.
+    app.send({ t: 'records', items: [{ junk: 'x'.repeat(16 * 1024) }] });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(app.isOpen()).toBe(true);
+    expect(h.sessions.list()).toEqual([]);
+
+    app.destroy();
+    await waitFor(() => h.connections().length === 0);
+    expect(await refusedList()).toEqual([]);
+  });
+
+  it('notices when an app closes its end of the connection', async () => {
+    const h = await hub();
+    const key = readInspectorKey(h.paths)!;
+    const app = rawApp(h.port);
+    const nonceA = createNonce();
+    app.send({ t: 'auth.challenge', v: INSPECTOR_PROTOCOL_VERSION, nonceA });
+    const response = (await app.next('auth.response')) as { nonceH: string };
+    app.send({ t: 'auth.confirm', proofA: appProof(key, nonceA, response.nonceH) });
+    await app.next('auth.ok');
+    app.send({ t: 'hello', pid: 77, appName: 'closing-app', cortexVersion: '0.0.0', platform: 'darwin', nodeVersion: 'v24', startedAt: Date.now(), agents: [], loops: [], recording: false });
+    await waitFor(() => h.sessions.list().some((s) => s.state === 'connected'));
+    app.destroy();
+    await waitFor(() => h.connections().length === 0);
+    expect(h.sessions.list()[0]!.state).not.toBe('connected');
+  });
+
+  it('shuts down cleanly with a live app connected, ending its session before the store closes', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'cortex-inspector-hub-'));
+    const h = await startHub({ home, port: 0, storePath: ':memory:' });
+    const key = readInspectorKey(h.paths)!;
+    const app = rawApp(h.port);
+    const nonceA = createNonce();
+    app.send({ t: 'auth.challenge', v: INSPECTOR_PROTOCOL_VERSION, nonceA });
+    const response = (await app.next('auth.response')) as { nonceH: string };
+    app.send({ t: 'auth.confirm', proofA: appProof(key, nonceA, response.nonceH) });
+    await app.next('auth.ok');
+    app.send({ t: 'hello', pid: 78, appName: 'shutdown-app', cortexVersion: '0.0.0', platform: 'darwin', nodeVersion: 'v24', startedAt: Date.now(), agents: [], loops: [], recording: false });
+    await waitFor(() => h.sessions.list().some((s) => s.state === 'connected'));
+    const errors: unknown[] = [];
+    const onError = (err: unknown) => errors.push(err);
+    process.on('uncaughtException', onError);
+    try {
+      await h.close();
+      await app.closed;
+      await new Promise((r) => setTimeout(r, 50));
+    } finally {
+      process.off('uncaughtException', onError);
+    }
+    expect(errors).toEqual([]);
+  });
+
+  it('falls back to the version alone, counted per retry, when a mismatched app fails the handshake', async () => {
+    const h = await hub();
+    const login = await http(h, '/api/auth', { method: 'POST', body: { token: h.auth.mintToken() } });
+    const cookie = login.setCookie!.split(';')[0]!;
+    const refusedList = async () => JSON.parse((await http(h, '/api/refused', { cookie })).body) as Array<{ version: number; appName: string | null; connected: boolean; update: string; attempts: number }>;
+    const failHandshake = async (v: number) => {
+      const app = rawApp(h.port);
+      app.send({ t: 'auth.challenge', v, nonceA: createNonce() });
+      await app.next('auth.response');
+      app.send({ t: 'auth.confirm', proofA: 'a-different-handshake' });
+      await app.closed;
+      return app;
     };
-    // Positive precondition: a supported version is not refused.
-    const ok = await tryVersion(INSPECTOR_PROTOCOL_VERSION);
-    await waitFor(() => ok.received().includes('auth.response'));
+    // Positive precondition: a supported version that fails the handshake is not a protocol refusal.
+    await failHandshake(INSPECTOR_PROTOCOL_VERSION);
     expect(await refusedList()).toEqual([]);
 
-    const first = await tryVersion(INSPECTOR_PROTOCOL_VERSION + 1);
-    await first.closed;
-    expect(first.received()).toContain('update cortex-inspector');
-    await (await tryVersion(INSPECTOR_PROTOCOL_VERSION + 1)).closed;
-    expect(await refusedList()).toMatchObject([{ version: INSPECTOR_PROTOCOL_VERSION + 1, update: 'inspector', attempts: 2 }]);
+    const first = await failHandshake(INSPECTOR_PROTOCOL_VERSION + 1);
+    expect(first.received()).toContain('authentication failed');
+    await failHandshake(INSPECTOR_PROTOCOL_VERSION + 1);
+    expect(await refusedList()).toMatchObject([{ version: INSPECTOR_PROTOCOL_VERSION + 1, appName: null, connected: false, update: 'inspector', attempts: 2 }]);
     expect(h.sessions.list()).toEqual([]);
   });
 

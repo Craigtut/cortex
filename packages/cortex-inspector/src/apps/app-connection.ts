@@ -24,14 +24,18 @@ import {
 } from '@animus-labs/cortex/inspector';
 import type { Store } from '../store/store.js';
 import { Sessions } from '../model/sessions.js';
+import type { ParkedApp } from './refusals.js';
 
 export const AUTH_DEADLINE_MS = 5_000;
 export const PRE_AUTH_MAX_BYTES = 4 * 1024;
-/** Accept the current protocol and the one before it. */
 /** The protocol versions this hub accepts: the current one and the one before. */
 export const SUPPORTED_VERSIONS = new Set([INSPECTOR_PROTOCOL_VERSION, INSPECTOR_PROTOCOL_VERSION - 1].filter((v) => v >= 1));
 
-type Phase = 'challenge' | 'confirm' | 'hello' | 'ready' | 'closed';
+/**
+ * `parked`: an app on an unsupported protocol that passed the key check. The
+ * hub holds it open and ignores it, so it neither streams nor redials.
+ */
+type Phase = 'challenge' | 'confirm' | 'hello' | 'ready' | 'parked' | 'closed';
 
 export interface AppConnectionOptions {
   key: () => Buffer;
@@ -41,8 +45,10 @@ export interface AppConnectionOptions {
   autoAttach: () => boolean;
   onClose(connection: AppConnection): void;
   onReady(connection: AppConnection): void;
-  /** The app speaks an inspector protocol this hub doesn't support. */
+  /** An app on an unsupported protocol failed or abandoned the handshake. */
   onVersionRefused?(version: unknown): void;
+  /** An app on an unsupported protocol authenticated and is being held open. */
+  onParked?(connection: AppConnection, app: ParkedApp): void;
 }
 
 export class AppConnection {
@@ -50,6 +56,9 @@ export class AppConnection {
   hello: HelloMessage | null = null;
   attached = false;
   private phase: Phase = 'challenge';
+  /** Set when the challenge carried an unsupported version; cleared once reported. */
+  private mismatch: { version: unknown } | null = null;
+  private sessionEnded = false;
   private nonceA = '';
   private nonceH = '';
   private buffer = '';
@@ -63,6 +72,9 @@ export class AppConnection {
     socket.setNoDelay(true);
     socket.on('data', (chunk: Buffer) => this.onData(chunk));
     socket.on('close', () => this.onSocketClose());
+    // The hub's HTTP server allows half-open sockets, so an app closing its end
+    // only emits 'end'; without this the hub would hold a dead connection.
+    socket.on('end', () => this.close());
     socket.on('error', () => this.close());
   }
 
@@ -98,7 +110,9 @@ export class AppConnection {
 
   close(reason?: string): void {
     if (this.phase === 'closed') return;
-    if (reason && this.phase !== 'ready') this.send({ t: 'auth.error', message: reason });
+    if (reason && this.phase !== 'ready' && this.phase !== 'parked') this.send({ t: 'auth.error', message: reason });
+    // Synchronously, so a hub shutting down ends the session before it closes the store.
+    this.endSession();
     this.phase = 'closed';
     clearTimeout(this.deadline);
     this.socket.destroy();
@@ -107,6 +121,8 @@ export class AppConnection {
   // -------------------------------------------------------------------------
 
   private onData(chunk: Buffer): void {
+    // A parked app is never attached, so it has nothing to say; drop whatever arrives.
+    if (this.phase === 'parked' || this.phase === 'closed') return;
     this.buffer += this.decoder.write(chunk);
     if (this.phase !== 'ready' && this.buffer.length > PRE_AUTH_MAX_BYTES) {
       this.close('message too large before authentication');
@@ -125,7 +141,9 @@ export class AppConnection {
         return;
       }
       this.onMessage(message);
-      if (this.phase === 'closed') return;
+      // onMessage can close or park the connection; the cast undoes TS's stale narrowing.
+      const after = this.phase as Phase;
+      if (after === 'closed' || after === 'parked') return;
     }
   }
 
@@ -134,8 +152,10 @@ export class AppConnection {
       case 'challenge': {
         if (message.t !== 'auth.challenge') return this.close('expected auth.challenge');
         if (!SUPPORTED_VERSIONS.has(message.v)) {
-          this.options.onVersionRefused?.(message.v);
-          return this.close(`protocol ${message.v} is not supported by this hub (supports ${[...SUPPORTED_VERSIONS].join(', ')}); update ${message.v > INSPECTOR_PROTOCOL_VERSION ? 'cortex-inspector' : "the app's Cortex"}`);
+          // Finish the key check anyway so the app can say who it is (hello),
+          // unless the challenge itself is in a shape this hub can't follow.
+          this.mismatch = { version: message.v };
+          if (typeof message.nonceA !== 'string' || message.nonceA.length > 128) return this.close(`protocol ${message.v} is not supported by this hub (supports ${[...SUPPORTED_VERSIONS].join(', ')}); update ${message.v > INSPECTOR_PROTOCOL_VERSION ? 'cortex-inspector' : "the app's Cortex"}`);
         }
         this.nonceA = message.nonceA;
         this.nonceH = createNonce();
@@ -154,6 +174,7 @@ export class AppConnection {
       }
       case 'hello': {
         if (message.t !== 'hello') return this.close('expected hello');
+        if (this.mismatch) return this.park(message);
         this.hello = message;
         this.sessionId = Sessions.idFor(message);
         this.options.sessions.open(this.sessionId, message, 'live');
@@ -207,13 +228,40 @@ export class AppConnection {
     if (this.socket.writable) this.socket.write(JSON.stringify(message) + '\n');
   }
 
+  /** Hold an authenticated app on an unsupported protocol: no session, no attach, no traffic. */
+  private park(hello: unknown): void {
+    const h = (typeof hello === 'object' && hello !== null ? hello : {}) as Record<string, unknown>;
+    const appName = typeof h['appName'] === 'string' ? h['appName'].slice(0, 200) : null;
+    const pid = typeof h['pid'] === 'number' && Number.isInteger(h['pid']) ? h['pid'] : null;
+    const version = this.mismatch!.version;
+    this.mismatch = null;
+    this.phase = 'parked';
+    this.buffer = '';
+    this.options.onParked?.(this, { version, appName, pid });
+  }
+
+  /** A mismatched app that never reached hello: all the hub can report is its version. */
+  private reportAbandonedMismatch(): void {
+    if (!this.mismatch) return;
+    const { version } = this.mismatch;
+    this.mismatch = null;
+    this.options.onVersionRefused?.(version);
+  }
+
   private onSocketClose(): void {
-    const wasReady = this.phase === 'ready';
+    this.reportAbandonedMismatch();
     this.phase = 'closed';
     clearTimeout(this.deadline);
     for (const resolve of this.pending.values()) resolve({ ok: false, error: 'disconnected' });
     this.pending.clear();
-    if (wasReady && this.sessionId) this.options.sessions.disconnect(this.sessionId);
+    this.endSession();
     this.options.onClose(this);
+  }
+
+  /** Mark the app's session disconnected, once, whichever side closed first. */
+  private endSession(): void {
+    if (!this.sessionId || this.sessionEnded) return;
+    this.sessionEnded = true;
+    this.options.sessions.disconnect(this.sessionId);
   }
 }

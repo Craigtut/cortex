@@ -80,13 +80,18 @@ export interface LoopSummary {
 
 export type AlertSeverity = 'warning' | 'serious' | 'critical';
 
-/** An app turned away for an inspector protocol mismatch, while it keeps retrying. */
+/** An app the hub won't inspect because its inspector protocol doesn't match. */
 export interface RefusedConnection {
   /** The protocol version the app sent; null when it sent something that isn't one. */
   version: number | null;
   supported: number[];
   /** Which side to update: the inspector when the app is newer, the app's Cortex when it is older. */
   update: 'inspector' | 'app';
+  /** From the app's hello, when it got through the key check; null when the handshake failed. */
+  appName: string | null;
+  pid: number | null;
+  /** The hub is holding the app's connection open (unattached) rather than refusing it. */
+  connected: boolean;
   firstAt: number;
   lastAt: number;
   attempts: number;
