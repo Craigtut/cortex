@@ -168,7 +168,7 @@ Detailed documentation lives in `/docs/cortex/`. Use `/doc-explorer <topic>` to 
 - **Skills**: `docs/cortex/skill-system.md` (progressive disclosure, SKILL.md format, registry)
 - **Providers**: `docs/cortex/provider-manager.md` (discovery, OAuth, model resolution)
 - **Sandboxing**: `docs/cortex/sandbox-consumer-guide.md` (managed opt-in setup), `docs/cortex/sandboxing.md` (ownership and platform limits)
-- **MCP**: `docs/cortex/mcp-integration.md` (MCP client, tool wrapping, namespacing)
+- **MCP**: `docs/cortex/mcp-integration.md` (MCP client on SDK v2, tool wrapping, protocol revisions, HTTP auth, server instructions, elicitation), `docs/cortex/mcp-sdk-v2-migration.md` (the v2 migration record), `docs/cortex/mcp-live-tool-updates.md` (cache-aware live tool updates, design)
 - **Tools**: `docs/cortex/tools/` (per-tool documentation)
 - **System Prompt**: `docs/cortex/system-prompt.md` (prompt assembly, operational rules)
 - **Working Tags**: `docs/cortex/working-tags.md` (response delivery, tag system)
