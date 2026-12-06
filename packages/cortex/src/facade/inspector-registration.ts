@@ -2,18 +2,19 @@
  * The facade's inspector agent: registered once per CortexAgent, with the
  * consumer's `inspector` settings applied, and the resident loops adopted
  * under their roles. It forwards the session log while capture is on and
- * supplies the agent-level `duplex` snapshot (the log as replay events and
- * the router state). Attach and detach are logged so capture never runs
+ * supplies the agent-level snapshots: `duplex` (the log as replay events,
+ * the router state, pending asks), `resolution` and `usage`. Attach and detach are logged so capture never runs
  * unannounced. See docs/inspector/architecture.md.
  */
 
 import type { AgentLoop } from '../agent-loop.js';
 import { inspectorProbe, type AgentHandle, type InspectorState, type SnapshotPart } from '../inspector/probe.js';
-import { usageSnapshot } from '../agent-loop/inspector-bridge.js';
+import { usageSnapshot } from '../agent-loop/inspector-snapshots.js';
 import type { BlobFn } from '../inspector/recorder.js';
-import type { RecordDataMap } from '../inspector/protocol/records.js';
+import type { DuplexSnapshot, RecordDataMap, ResolutionSnapshot } from '../inspector/protocol/records.js';
+import type { ResolutionNote } from '../resolution-report.js';
 import type { SessionLog, SessionLogEntry } from '../session-log.js';
-import type { CortexLogger, InspectorConfig, SessionUsage } from '../types.js';
+import type { CortexLogger, InspectorConfig, PendingAsk, SessionUsage } from '../types.js';
 
 /** Entry content longer than this travels as a blob. */
 const INLINE_CONTENT_MAX = 2_000;
@@ -36,6 +37,10 @@ export function registerFacadeInspector(params: {
   routerState(): unknown;
   /** The agent's lifetime usage across its loops, read at attach. Null before the session exists. */
   sessionUsage(): SessionUsage | null;
+  /** Permission asks awaiting a decision, read at attach. */
+  pendingAsks(): PendingAsk[];
+  /** The resolution report, read at attach. */
+  resolution(): ResolutionNote[];
 }): FacadeInspector {
   const { config, mode, reasoner, talker, logger, log } = params;
   if (config?.enabled === false) inspectorProbe.disable();
@@ -66,9 +71,32 @@ export function registerFacadeInspector(params: {
     if (!domains || domains.includes('duplex')) {
       parts.push({
         domain: 'duplex',
-        build: (blob) => ({
+        build: (blob): DuplexSnapshot => ({
           log: blob(log.getLogEvents()),
           router: params.routerState() ?? null,
+          asks: params.pendingAsks().map((ask) => ({
+            askId: ask.askId,
+            loopPath: ask.loopPath,
+            toolName: ask.toolName,
+            request: blob({ text: ask.renderedRequest }),
+            requestedAt: ask.requestedAt,
+            voiced: ask.voiced,
+          })),
+        }),
+      });
+    }
+    if (!domains || domains.includes('resolution')) {
+      parts.push({
+        domain: 'resolution',
+        build: (): ResolutionSnapshot => ({
+          notes: params.resolution().map((note) => ({
+            code: note.code,
+            severity: note.severity,
+            summary: note.summary,
+            detail: note.detail,
+            remedy: note.remedy,
+            data: note.data,
+          })),
         }),
       });
     }

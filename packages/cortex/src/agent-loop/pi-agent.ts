@@ -74,6 +74,8 @@ export interface PiAgent extends AgentStateAccessor, PiEventSource {
    * content still queued".
    */
   hasQueuedMessages?(): boolean;
+  /** The queued messages the next turn would take (steering first), left in place. */
+  peekQueuedMessages?(): AgentMessage[];
   /** Context transformation hook installed by Cortex. */
   transformContext?: (messages: AgentMessage[], signal?: AbortSignal) => Promise<AgentMessage[]>;
 }

@@ -540,14 +540,24 @@ export function assembleLoop(params: {
     errorHandlers,
     compaction: () => compactionManager,
     contextWindow: () => compactionManager.contextWindow,
-    slots: () => contextManager.slots.map((name) => ({ name, content: contextManager.getSlot(name) ?? '' })),
-    ephemeral: () => contextManager.getEphemeral(),
     subAgents,
     deadLetters: deadLetters.handlers,
-    budget: budgetGuard,
-    mcp: () => mcp.manager,
-    skills: skills.registry,
-    usage: () => usage.snapshot(),
+    snapshot: {
+      slots: () => contextManager.slots.map((name) => ({ name, content: contextManager.getSlot(name) ?? '' })),
+      ephemeral: () => contextManager.getEphemeral(),
+      liveContext: () => pipeline.snapshot(),
+      budget: budgetGuard,
+      mcp: () => mcp.manager,
+      skills: skills.registry,
+      usage: () => usage.snapshot(),
+      queues: {
+        parked: () => queues.wake,
+        silent: () => queues.silentContents(),
+        piNext: () => agent.peekQueuedMessages?.() ?? null,
+        background: () => background.pending,
+        deadLetters: () => deadLetters.list(),
+      },
+    },
   }));
 
   parts = {

@@ -2,8 +2,8 @@
  * Turns one loop's existing events into inspector records: run and turn
  * boundaries, tool calls, retries, classified errors, and the observational
  * memory lifecycle (observer and reflector calls, swaps, reflections,
- * failures, gaps, and the memory state after each change). Also supplies
- * the loop's attach snapshot (memory and context).
+ * failures, gaps, and the memory state after each change). Also installs
+ * the loop's attach snapshot (inspector-snapshots.ts).
  *
  * Every handler returns at once while the probe is inactive, so a loop
  * nobody inspects pays one boolean check per event. Events a sub-agent's
@@ -16,14 +16,10 @@ import type { EventBridge, CortexEvent } from '../event-bridge.js';
 import { payloadOf } from '../event-payloads.js';
 import { estimateTokens } from '../token-estimator.js';
 import { inspectorProbe } from '../inspector/probe.js';
-import type { SnapshotPart } from '../inspector/probe.js';
 import type { BlobFn } from '../inspector/recorder.js';
-import type { RecordDataMap, SnapshotDomain, UsageSnapshot } from '../inspector/protocol/records.js';
-import type { ClassifiedError, LoopOriginContext, SessionUsage } from '../types.js';
-import type { McpClientManager } from '../mcp-client.js';
-import type { SkillRegistry } from '../skill-registry.js';
-import type { BudgetGuard } from '../budget-guard.js';
-import type { DeadLetteredBackgroundResult } from '../types.js';
+import type { RecordDataMap } from '../inspector/protocol/records.js';
+import type { ClassifiedError, DeadLetteredBackgroundResult, LoopOriginContext, SubAgentSnapshot } from '../types.js';
+import { loopSnapshotProvider, RecentSubAgents, tagText, type LoopSnapshotPorts } from './inspector-snapshots.js';
 import type { HandlerList } from './handler-list.js';
 import type { LoopInspection } from './inspection.js';
 import type { TurnRunner } from './turn-runner.js';
@@ -35,20 +31,15 @@ export interface InspectorBridgePorts {
   errorHandlers: HandlerList<[ClassifiedError, LoopOriginContext]>;
   compaction(): CompactionManager;
   contextWindow(): number;
-  /** The context slots by name, for the context snapshot. */
-  slots(): ReadonlyArray<{ name: string; content: string }>;
-  ephemeral(): string | null;
   subAgents: {
     spawnedHandlers: HandlerList<[taskId: string, instructions: string, background: boolean]>;
     completedHandlers: HandlerList<[taskId: string, result: string, status: string, usage: unknown]>;
     failedHandlers: HandlerList<[taskId: string, error: string]>;
+    snapshots(): SubAgentSnapshot[];
   };
   deadLetters: HandlerList<[result: DeadLetteredBackgroundResult]>;
-  budget: Pick<BudgetGuard, 'getTurnCount' | 'getTotalCost' | 'getMaxTurns' | 'getMaxCost' | 'isBreached'>;
-  mcp(): Pick<McpClientManager, 'getConnectionStates' | 'getServerToolNames'>;
-  skills: Pick<SkillRegistry, 'getAll'>;
-  /** The loop's lifetime usage, for the usage snapshot. */
-  usage(): SessionUsage;
+  /** What the attach snapshot reads from the loop's other parts. */
+  snapshot: Pick<LoopSnapshotPorts, 'slots' | 'ephemeral' | 'liveContext' | 'budget' | 'mcp' | 'skills' | 'usage' | 'queues'>;
 }
 
 /** Wire the bridge; returns the unsubscribe for everything it registered. */
@@ -93,8 +84,11 @@ export function wireInspectorBridge(ports: InspectorBridgePorts): () => void {
     if (!inspectorProbe.active) return;
     emit('retry.exhausted', { attempts: info.attempts, category: info.category });
   });
-  const childPath = (taskId: string): string => `${inspection.recordScope().loopPath}/${taskId}`;
+  const childPath = (taskId: string): string => `${inspection.peekScope().loopPath}/${taskId}`;
+  // Kept whether or not a hub is attached: an attach sees what ran before it.
+  const recentSubAgents = new RecentSubAgents();
   ports.subAgents.spawnedHandlers.add((taskId, instructions, background) => {
+    recentSubAgents.spawned(taskId, background);
     if (!inspectorProbe.active) return;
     emit('subagent.spawned', (blob) => ({
       taskId,
@@ -104,10 +98,12 @@ export function wireInspectorBridge(ports: InspectorBridgePorts): () => void {
     }));
   });
   ports.subAgents.completedHandlers.add((taskId, result, status) => {
+    recentSubAgents.end(taskId, childPath(taskId), status);
     if (!inspectorProbe.active) return;
     emit('subagent.completed', (blob) => ({ taskId, loopPath: childPath(taskId), status, result: blob({ text: result }) }));
   });
   ports.subAgents.failedHandlers.add((taskId, error) => {
+    recentSubAgents.end(taskId, childPath(taskId), 'failed', error);
     if (!inspectorProbe.active) return;
     emit('subagent.failed', { taskId, loopPath: childPath(taskId), error });
   });
@@ -326,90 +322,17 @@ export function wireInspectorBridge(ports: InspectorBridgePorts): () => void {
     emit('memory.state', memoryState);
   }
 
-  inspection.setSnapshotProvider((domains) => {
-    const parts: SnapshotPart[] = [];
-    const wants = (domain: SnapshotDomain) => !domains || domains.includes(domain);
-    if (wants('skills')) {
-      parts.push({
-        domain: 'skills',
-        build: () => ({
-          available: ports.skills.getAll().map((skill) => ({
-            name: skill.name,
-            description: skill.description,
-            source: skill.source,
-            modelInvocable: skill.modelInvocable,
-          })),
-        }),
-      });
-    }
-    if (wants('mcp')) {
-      parts.push({
-        domain: 'mcp',
-        build: () => {
-          const mcp = ports.mcp();
-          return {
-            servers: mcp.getConnectionStates().map((state) => ({
-              serverName: state.serverName,
-              connected: state.connected,
-              reconnectAttempts: state.reconnectAttempts,
-              tools: mcp.getServerToolNames(state.serverName),
-            })),
-          };
-        },
-      });
-    }
-    if (wants('budget')) {
-      parts.push({
-        domain: 'budget',
-        build: () => ({
-          turns: ports.budget.getTurnCount(),
-          costUsd: ports.budget.getTotalCost(),
-          maxTurns: ports.budget.getMaxTurns(),
-          maxCostUsd: ports.budget.getMaxCost(),
-          breached: ports.budget.isBreached(),
-        }),
-      });
-    }
-    if (wants('usage')) parts.push({ domain: 'usage', build: () => usageSnapshot(ports.usage()) });
-    if (wants('memory')) parts.push({ domain: 'memory', build: memoryState });
-    if (wants('context')) {
-      parts.push({
-        domain: 'context',
-        build: (blob) => {
-          const ephemeral = ports.ephemeral();
-          return {
-            slots: ports.slots().map((slot) => ({ name: slot.name, content: blob({ text: slot.content }) })),
-            ...(ephemeral ? { ephemeral: blob({ text: ephemeral }) } : {}),
-            contextWindow: ports.contextWindow(),
-            currentContextTokens: ports.compaction().currentContextTokenCount,
-          };
-        },
-      });
-    }
-    return parts;
-  });
+  inspection.setSnapshotProvider(loopSnapshotProvider({
+    ...ports.snapshot,
+    loopPath: () => inspection.peekScope().loopPath,
+    compaction: ports.compaction,
+    contextWindow: ports.contextWindow,
+    subAgents: () => ports.subAgents.snapshots(),
+    recentSubAgents,
+    memoryState,
+  }));
 
   return () => {
     for (const dispose of disposers.splice(0)) dispose();
-  };
-}
-
-function tagText(tag: unknown): string {
-  if (typeof tag === 'string') return tag;
-  try {
-    return JSON.stringify(tag) ?? String(tag);
-  } catch {
-    return String(tag);
-  }
-}
-
-/** Cortex's session usage in the protocol's shape. */
-export function usageSnapshot(usage: SessionUsage): UsageSnapshot {
-  return {
-    totalCostUsd: usage.totalCost,
-    ...(usage.providerReportedCost !== undefined ? { providerReportedCostUsd: usage.providerReportedCost } : {}),
-    turns: usage.totalTurns,
-    tokens: { ...usage.tokens },
-    byCategory: Object.fromEntries(Object.entries(usage.utility ?? {}).map(([category, bucket]) => [category, { calls: bucket.calls, costUsd: bucket.cost }])),
   };
 }

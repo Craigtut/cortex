@@ -17,6 +17,7 @@ All notable changes to `@animus-labs/cortex` are documented here.
 - Inspector: `memory.state` thresholds carry `bufferInterval`. The observational memory engine's `getThresholds()` returns it, as the latest turn end computed it.
 - Inspector: API key validation calls are recorded with purpose `key_validation` instead of `other`.
 - Inspector: the Bash safety classifier's and WebFetch summary's model calls carry `parentToolCallId`, the tool call they serve. `DirectCompletionOptions` gains `parentToolCallId` (attribution only), and the `utilityComplete` option of `createBashTool` and `createWebFetchTool` receives `{ toolCallId }` as an optional second argument.
+- Inspector: new attach snapshot domains `subagents` (running and recently ended sub-agents), `queues` (parked, silent and pi-queued deliveries, pending background results, dead letters) and `resolution` (the resolution report). The `context` snapshot adds the live transcript, the system prompt sections it declares, tool names and thinking level; the `duplex` snapshot adds pending permission asks. The protocol module exports `ContextSnapshot`, `SubagentsSnapshot`, `QueuesSnapshot`, `DuplexSnapshot` and `ResolutionSnapshot`.
 
 ## 0.7.0
 

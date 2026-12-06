@@ -162,6 +162,14 @@ Budget, MCP connections and available skills are snapshot domains (`budget`, `mc
 
 Domains: `topology`, `context` (per loop), `memory` (per loop), `duplex`, `subagents`, `queues`, `mcp`, `skills`, `budget`, `usage`, `resolution`.
 
+Per loop (`loopPath` set): `context`, `memory`, `subagents`, `queues`, `mcp`, `skills`, `budget`, `usage`. Per agent (no `loopPath`): `duplex`, `resolution`, `usage`. Topology goes out as `agent.registered` and `loop.created` records, not a snapshot. Shapes are typed in the protocol module:
+
+- `context` (`ContextSnapshot`): `slots[{ name, content }], ephemeral?, contextWindow, currentContextTokens, messages[], systemSections[{ name, content }], toolNames[], thinkingLevel?`. `messages` is the live transcript as pi would hand it to `transformContext` (system head, slots, history; no view injections). `systemSections` are the sections that transcript declares, in render order.
+- `subagents` (`SubagentsSnapshot`): `active[{ taskId, loopPath, background, status ('running' \| 'waiting-for-permission'), spawnedAt, instructions, toolCount, lastToolName, turnsUsed, costUsd }]` and `recent[{ taskId, loopPath, background?, status, endedAt, error? }]`, the last 20 that ended, most recent last.
+- `queues` (`QueuesSnapshot`): `parked[{ deliveryId, content, queuedAt, deliveryAttempts?, causeTag? }]` (wake deliveries held for a run), `silent[]` (content riding the next prompt), `piNext` (what pi's steering or follow-up queue hands the next turn, steering first, or null), `background[{ kind, taskId, deliveryAttempts? }]` (completions awaiting delivery), `deadLetters[{ kind, taskId, attempts, lastError, deadLetteredAt, message }]`.
+- `duplex` (`DuplexSnapshot`): `log` (the session log as replay events), `router` (null in passthrough), `asks[{ askId, loopPath, toolName, request, requestedAt, voiced }]`, every permission ask awaiting a decision (`getPendingAsks()`), in either mode.
+- `resolution` (`ResolutionSnapshot`): `notes[{ code, severity, summary, detail, remedy, data }]`, the agent's `getResolutionReport()`: where assembly resolved differently from the configuration.
+
 `usage` is Cortex's own lifetime spend accounting (`UsageSnapshot`: `totalCostUsd, providerReportedCostUsd?, turns, tokens, byCategory { calls, costUsd }`), sent per loop and, for a `CortexAgent`, once at agent level (no `loopPath`) with both loops and quick lookups counted once. It is the only record of spend from before the hub attached: the hub adds calls recorded after the snapshot to it for a lifetime total.
 
 ## Wire messages

@@ -161,6 +161,66 @@ export interface UsageSnapshot {
   byCategory: Record<string, { calls: number; costUsd: number }>;
 }
 
+/**
+ * The loop's `context` snapshot: its live transcript as pi would hand it to
+ * `transformContext` (system head, slots, history; no view injections), the
+ * system prompt sections that transcript declares, and the slot contents.
+ */
+export interface ContextSnapshot {
+  slots: Array<{ name: string; content: BlobRef }>;
+  ephemeral?: BlobRef;
+  contextWindow: number;
+  currentContextTokens: number;
+  messages: BlobRef[];
+  /** In render order, after replaying every system message. */
+  systemSections: Array<{ name: string; content: BlobRef }>;
+  toolNames: string[];
+  thinkingLevel?: string;
+}
+
+/** The loop's `subagents` snapshot: running sub-agents, and the latest that ended (most recent last, capped). */
+export interface SubagentsSnapshot {
+  active: Array<{
+    taskId: string;
+    loopPath: string;
+    background: boolean;
+    status: 'running' | 'waiting-for-permission';
+    spawnedAt: number;
+    instructions: BlobRef;
+    toolCount: number;
+    lastToolName: string | null;
+    turnsUsed: number;
+    costUsd: number;
+  }>;
+  recent: Array<{ taskId: string; loopPath: string; background?: boolean; status: string; endedAt: number; error?: string }>;
+}
+
+/** The loop's `queues` snapshot: content held for delivery to this loop, and what could not be delivered. */
+export interface QueuesSnapshot {
+  /** Wake deliveries parked until a run takes them. */
+  parked: Array<{ deliveryId: string; content: BlobRef; queuedAt: number; deliveryAttempts?: number; causeTag?: string }>;
+  /** Silent deliveries waiting to ride along with the next prompt. */
+  silent: BlobRef[];
+  /** pi's steering and follow-up queues: what the next turn would take (steering first); null when pi cannot say. */
+  piNext: BlobRef[] | null;
+  /** Background completions waiting to be delivered. */
+  background: Array<{ kind: 'subagent' | 'bash'; taskId: string; deliveryAttempts?: number }>;
+  /** Content given up on, oldest first (the store is capped). */
+  deadLetters: Array<{ kind: string; taskId: string; attempts: number; lastError: string; deadLetteredAt: number; message: BlobRef }>;
+}
+
+/** The agent's `resolution` snapshot: where assembly resolved differently from the configuration (`getResolutionReport()`). */
+export interface ResolutionSnapshot {
+  notes: Array<{ code: string; severity: 'degraded' | 'info'; summary: string; detail: string; remedy: string; data: Record<string, unknown> }>;
+}
+
+/** The agent's `duplex` snapshot: the session log as replay events, router state, and asks awaiting a decision. */
+export interface DuplexSnapshot {
+  log: BlobRef;
+  router: unknown;
+  asks: Array<{ askId: string; loopPath: string; toolName: string; request: BlobRef; requestedAt: number; voiced: boolean }>;
+}
+
 export type SnapshotDomain =
   | 'topology'
   | 'context'
