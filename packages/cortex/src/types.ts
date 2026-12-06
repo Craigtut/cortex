@@ -457,6 +457,20 @@ export interface AgentLoopConfig {
     autoYieldThreshold?: number;
     /** Path to the shell executable. */
     shellPath?: string;
+    /**
+     * Set when `resolvePermission` judges what the command assessment finds:
+     * it calls `assessBashCommand` on a Bash call and decides who approves the
+     * concerns (a person, a classifier, a rule). The Bash tool then blocks only
+     * the floor. Without it the tool refuses the concerns that need a judge.
+     * Ignored when no `resolvePermission` is configured.
+     */
+    concernsGated?: boolean;
+    /**
+     * Project roots beyond the working directory. A Bash write inside one is
+     * ordinary work and raises no concern. Pass a function when the set changes
+     * during a session.
+     */
+    projectRoots?: readonly string[] | (() => readonly string[]);
   };
 
   /**

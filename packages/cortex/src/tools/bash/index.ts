@@ -160,6 +160,16 @@ export interface BashToolConfig {
    * granting the model an unapproved uncontained run.
    */
   permissionGated?: boolean | undefined;
+  /**
+   * Assert that the permission gate also judges the command assessment's
+   * concerns (it calls `assessBashCommand` and decides who approves what it
+   * finds). Reaching execute() then means the concerns were allowed, and only
+   * the floor blocks here. When false/omitted, the tool refuses the concerns
+   * that need a judge (fail closed).
+   */
+  concernsGated?: boolean | undefined;
+  /** Project roots beyond the working directory, for the command assessment. */
+  projectRoots?: readonly string[] | (() => readonly string[]) | undefined;
   /** Told each safety verdict, allowed or blocked (observability). */
   onSafetyCheck?: ((check: { toolCallId?: string; command: string; result: SafetyCheckResult }) => void) | undefined;
   /** Told when a sandboxed command's failure is attributed to the sandbox (observability). */
@@ -253,6 +263,8 @@ export function createBashTool(config: BashToolConfig): {
           isAutoApprove: typeof config.isAutoApprove === 'function'
             ? config.isAutoApprove()
             : config.isAutoApprove,
+          concernsGated: config.concernsGated === true,
+          projectRoots: typeof config.projectRoots === 'function' ? config.projectRoots() : config.projectRoots,
         },
       );
 

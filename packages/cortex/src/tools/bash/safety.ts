@@ -2,11 +2,13 @@
  * Bash tool safety layers.
  *
  * Defense-in-depth for shell command execution:
- * 0. Catastrophic command floor (hard block, no override; see catastrophic.ts)
+ * 0. The floor (hard block, no override): catastrophic commands (see
+ *    catastrophic.ts) and, on POSIX, any parsed write into a system directory
  * 1. Environment variable stripping
- * 2. Critical path protection
+ * 2. On POSIX, the command assessment's concerns (see assess/). On Windows,
+ *    critical path protection and path validation for write commands, until
+ *    the PowerShell parser exists
  * 3. Command classification
- * 4. Path validation for write commands
  * 5. Obfuscation and injection detection
  * 6. Script preflight
  * 6.5. Interactive command detection (UX gate — prevents silent timeouts
@@ -24,6 +26,9 @@ import {
   isPathSameOrDescendant,
   resolveThroughExistingAncestorSync,
 } from '../shared/path-guard.js';
+import { assessBashCommand } from './assess/assess-command.js';
+import type { CommandAssessment, Concern } from './assess/assess.js';
+import { describeConcern } from './assess/describe.js';
 import { findCatastrophicCommand } from './catastrophic.js';
 import { checkInteractive } from './interactive.js';
 import { analyzeQuoteState, matchesUnquotedOperator, type QuoteContext } from './shell-quotes.js';
@@ -45,6 +50,10 @@ export type CommandClassification =
 /** The safety layer that blocked a command. */
 export type SafetyLayer =
   | 'catastrophic'
+  /** A parsed write into a system directory. Part of the floor. */
+  | 'system_write'
+  /** A concern from the command assessment that nothing in front of the tool has judged. */
+  | 'concern'
   | 'critical_path'
   | 'write_path'
   | 'obfuscation'
@@ -58,6 +67,8 @@ export interface SafetyCheckResult {
   classification?: CommandClassification | undefined;
   /** Set by runSafetyChecks on a block: which layer decided. */
   layer?: SafetyLayer | undefined;
+  /** What the command assessment found (POSIX), whether or not it blocked. */
+  assessment?: CommandAssessment | undefined;
 }
 
 // ---------------------------------------------------------------------------
@@ -1452,49 +1463,27 @@ export async function runSafetyChecks(
     description?: string | undefined;
     /** Whether the consumer is in auto-approve mode. When true and no classifier is available, Layer 7 blocks. */
     isAutoApprove?: boolean | undefined;
+    /**
+     * True when a permission gate in front of the tool judges the assessment's
+     * concerns (see `assessBashCommand`), so reaching here means it allowed
+     * them. Only the floor blocks then. When false, the tool refuses the
+     * concerns that need a judge.
+     */
+    concernsGated?: boolean | undefined;
+    /** Project roots beyond the working directory. */
+    projectRoots?: readonly string[] | undefined;
   },
 ): Promise<SafetyCheckResult> {
-  // Layer 0: Catastrophic command floor. A hard block that no configuration,
-  // permission mode, or approval can disable; it protects the machine itself
-  // (filesystem root, system directories, whole home, raw disks, fork bombs).
-  const catastrophic = findCatastrophicCommand(command, {
-    cwd: currentCwd,
-    home: os.homedir(),
-  });
-  if (catastrophic) {
-    return {
-      allowed: false,
-      reason: catastrophic.reason,
-      classification: classifyCommand(command),
-      layer: 'catastrophic',
-    };
-  }
-
-  // Layer 2: Critical path protection
-  // Check each sub-command independently for critical path access
-  const subCommands = splitOnShellOperators(command);
-  for (const sub of subCommands) {
-    const subTokens = sub.split(/\s+/);
-    for (const token of subTokens) {
-      if (token.startsWith('/') || token.startsWith('~') || (process.platform === 'win32' && /^[A-Za-z]:\\/.test(token))) {
-        if (isCriticalPathOrDescendant(token)) {
-          const subClassification = classifySingleCommand(sub);
-          if (subClassification === 'write' || subClassification === 'create' || subClassification === 'unknown') {
-            return {
-              allowed: false,
-              reason: 'This command would modify a critical system directory. This cannot be auto-allowed.',
-              classification: classifyCommand(command),
-              layer: 'critical_path',
-            };
-          }
-        }
-      }
-    }
-  }
-
-  // Layer 4: Path validation for write commands (handles all sub-commands)
-  const pathResult = validateWritePaths(command, workingDirectory, currentCwd);
-  if (!pathResult.allowed) return { ...pathResult, layer: 'write_path' };
+  const assessment = process.platform === 'win32'
+    ? undefined
+    : await assessBashCommand(command, {
+      cwd: currentCwd,
+      projectRoots: [workingDirectory, ...(options?.projectRoots ?? [])],
+    });
+  const front = assessment
+    ? checkAssessment(assessment, options?.concernsGated === true)
+    : checkWindowsPaths(command, workingDirectory, currentCwd);
+  if (front) return { ...front, classification: classifyCommand(command), assessment };
 
   // Layer 5: Obfuscation detection
   const obfuscationResult = checkObfuscation(command);
@@ -1523,5 +1512,71 @@ export async function runSafetyChecks(
   return {
     allowed: true,
     classification: classifyCommand(command),
+    assessment,
   };
+}
+
+/**
+ * Concerns the tool refuses when no permission gate has judged them: the ones
+ * only a person may approve, and the ones the tool has always refused (a write
+ * outside the project, a destructive command with an unknown target). The rest
+ * (an unreadable command, `sudo`, a target only known at run time) describe
+ * what a judge should look at, and are not a reason to refuse on their own.
+ */
+function needsJudge(concern: Concern): boolean {
+  return concern.humanOnly
+    || concern.kind === 'write-outside-project'
+    || concern.kind === 'link-outside-project'
+    || concern.kind === 'destructive-unresolved-target';
+}
+
+function checkAssessment(assessment: CommandAssessment, concernsGated: boolean): SafetyCheckResult | null {
+  if (assessment.refusal) {
+    return {
+      allowed: false,
+      reason: assessment.refusal.reason,
+      layer: assessment.refusal.category === 'system-directory-write' ? 'system_write' : 'catastrophic',
+    };
+  }
+  // With a gate in front of the tool, reaching here means it judged the concerns.
+  if (concernsGated) return null;
+  const unjudged = assessment.concerns.filter(needsJudge);
+  if (unjudged.length === 0) return null;
+  return {
+    allowed: false,
+    reason: `This command was not run. ${unjudged.map(describeConcern).join(' ')} `
+      + 'Nothing is configured to approve that here. Keep the work inside the project, '
+      + 'or give the user the exact command to run themselves.',
+    layer: 'concern',
+  };
+}
+
+/** Windows, until the PowerShell parser exists: the floor and the older path checks. */
+function checkWindowsPaths(command: string, workingDirectory: string, currentCwd: string): SafetyCheckResult | null {
+  // Layer 0: Catastrophic command floor. A hard block that no configuration,
+  // permission mode, or approval can disable; it protects the machine itself
+  // (filesystem root, system directories, whole home, raw disks, fork bombs).
+  const catastrophic = findCatastrophicCommand(command, { cwd: currentCwd, home: os.homedir() });
+  if (catastrophic) return { allowed: false, reason: catastrophic.reason, layer: 'catastrophic' };
+
+  // Layer 2: Critical path protection
+  // Check each sub-command independently for critical path access
+  for (const sub of splitOnShellOperators(command)) {
+    for (const token of sub.split(/\s+/)) {
+      if (!token.startsWith('/') && !token.startsWith('~') && !/^[A-Za-z]:\\/.test(token)) continue;
+      if (!isCriticalPathOrDescendant(token)) continue;
+      const subClassification = classifySingleCommand(sub);
+      if (subClassification === 'write' || subClassification === 'create' || subClassification === 'unknown') {
+        return {
+          allowed: false,
+          reason: 'This command would modify a critical system directory. This cannot be auto-allowed.',
+          layer: 'critical_path',
+        };
+      }
+    }
+  }
+
+  // Layer 4: Path validation for write commands (handles all sub-commands)
+  const pathResult = validateWritePaths(command, workingDirectory, currentCwd);
+  return pathResult.allowed ? null : { ...pathResult, layer: 'write_path' };
 }

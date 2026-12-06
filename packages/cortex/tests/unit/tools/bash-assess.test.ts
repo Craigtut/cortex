@@ -290,6 +290,11 @@ describe('write locations', () => {
     ['/var/tmp/x', 'temp'],
     ['/var/folders/ab/T/x', 'temp'],
     ['/private/var/folders/ab/T/x', 'temp'],
+    ['/private/tmp/x', 'temp'],
+    ['/private/etc/hosts', 'system'],
+    ['/private/var/db/x', 'system'],
+    ['/private/var/www/html/index.html', 'outside'],
+    ['/private/notes.txt', 'outside'],
     ['/dev/shm/x', 'temp'],
     ['/custom/tmp/x', 'temp'],
     ['/', 'system'],
@@ -309,6 +314,11 @@ describe('write locations', () => {
     ['/app/out.txt', 'outside'],
   ])('%s is %s', (target, expected) => {
     expect(classifyLocation(target, locations)).toBe(expected);
+  });
+
+  it('reads a project root under /private the same way', () => {
+    expect(classifyLocation('/private/tmp/proj/a', { projectRoots: ['/tmp/proj'] })).toBe('project');
+    expect(classifyLocation('/tmp/proj/a', { projectRoots: ['/private/tmp/proj'] })).toBe('project');
   });
 
   it('folds case where the file system does', () => {

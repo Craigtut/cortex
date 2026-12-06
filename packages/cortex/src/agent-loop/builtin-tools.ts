@@ -112,6 +112,9 @@ export function createBuiltinTools(deps: BuiltinToolDeps, disabled: ReadonlySet<
       // Escalation is authorized only by the permission gate; without a
       // resolver the tool refuses it (fail closed).
       permissionGated: config.resolvePermission !== undefined,
+      // Only a resolver can judge concerns, and only when the consumer says it does.
+      concernsGated: config.resolvePermission !== undefined && config.bash?.concernsGated === true,
+      projectRoots: config.bash?.projectRoots,
       shellPath: config.bash?.shellPath,
       autoYieldThreshold: config.bash?.autoYieldThreshold,
       ...(deps.onBashSafetyCheck ? { onSafetyCheck: (check) => deps.onBashSafetyCheck!(check) } : {}),

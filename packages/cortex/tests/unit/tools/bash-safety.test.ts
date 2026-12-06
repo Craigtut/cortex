@@ -25,6 +25,10 @@ import {
   checkEnhancedEscapes,
 } from '../../../src/tools/bash/safety.js';
 
+const POSIX = process.platform !== 'win32';
+// Windows keeps the older critical-path rule until its PowerShell parser exists.
+const SYSTEM_WRITE_LAYER = POSIX ? 'system_write' : 'critical_path';
+
 describe('Bash safety layers', () => {
   // -----------------------------------------------------------------------
   // Layer 1: Environment Variable Security
@@ -730,7 +734,7 @@ describe('Bash safety layers', () => {
         '/tmp',
       );
       expect(result.allowed).toBe(false);
-      expect(result.reason).toContain('critical system directory');
+      expect(result.layer).toBe(SYSTEM_WRITE_LAYER);
     });
 
     it('blocks redirection writes under critical paths', async () => {
@@ -740,7 +744,7 @@ describe('Bash safety layers', () => {
         '/tmp',
       );
       expect(result.allowed).toBe(false);
-      expect(result.reason).toContain('critical system directory');
+      expect(result.layer).toBe(SYSTEM_WRITE_LAYER);
     });
 
     it('blocks a write to a shell startup file through a home reference', async () => {
@@ -748,7 +752,7 @@ describe('Bash safety layers', () => {
       for (const command of ["echo 'x' >> ~/.zshrc", 'echo x > $HOME/.zshrc', 'cp payload ~/.ssh/authorized_keys']) {
         const result = await runSafetyChecks(command, project, project);
         expect(result.allowed).toBe(false);
-        expect(result.layer).toBe('write_path');
+        expect(result.layer).toBe(POSIX ? 'concern' : 'write_path');
       }
       // The same commands aimed inside the project still run.
       const inside = await runSafetyChecks('echo x >> ~/cortex-safety-home-reference-project/notes.txt', project, project);
@@ -756,13 +760,71 @@ describe('Bash safety layers', () => {
     });
 
     it('blocks redirection writes outside the working directory', async () => {
-      const result = await runSafetyChecks(
-        'echo hi > ../outside.txt',
-        '/tmp/workspace',
-        '/tmp/workspace',
-      );
+      // A sibling of a temp directory is still temp on POSIX, so use a made-up project there.
+      const project = POSIX ? '/work/space' : '/tmp/workspace';
+      const result = await runSafetyChecks('echo hi > ../outside.txt', project, project);
       expect(result.allowed).toBe(false);
-      expect(result.reason).toContain('outside the working directory');
+      expect(result.reason).toContain(POSIX ? 'outside the project' : 'outside the working directory');
+    });
+
+    describe.skipIf(!POSIX)('command assessment (POSIX)', () => {
+      // Made-up paths: nothing is run, and nothing depends on this machine's files.
+      const project = '/work/proj';
+      const check = (command: string, options?: Parameters<typeof runSafetyChecks>[3]) =>
+        runSafetyChecks(command, project, project, options);
+
+      it.each([
+        "cat > notes.c <<'EOF'\n// see /etc/hosts and /usr/lib\nint main(){ return 0; }\nEOF",
+        'cp /etc/hosts ./hosts.bak',
+        'for d in /var /usr /opt; do du -sh "$d" 2>/dev/null; done',
+        'grep -c processor /proc/cpuinfo > cores.txt',
+        "find /etc -name '*.conf' -exec grep -l listen {} +",
+        'echo hi > /tmp/cortex-safety-note.txt',
+      ])('runs a command that only reads or mentions a system directory: %j', async (command) => {
+        expect(await check(command)).toMatchObject({ allowed: true, assessment: { refusal: null, concerns: [] } });
+      });
+
+      it.each([
+        ['echo x > /etc/hosts', 'system_write'],
+        ['sed -i s/a/b/ /etc/hosts', 'system_write'],
+        ['cd /etc && echo x > hosts', 'system_write'],
+        ["bash -c 'cp a /usr/bin/a'", 'system_write'],
+        ['rm -rf /', 'catastrophic'],
+      ])('refuses %j whether or not a gate judged the concerns', async (command, layer) => {
+        expect(await check(command)).toMatchObject({ allowed: false, layer });
+        expect(await check(command, { concernsGated: true })).toMatchObject({ allowed: false, layer });
+      });
+
+      it.each([
+        'cp a.txt ../other/',
+        'echo x > ~/outside.txt',
+        'ln -s /etc/nginx conf',
+        'rm -rf .',
+        'rm -rf "$BUILD_DIR"',
+        'rm -rf "$X/build/cache"',
+      ])('refuses %j when nothing has judged it, and runs it when a gate has', async (command) => {
+        const ungated = await check(command);
+        expect(ungated).toMatchObject({ allowed: false, layer: 'concern' });
+        expect(ungated.reason).toMatch(/was not run/);
+        const gated = await check(command, { concernsGated: true });
+        expect(gated.allowed).toBe(true);
+        expect(gated.assessment?.concerns.length).toBeGreaterThan(0);
+      });
+
+      it.each([
+        'sudo -n true',
+        'echo x > "$OUT/file.txt"',
+        'echo "unterminated',
+      ])('does not refuse %j for a concern that only informs a judge', async (command) => {
+        const result = await check(command);
+        expect(result.layer).not.toBe('concern');
+        expect(result.assessment?.concerns.length).toBeGreaterThan(0);
+      });
+
+      it('counts extra project roots as the project', async () => {
+        expect((await check('echo x > /work/other/a.txt')).layer).toBe('concern');
+        expect((await check('echo x > /work/other/a.txt', { projectRoots: ['/work/other'] })).allowed).toBe(true);
+      });
     });
 
     it('allows checking disk space on critical paths', async () => {

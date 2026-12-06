@@ -31,7 +31,7 @@ describe.skipIf(process.platform === 'win32')('Unix Bash preflight ordering', ()
 
   it.each([
     ['catastrophic', 'rm -rf /'],
-    ['write_path', 'echo hello > ../outside.txt'],
+    ['concern', 'echo hello > ~/cortex-safety-order-outside.txt'],
     ['obfuscation', quotedSearch + String.raw` && echo a\|b`],
     ['obfuscation', String.raw`echo $(echo a\|b)`],
     ['obfuscation', String.raw`grep "unterminated\|pattern`],

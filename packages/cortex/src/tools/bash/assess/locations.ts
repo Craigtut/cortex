@@ -41,7 +41,7 @@ const SYSTEM_ROOTS = [
   '/etc', '/usr', '/bin', '/sbin', '/lib', '/lib32', '/lib64', '/libx32', '/boot', '/efi',
   '/sys', '/proc', '/dev', '/var', '/run',
   // macOS
-  '/System', '/Library', '/private/etc', '/private/var', '/cores',
+  '/System', '/Library', '/cores',
 ];
 
 /** Inside a system root, but ordinary places to write. Longest match wins. */
@@ -53,9 +53,17 @@ const NOT_SYSTEM = [
 
 const TEMP_ROOTS = [
   '/tmp', '/var/tmp', '/dev/shm',
-  // macOS: `/tmp` and `/var` are links into `/private`, and per-user temp lives in `/var/folders`.
-  '/private/tmp', '/private/var/tmp', '/var/folders', '/private/var/folders',
+  '/var/folders', // macOS per-user temp
 ];
+
+/**
+ * On macOS `/etc`, `/var` and `/tmp` are links into `/private`, so a resolved
+ * path arrives as `/private/var/...`. Read it under its usual name, so every
+ * list above has one spelling.
+ */
+function canonical(target: string): string {
+  return target.replace(/^\/private(?=\/(?:etc|var|tmp)(?:\/|$))/, '');
+}
 
 const SINKS = new Set([
   '/dev/null', '/dev/zero', '/dev/full', '/dev/stdin', '/dev/stdout', '/dev/stderr', '/dev/tty',
@@ -77,7 +85,7 @@ function longestMatch(target: string, roots: readonly string[]): string | null {
 
 /** Classify an absolute, already-resolved path. */
 export function classifyLocation(target: string, context: LocationContext): WriteLocation {
-  const fold = (value: string) => (context.caseInsensitive ? value.toLowerCase() : value);
+  const fold = (value: string) => canonical(context.caseInsensitive ? value.toLowerCase() : value);
   const normalized = fold(path.normalize(target).replace(/(?<=.)\/+$/, ''));
   const roots = (list: readonly string[]) => list.map(fold);
 

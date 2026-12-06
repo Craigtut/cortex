@@ -140,7 +140,7 @@ On agent abort (the entire agentic loop is cancelled), all running bash processe
 | Command not found (exit 127) | Return stdout/stderr as normal. The exit code tells the model the command wasn't found. |
 | Permission denied (exit 126) | Return stdout/stderr as normal. The model can adjust (e.g., suggest `chmod` or try a different approach). |
 | Timeout exceeded | Kill the process tree. Return output accumulated so far plus: "Command timed out after {timeout}ms." |
-| Blocked by safety layer | Return error in `content` with the specific block reason (e.g., "This command would modify a critical system directory."). Do NOT execute the command. |
+| Blocked by safety layer | Return error in `content` with the specific block reason (e.g., "Blocked: sed would write to the system directory path '/etc/hosts'."). Do NOT execute the command. |
 | Blocked by permission gate | Return the permission gate's denial message. The consumer's `beforeToolCall` hook handled this. |
 | Spawn failure (ENOMEM, etc.) | Return error in `content`: "Failed to execute command: {error.message}" |
 
@@ -166,16 +166,37 @@ Before spawning any command, build the child process environment by inheriting `
 
 **Context marker:** `CORTEX_SHELL=exec` is set in the child environment so shell profiles can detect they are running inside the cortex bash tool.
 
-### Layer 2: Critical Path Protection
+### Layer 2: Command assessment (macOS and Linux)
 
-Unconditionally block commands whose target paths resolve to critical system directories.
+The command is parsed (tree-sitter-bash, `src/tools/bash/parse/`) and assessed (`src/tools/bash/assess/`). The assessment follows `cd`, simple variables, loops, wrappers such as `sudo` and `env`, links, and scripts handed to a shell (`bash -c '...'`, a heredoc on a shell's stdin). It reports two things.
 
-**macOS / Linux:**
-- `/`, `/usr`, `/etc`, `/boot`, `/sbin`, `/var`, `/System`
-- `~/Library` (macOS)
-- `/proc`, `/sys` (Linux)
+**A refusal.** Final in every mode, with no approval path:
 
-**Windows:**
+- Anything on the catastrophic floor (Layer 0).
+- A parsed write into a system directory: `/etc`, `/usr`, `/bin`, `/sbin`, `/lib*`, `/boot`, `/efi`, `/sys`, `/proc`, `/dev`, `/var`, `/run`, and on macOS `/System`, `/Library`, `/cores`. Carve-outs that are ordinary places to write: `/usr/local`, `/var/www`, `/var/opt`, `/var/local`, `/run/user`, the temp directories (`/tmp`, `/var/tmp`, `/dev/shm`, `/var/folders`), and devices that discard or echo output (`/dev/null`, `/dev/stderr`). A project checked out below a system directory (`/usr/src/app`) is still the project.
+
+A command that only reads or mentions a system directory is not refused: `cp /etc/hosts ./hosts.bak`, `du -sh /usr`, a heredoc whose text contains `/etc`.
+
+**Concerns.** Facts for whoever approves the command. They are not refusals.
+
+| Concern | Example | Who may approve |
+|---|---|---|
+| `write-outside-project` | `cp a.txt ../other/`, `echo x >> ~/.zshrc` | A person or a classifier |
+| `unresolved-write-target` | `echo x > "$OUT/file"` | A person or a classifier |
+| `link-outside-project` | `ln -s /etc/nginx conf` | A person or a classifier |
+| `elevated` | `sudo apt-get install nginx` | A person or a classifier |
+| `uncertain` | a syntax error, `curl ... \| sh`, `bash -c "$CMD"` | A person or a classifier |
+| `destructive-unresolved-target` | `rm -rf "$X/build/cache"` | A person or a classifier. A person only when the worst case is a protected directory (`rm -rf "$DIR"`, `rm -rf "$X"/*`) |
+| `deletes-project` | `rm -rf .`, `find . -delete`, `rm -rf ~/Documents` | A person only |
+
+No concerns means these checks found nothing. It does not mean the command is safe: a program can do anything once it runs, and containing that is the sandbox's job.
+
+**Who judges the concerns.** The consumer does, in `resolvePermission`: call `assessBashCommand(command, { cwd, projectRoots })`, decide who approves what it reports, and set `bash.concernsGated: true` in the loop config. The Bash tool then blocks only refusals. Without `concernsGated` nothing can judge a concern, so the tool refuses the ones that need a judge: every person-only concern, `write-outside-project`, `link-outside-project` and `destructive-unresolved-target`. The other concerns do not block on their own. `bash.projectRoots` names project roots beyond the working directory.
+
+### Layer 2 on Windows: Critical Path Protection
+
+Windows commands are PowerShell, which the parser does not read yet. Until it does, Windows keeps the older rule: block a command that names a critical system directory and is not classified as a read.
+
 - `C:\Windows`, `C:\Windows\System32`
 - `C:\Program Files`, `C:\Program Files (x86)`
 - `C:\ProgramData`
@@ -218,9 +239,9 @@ Classify commands by their impact to inform the permission gate.
 | `wc` | `--files0-from` |
 | `cut`, `uniq`, `head`, `tail`, `tr` | No specific denied flags; rely on core stdin-only restriction (reject positional file arguments and path-like tokens) |
 
-### Layer 4: Path Validation
+### Layer 4: Path Validation (Windows)
 
-For write/create commands, extract target file paths and validate:
+On macOS and Linux the command assessment (Layer 2) replaced this layer. On Windows, for write/create commands, extract target file paths and validate:
 - Target must not be a critical system path. Descendants are also blocked for non-broad critical roots such as `/etc`, `/boot`, `/sbin`, `/System`, `/proc`, and `/sys`.
 - Target must resolve inside the configured working directory, except for `/dev/null`.
 - Output redirection targets such as `>`, `>>`, `2>`, `&>`, and `>|` are treated as write targets.
