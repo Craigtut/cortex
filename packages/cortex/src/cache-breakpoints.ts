@@ -11,14 +11,8 @@
  * (along with extra OAuth identity system blocks) to stay within Anthropic's
  * 4-breakpoint limit.
  *
- * BP3 semantics differ by caller:
- * - Agentic loop: BP3 sits after the injected ephemeral/skill messages. Those
- *   are stable across ticks WITHIN a turn, so each tick reads the full prefix
- *   while new tick content (and churning background-task state) stays after
- *   the breakpoint.
- * - Direct completions: BP3 sits at the end of consumer-supplied history.
- *   Direct calls are one-shot, so the value is cross-call reuse of the
- *   slots+history prefix; per-call ephemeral content stays after BP3.
+ * BP3 ends at the last old history message. Per-request injections follow
+ * it, so a refreshed environment can still reuse the cached history.
  *
  * Shared by the agentic loop (transformContext + onPayload hooks in
  * agent-loop.ts) and the direct completion endpoints (directComplete,
@@ -284,8 +278,14 @@ export function addCacheControlToMessage(
 ): void {
   const content = message['content'];
   if (Array.isArray(content) && content.length > 0) {
-    const lastBlock = content[content.length - 1] as Record<string, unknown>;
-    lastBlock['cache_control'] = cacheControl;
+    // A history boundary can now land on an assistant's signed thinking.
+    // Anthropic accepts a breakpoint on the preceding cacheable block.
+    for (let i = content.length - 1; i >= 0; i--) {
+      const block = content[i] as Record<string, unknown>;
+      if (block['type'] === 'thinking' || block['type'] === 'redacted_thinking') continue;
+      block['cache_control'] = cacheControl;
+      break;
+    }
   } else if (typeof content === 'string') {
     message['content'] = [{
       type: 'text',

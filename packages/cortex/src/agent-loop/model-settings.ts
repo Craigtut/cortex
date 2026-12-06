@@ -45,6 +45,7 @@ export class ModelSettings {
   // Resolved by the consumer (resolveCacheRetention); null means pi-ai uses
   // its own default. Updated on interval changes (sleep/wake transitions).
   private retention: CacheRetention | null = null;
+  private turnRetention: CacheRetention | null = null;
   // Stable cache/session key forwarded as prompt_cache_key; null lets the
   // provider generate one per request.
   private session: string | null;
@@ -88,6 +89,15 @@ export class ModelSettings {
 
   get cacheRetention(): CacheRetention | null {
     return this.retention;
+  }
+
+  get requestCacheRetention(): CacheRetention | null {
+    return this.turnRetention ?? this.retention;
+  }
+
+  setTurnCacheRetention(value: CacheRetention | null): void {
+    this.turnRetention = value;
+    this.syncCacheInfo();
   }
 
   get sessionId(): string | null {
@@ -194,12 +204,12 @@ export class ModelSettings {
   /**
    * L1 microcompaction gates trimming on whether the prompt cache has gone
    * cold, which depends on the provider and the retention in force
-   * ('none' until the consumer sets one).
+   * (pi's default tier until the consumer sets one).
    */
   private syncCacheInfo(): void {
     this.ports.compaction()?.setCacheInfo(
       this.primaryModel.provider,
-      this.retention ?? 'none',
+      this.requestCacheRetention ?? (process.env['PI_CACHE_RETENTION'] === 'long' ? 'long' : 'short'),
       this.primaryModel.capabilities?.promptCaching,
       this.primaryModel.capabilities?.promptCacheLifetimes,
     );

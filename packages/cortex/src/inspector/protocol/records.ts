@@ -100,7 +100,7 @@ export interface ManifestSegment {
 export interface ManifestBreakpoints {
   /** End of the fixed prefix (system head and slots): the BP2 region. */
   slotEnd: number;
-  /** End of the stable prefix (old history plus stable injections): the BP3 region. */
+  /** End of the stable prefix (old history, before view injections): the BP3 region. */
   boundary: number;
   /** Stamped API message indices, when the provider takes explicit breakpoints. */
   api?: { bp2: number; bp3: number };

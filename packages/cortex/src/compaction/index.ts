@@ -593,8 +593,9 @@ export class CompactionManager {
     // will actually send.
     const postObsTotal = this.estimateCurrentContextTokens(context);
     const slotTokens = Math.max(0, postObsTotal - this.estimateHistoryTokens(history));
+    const cacheCold = this.shouldTrimHistory(postObsTotal);
     const trimmedHistory = await this.microcompaction.apply(
-      history, this._contextWindow, postObsTotal, { cacheCold: this.shouldTrimHistory(postObsTotal) },
+      history, this._contextWindow, postObsTotal, { cacheCold, ...(isStale ? { isStale } : {}) },
     );
     if (trimmedHistory !== history) {
       const trimmed: CompactionPassReport['trimmed'] = [];
@@ -604,7 +605,7 @@ export class CompactionManager {
         if (!before || !after || before === after) continue;
         trimmed.push({ message: after, action: action.kind, savedTokens: historyTokens([before]) - historyTokens([after]) });
       }
-      this.passReport = { trimmed, cacheCold: true };
+      this.passReport = { trimmed, cacheCold };
       context = setHistory(context, trimmedHistory);
       history = trimmedHistory;
     }

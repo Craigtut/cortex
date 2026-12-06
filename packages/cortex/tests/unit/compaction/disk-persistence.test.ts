@@ -79,7 +79,7 @@ describe('MicrocompactionEngine disk persistence', () => {
     const persistResult = vi.fn().mockResolvedValue('/tmp/compaction/result-0.txt');
     const engine = createEngine(persistResult);
 
-    const toolContent = 'WebFetch result content that is substantial enough to test persistence behavior';
+    const toolContent = 'WebFetch result content that is substantial enough to test persistence behavior'.repeat(32);
     const history = buildHistoryWithOldToolResult(toolContent, 'WebFetch', PUSH_TO_PLACEHOLDER);
 
     const contextWindow = 200_000;
@@ -123,7 +123,7 @@ describe('MicrocompactionEngine disk persistence', () => {
     const persistResult = vi.fn().mockResolvedValue('/tmp/compaction/result-0.txt');
     const engine = createEngine(persistResult);
 
-    const toolContent = 'Read file content that can be re-read from disk';
+    const toolContent = 'Read file content that can be re-read from disk'.repeat(32);
     const history = buildHistoryWithOldToolResult(toolContent, 'Read', PUSH_TO_PLACEHOLDER);
 
     const result = await engine.apply(history, 200_000, 130_000, { cacheCold: true });
@@ -142,7 +142,7 @@ describe('MicrocompactionEngine disk persistence', () => {
     const persistResult = vi.fn().mockResolvedValue('/tmp/compaction/result-0.txt');
     const engine = createEngine(persistResult);
 
-    const toolContent = 'SubAgent output - re-runnable';
+    const toolContent = 'SubAgent output - re-runnable'.repeat(32);
     const history = buildHistoryWithOldToolResult(toolContent, 'SubAgent', PUSH_TO_PLACEHOLDER);
 
     const result = await engine.apply(history, 200_000, 130_000, { cacheCold: true });
@@ -158,7 +158,7 @@ describe('MicrocompactionEngine disk persistence', () => {
   it('uses standard placeholder when no persist callback is configured', async () => {
     const engine = createEngine(); // no persistResult
 
-    const toolContent = 'WebFetch result with no persistence configured on this engine';
+    const toolContent = 'WebFetch result with no persistence configured on this engine'.repeat(32);
     // No persister: extendedHotZone = 16k * 1.5 = 24k. Push beyond 24k + 80k = 104k.
     const history = buildHistoryWithOldToolResult(toolContent, 'WebFetch', 130_000);
 
@@ -186,8 +186,8 @@ describe('MicrocompactionEngine disk persistence', () => {
     });
     const engine = createEngine(persistResult);
 
-    const partA = 'WebFetch A content unique to first parallel call';
-    const partB = 'Bash B content totally different from A';
+    const partA = 'WebFetch A content unique to first parallel call'.repeat(32);
+    const partB = 'Bash B content totally different from A'.repeat(32);
     const multiPart = restoredMessage({
       role: 'user',
       content: [
@@ -236,7 +236,7 @@ describe('MicrocompactionEngine disk persistence', () => {
     const persistResult = vi.fn().mockRejectedValue(new Error('disk full'));
     const engine = createEngine(persistResult);
 
-    const toolContent = 'WebFetch result that fails to persist to disk due to error';
+    const toolContent = 'WebFetch result that fails to persist to disk due to error'.repeat(32);
     const history = buildHistoryWithOldToolResult(toolContent, 'WebFetch', PUSH_TO_PLACEHOLDER);
 
     const result = await engine.apply(history, 200_000, 130_000, { cacheCold: true });

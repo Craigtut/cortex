@@ -393,6 +393,7 @@ export function assembleLoop(params: {
     assertNotShuttingDown: () => lifecycle.assertNotShuttingDown(),
     emitError: (error, wasAborted) => host.emitError(error, wasAborted),
     cacheRetention: () => models.cacheRetention,
+    setTurnCacheRetention: (value) => models.setTurnCacheRetention(value),
     model: () => models.primary,
     queues,
     toolRuntime: tools.runtime,

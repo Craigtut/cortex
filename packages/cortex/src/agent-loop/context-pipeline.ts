@@ -145,8 +145,7 @@ export interface ContextPipelinePorts {
   compaction(): CompactionManager;
   /**
    * View injections for the next call: `stable` content (ephemeral context,
-   * loaded skills) holds within a turn and may sit inside the cached
-   * prefix; `volatile` content (background task state) churns every tick.
+   * loaded skills) usually holds within a turn. Background task state can change every tick.
    */
   injections(): { stable: string[]; volatile: string[]; stableLabels?: string[]; volatileLabels?: string[] };
   /** Where old history ends and the current tick's messages begin. */
@@ -177,8 +176,6 @@ export class ContextPipeline {
   // Computed in the hook, read by pi's onPayload: the API message indices
   // for the BP2 and BP3 cache_control breakpoints.
   private breakpointIndices: CacheBreakpointIndices | null = null;
-  /** The last view's injections, for the inspector's manifest. */
-  private lastInjections: InjectionLayout | null = null;
   /** The manifest of the request the last transform pass built (inspector only). */
   private pendingManifest: ManifestDraft | null = null;
 
@@ -245,7 +242,7 @@ export class ContextPipeline {
     // stays last, and history before it stays cache-readable (pi-ai puts
     // BP4 on the last user message).
     const boundary = this.ports.boundary();
-    const view = this.injectedSnapshot(context, boundary);
+    let view = this.injectedSnapshot(context, boundary);
     let result = view.context;
 
     // Step 2: Compaction. Source-history rewrites land in pi's loop
@@ -297,7 +294,8 @@ export class ContextPipeline {
         // re-derive, so the injections and the current slot come with it.
         rebuildView: () => {
           this.writeObservationSlot(sourceMessages);
-          return this.injectedSnapshot(context, this.ports.boundary());
+          view = this.injectedSnapshot(context, this.ports.boundary());
+          return view;
         },
       },
     );
@@ -305,10 +303,10 @@ export class ContextPipeline {
 
     this.writeObservationSlot(result.messages);
 
-    // Step 3: BP3 covers old history plus the stable injections; volatile
-    // injections sit after it, outside the cached prefix.
-    const stableInjectionCount = this.ports.injections().stable.length;
-    const stableBoundary = this.ports.boundary() + stableInjectionCount;
+    // Locate the first injection in the final view: a failsafe cut can move it.
+    // BP3 belongs to history so a refreshed environment can reuse that prefix.
+    const firstInjection = view.layout.messages[0];
+    const stableBoundary = firstInjection ? result.messages.indexOf(firstInjection) : this.ports.boundary();
     this.breakpointIndices = computeCacheBreakpointIndices(result.messages, {
       slotEnd: historyStart,
       boundary: stableBoundary,
@@ -320,7 +318,7 @@ export class ContextPipeline {
         messages: result.messages,
         historyStart,
         slotNames: this.ports.slots.slots,
-        injections: this.lastInjections,
+        injections: view.layout,
         breakpoints: {
           slotEnd: historyStart,
           boundary: stableBoundary,
@@ -372,10 +370,8 @@ export class ContextPipeline {
   private injectedSnapshot(
     context: AgentContext,
     boundary: number,
-  ): { context: AgentContext; injections: ReadonlySet<AgentMessage> } {
+  ): { context: AgentContext; injections: ReadonlySet<AgentMessage>; layout: InjectionLayout } {
     let result = context;
-    // Ordered by stability so BP3 can sit after the stable ones. Volatile
-    // content is still built here so estimation and compaction see it.
     const { stable, volatile, stableLabels, volatileLabels } = this.ports.injections();
     const headline = this.headline.build();
     const injections: AgentMessage[] = [...stable, ...volatile, ...(headline ? [headline] : [])]
@@ -396,7 +392,7 @@ export class ContextPipeline {
     const messages = result.messages.map((message) =>
       isSystemMessage(message) ? message : withPlaceholderContent(message));
     const injected = messages.slice(insertIdx, insertIdx + injections.length);
-    this.lastInjections = {
+    const layout: InjectionLayout = {
       messages: injected,
       stableLabels: stable.map((_, i) => stableLabels?.[i] ?? 'injection'),
       volatileLabels: volatile.map((_, i) => volatileLabels?.[i] ?? 'injection'),
@@ -405,6 +401,7 @@ export class ContextPipeline {
     return {
       context: { ...result, messages },
       injections: new Set(injected),
+      layout,
     };
   }
 

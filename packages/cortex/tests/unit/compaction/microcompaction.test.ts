@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import {
   MicrocompactionEngine,
   capToolResult,
@@ -595,7 +595,7 @@ describe('MicrocompactionEngine', () => {
       expect(trimmed).toContain('tokens trimmed');
     });
 
-    it('exposes the actions it applied, and none after an apply that changed nothing', async () => {
+    it('reports the same trim when the cache warms up', async () => {
       const history: AgentMessage[] = [
         makeToolCall('Read'),
         makeToolResult(makeContentOfTokens(20_000), 'Read'),
@@ -605,7 +605,45 @@ describe('MicrocompactionEngine', () => {
       await engine.apply(history, 200_000, 100_000, { cacheCold: true });
       expect([...engine.lastAppliedActions.keys()]).toEqual([1]);
       await engine.apply(history, 200_000, 100_000, { cacheCold: false });
-      expect(engine.lastAppliedActions.size).toBe(0);
+      expect([...engine.lastAppliedActions.keys()]).toEqual([1]);
+    });
+
+    it('reuses the exact persisted view after appends, including below the trim floor', async () => {
+      const persistResult = vi.fn(async () => '/tmp/result.txt');
+      const engine = new MicrocompactionEngine({ persistResult });
+      const source = makeToolResult(makeContentOfTokens(20_000), 'Bash');
+      const history = [source, makeAssistantMsg(makeContentOfTokens(30_000))];
+      const [trimmed] = await engine.apply(history, 200_000, 100_000);
+      expect(trimmed).not.toBe(source);
+      for (const cacheCold of [false, true]) {
+        history.push(makeAssistantMsg(makeContentOfTokens(10_000)));
+        const [reused] = await engine.apply(history, 200_000, cacheCold ? 140_000 : 20_000, { cacheCold });
+        expect(reused).toBe(trimmed);
+      }
+      expect(persistResult).toHaveBeenCalledOnce();
+      expect(extractTextContent(source)).not.toContain('persisted');
+      engine.resetCache();
+      expect(await engine.apply(history, 200_000, 20_000, { cacheCold: false })).toBe(history);
+    });
+
+    it('discards a persistence result from an abandoned idle pass', async () => {
+      let finish!: (path: string) => void;
+      const engine = new MicrocompactionEngine({ persistResult: () => new Promise(resolve => { finish = resolve; }) });
+      const history = [makeToolResult(makeContentOfTokens(20_000), 'Bash'), makeAssistantMsg(makeContentOfTokens(30_000))];
+      let stale = false;
+      const idle = engine.apply(history, 200_000, 100_000, { cacheCold: true, isStale: () => stale });
+      stale = true;
+      finish('/tmp/abandoned');
+      expect(await idle).toBe(history);
+      expect(await engine.apply(history, 200_000, 100_000, { cacheCold: false })).toBe(history);
+    });
+
+    it('leaves a short result in place when bookending would only add a persistence header', async () => {
+      const persistResult = vi.fn(async () => '/tmp/result.txt');
+      const engine = new MicrocompactionEngine({ persistResult });
+      const history = [makeToolResult('done', 'Bash'), makeAssistantMsg(makeContentOfTokens(30_000))];
+      expect(await engine.apply(history, 200_000, 100_000)).toBe(history);
+      expect(persistResult).not.toHaveBeenCalled();
     });
 
     it('defaults cacheCold to true when no options provided', async () => {
@@ -765,7 +803,7 @@ describe('MicrocompactionEngine', () => {
       // (16k * 1.0 = 16k since persister is configured).
       const history: AgentMessage[] = [
         makeToolCall('Bash'),
-        makeToolResult('bash output', 'Bash'),
+        makeToolResult('bash output'.repeat(100), 'Bash'),
         makeAssistantMsg(makeContentOfTokens(120_000)),
         makeAssistantMsg('recent'),
       ];

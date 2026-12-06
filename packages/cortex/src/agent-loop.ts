@@ -309,7 +309,7 @@ export class AgentLoop implements
       asks: parts.asks,
       recordPermission: (decision) => parts.inspection.emit('permission.decision', decision),
       streamOptions: () => ({
-        retention: parts.runner.activeCacheRetention ?? parts.models.cacheRetention ?? null,
+        retention: parts.models.requestCacheRetention,
         sessionId: parts.models.sessionId ?? null,
       }),
       syncActiveLoopTools: (ctx) => parts.tools.syncActiveLoopTools(ctx),
@@ -694,7 +694,8 @@ export class AgentLoop implements
     if (seedContext) {
       childAgent.getContextManager().setSlot(CHILD_SEED_CONTEXT_SLOT, seedContext);
     }
-    childAgent.setCacheRetention(this.getCacheRetention() ?? 'none');
+    const retention = models.requestCacheRetention;
+    if (retention !== null) childAgent.setCacheRetention(retention);
     return childAgent;
   }
 

@@ -425,6 +425,9 @@ function toolResultPartText(message: AgentMessage, part: LoosePart): string | un
 export class MicrocompactionEngine {
   private readonly config: MicrocompactionConfig;
   private cachedState: TrimState | null = null;
+  // The transcript stays verbatim. A source message owns one rendered trim
+  // across appends and warm calls, including its original persistence path.
+  private rendered = new WeakMap<AgentMessage, { action: TrimAction; view: AgentMessage }>();
   /** The history the cached state was computed for, message by message. */
   private cachedFor: readonly AgentMessage[] = [];
   /** The actions the last apply() applied, by history index (none when it returned history as is). */
@@ -591,8 +594,7 @@ export class MicrocompactionEngine {
    * Called inside transformContext. Returns a new array; never modifies the input.
    *
    * Cache-aware gating:
-   *   - When `cacheCold` is false (cache warm), L1 is dormant and history
-   *     is returned untouched. This preserves cache hits during active use.
+   *   - When `cacheCold` is false (cache warm), only existing trims are replayed. This preserves cache hits during active use.
    *   - When `cacheCold` is true, L1 may run if utilization is at or above
    *     `trimFloorRatio` (default 25%).
    *
@@ -623,24 +625,41 @@ export class MicrocompactionEngine {
     history: AgentMessage[],
     contextWindow: number,
     currentTokens: number,
-    options: { cacheCold: boolean } = { cacheCold: true },
+    options: { cacheCold: boolean; isStale?: () => boolean } = { cacheCold: true },
   ): Promise<AgentMessage[]> {
     this.lastApplied = new Map();
     if (contextWindow <= 0 || history.length === 0) {
       return history;
     }
 
-    // Gate 1: Cache awareness. When the cache is warm, L1 is dormant.
-    if (!options.cacheCold) {
-      return history;
-    }
-
-    // Gate 2: Trim floor. Below this utilization, no trimming even if cold.
     const usageRatio = currentTokens / contextWindow;
-    if (usageRatio < this.config.trimFloorRatio) {
-      return history;
+    const plan = options.cacheCold && usageRatio >= this.config.trimFloorRatio
+      ? this.planTrims(history, contextWindow, usageRatio)
+      : null;
+    const rendered = this.rendered;
+    const applied = new Map<number, TrimAction>();
+    let result = history;
+    for (const [index, source] of history.entries()) {
+      let trim = rendered.get(source);
+      const action = plan?.actions.get(index);
+      if (!trim && action) {
+        const view = await this.maybePersistBeforeTrim(source, action, index);
+        // An abandoned idle pass can settle after the next request was sent.
+        if (options.isStale?.()) return history;
+        if (messageTokens(view) >= messageTokens(source)) continue;
+        trim = { action, view };
+        rendered.set(source, trim);
+      }
+      if (!trim) continue;
+      if (result === history) result = [...history];
+      result[index] = trim.view;
+      applied.set(index, trim.action);
     }
+    this.lastApplied = applied;
+    return result;
+  }
 
+  private planTrims(history: AgentMessage[], contextWindow: number, usageRatio: number): TrimState {
     const utilizationBand = Math.floor(usageRatio * 10);
 
     // Replay cached state when nothing meaningful has changed, and only onto
@@ -652,28 +671,10 @@ export class MicrocompactionEngine {
       && cached.utilizationBand === utilizationBand
       && [...cached.actions.keys()].every((i) => history[i] === this.cachedFor[i]);
 
-    if (!canReplay) {
-      this.cachedState = computeTrimState(history, contextWindow, usageRatio, this.config);
-      this.cachedFor = [...history];
-    }
-
-    if (!this.cachedState || this.cachedState.actions.size === 0) {
-      return history;
-    }
-
-    this.lastApplied = this.cachedState.actions;
-    const result: AgentMessage[] = [];
-    for (let i = 0; i < history.length; i++) {
-      const action = this.cachedState.actions.get(i);
-      if (action) {
-        const persisted = await this.maybePersistBeforeTrim(history[i]!, action, i);
-        result.push(persisted);
-      } else {
-        result.push(history[i]!);
-      }
-    }
-
-    return result;
+    if (canReplay) return cached;
+    this.cachedState = computeTrimState(history, contextWindow, usageRatio, this.config);
+    this.cachedFor = [...history];
+    return this.cachedState;
   }
 
   /**
@@ -714,7 +715,7 @@ export class MicrocompactionEngine {
     const messageToolName = stringField(message, 'toolName') ?? null;
     const newParts = await Promise.all(parts.map(async part => {
       const partText = toolResultPartText(message, part);
-      if (partText === undefined) {
+      if (partText === undefined || (action.kind === 'bookend' && partText.length <= action.headChars + action.tailChars)) {
         return part;
       }
 
@@ -727,6 +728,7 @@ export class MicrocompactionEngine {
         return { ...part, text: getTrimmedText(partText, action) };
       }
 
+      if (getTrimmedText(partText, action).length >= partText.length) return part;
       let path: string;
       try {
         path = await this.config.persistResult!(partText, {
@@ -757,6 +759,7 @@ export class MicrocompactionEngine {
    */
   resetCache(): void {
     this.cachedState = null;
+    this.rendered = new WeakMap();
     this.cachedFor = [];
   }
 

@@ -46,6 +46,7 @@ export interface TurnRunnerPorts {
   assertNotShuttingDown(): void;
   emitError(error: Error, wasAborted?: boolean): void;
   cacheRetention(): CacheRetention | null;
+  setTurnCacheRetention(value: CacheRetention | null): void;
   model(): CortexModel;
   queues: Pick<DeliveryQueues, 'takeSilent' | 'takeDeliverableWake' | 'settleSplicedBatch'>;
   toolRuntime: Pick<CortexToolRuntime, 'resetForLoop'>;
@@ -80,7 +81,6 @@ export class TurnRunner {
   private lastEndedAt: number | null = null;
   // Cause tags of the run in flight (see DeliverOptions.causeTag).
   private activeTags: readonly unknown[] = [];
-  private activeRetention: CacheRetention | null = null;
   // Messages before the current prompt: stable, cacheable history versus
   // new tick content. Compaction moves it mid-run.
   private boundaryIndex = 0;
@@ -111,10 +111,6 @@ export class TurnRunner {
 
   get activeCauseTags(): readonly unknown[] {
     return this.activeTags;
-  }
-
-  get activeCacheRetention(): CacheRetention | null {
-    return this.activeRetention;
   }
 
   get boundary(): number {
@@ -189,9 +185,6 @@ export class TurnRunner {
       }
     }
 
-    const effectiveRetention = options?.cacheRetention ?? this.ports.cacheRetention();
-    this.activeRetention = effectiveRetention ?? null;
-
     // Silent and parked wake deliveries ride ahead of the prompt in one
     // batch. Taken after the abort check (a pre-start cancel leaves them
     // queued) and synchronously with the run start, so a later sweep finds
@@ -247,6 +240,7 @@ export class TurnRunner {
     let runError: Error | undefined;
     const runId = this.runCount;
     try {
+      this.ports.setTurnCacheRetention(options?.cacheRetention ?? this.ports.cacheRetention());
       this.activeTags = runCauseTags;
       this.runStarted.emit({ runId, causeTags: runCauseTags });
       const result = await this.runWithRetry(
@@ -270,7 +264,7 @@ export class TurnRunner {
       throw error;
     } finally {
       this.runEnded.emit({ runId, status: promptStatus, ...(runError ? { error: runError } : {}) });
-      this.activeRetention = null;
+      this.ports.setTurnCacheRetention(null);
       this.prompting = false;
       this.liveRun = null;
       this.lastEndedAt = Date.now();

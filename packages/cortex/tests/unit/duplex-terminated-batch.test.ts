@@ -377,7 +377,7 @@ describe('terminated batch: microcompaction of a control-tool result', () => {
     const history: AgentMessage[] = [
       makeUserMsg('scan the repo'),
       makeToolCallMsg([{ id: 'c1', name: 'spawn_task', arguments: { instructions: 'scan' } }], 'On it.'),
-      makeToolResultMsg('c1', 'spawn_task', 'Started task-1.'),
+      makeToolResultMsg('c1', 'spawn_task', 'Started task-1. ' + 'receipt details '.repeat(100)),
       ...filler(30),
     ];
     const before = roles(history);

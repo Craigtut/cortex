@@ -21,11 +21,11 @@ In a managed `AgentLoop`, the effective message array has five regions. The Cont
 │  User messages, assistant responses,            │
 │  tool_use/tool_result pairs, and later          │
 │  system messages (tool and prompt updates)      │
-├─────────────────────────────────────────────────┤
+├ ─ ─ ─ ─ ─ ─ PREFIX CACHE BOUNDARY ─ ─ ─ ─ ─ ─ ┤
 │  EPHEMERAL CONTEXT (injected in transformContext)│  Owned by ContextManager + Cortex
 │  Consumer ephemeral, loaded skill instructions  │  Rebuilt every LLM call, stable
 │                                                 │  across ticks within a turn
-├ ─ ─ ─ ─ ─ ─ PREFIX CACHE BOUNDARY ─ ─ ─ ─ ─ ─ ┤
+├─────────────────────────────────────────────────┤
 │  BACKGROUND TASK STATE (injected)               │  Churns every tick (durations,
 │                                                 │  live output); never cached
 ├─────────────────────────────────────────────────┤
@@ -50,7 +50,7 @@ The layout is ordered so stable content is at the top and volatile content is at
 
 When a slot in the middle changes, the prefix before it survives in cache; everything from the change point onward is billed at full input price. Conversation history that has not changed also benefits from caching since it sits between the stable slots and the volatile tail.
 
-Consumer ephemeral content and loaded skill instructions sit just above the cache boundary: they are rebuilt every LLM call but hold constant across the ticks of a single turn, so within a turn they cache alongside old history. Background task state (durations, live output) churns every tick, so it is injected after the boundary and never enters the cached prefix, together with current-loop content and the prompt.
+The history breakpoint precedes consumer ephemeral content, loaded skills, background task state, and the current prompt. Refreshing an injection leaves the history prefix reusable. Within a turn, the last-user breakpoint can also cover unchanged injections and tool exchanges.
 
 ### Anthropic Cache Breakpoints
 
@@ -62,7 +62,7 @@ For a managed `AgentLoop` using Anthropic, pi-ai first places cache controls on 
 
 1. System prompt (the head, which pi-ai lifts into the request's `system` field).
 2. End of the slot region.
-3. End of the stable prefix: old conversation history plus the injected ephemeral and skill messages, before background task state and current-tick content.
+3. End of old conversation history, before the first view injection.
 4. Last user message, usually the current prompt.
 
 Cortex strips the tool-definition breakpoint because the system breakpoint already covers tools in Anthropic's prefix order, and Anthropic allows only four breakpoints. Keeping the slot and history breakpoints is more valuable for long-running agents.
@@ -219,7 +219,7 @@ Ephemeral context is per-call content that the LLM should see but that should NO
 
 ### What Goes in Ephemeral Context
 
-There are three sources of ephemeral content, injected as separate user-role messages at the boundary position. Injection order follows stability: consumer ephemeral first, then loaded skill instructions, then background task state, then the consumer-fed headline block last, so the churning blocks stay outside the BP3 cache breakpoint.
+There are three sources of ephemeral content, injected as separate user-role messages at the boundary position. Injection order follows stability: consumer ephemeral first, then loaded skill instructions, then background task state, then the consumer-fed headline block last, all after the history breakpoint (BP3).
 
 **1. Consumer ephemeral content** (via `setEphemeral()`): Anything the consumer wants the LLM to see per-call. Examples: environment info (cwd, git branch, model), runtime state, active contact context, emotional state, retrieved memories.
 

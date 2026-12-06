@@ -266,17 +266,17 @@ describe('computeCacheBreakpointIndices', () => {
       messages.push({ role: 'toolResult', toolCallId: `t${i}a`, content: [{ type: 'text', text: 'a' }] });
       messages.push({ role: 'toolResult', toolCallId: `t${i}b`, content: [{ type: 'text', text: 'b' }] });
     }
-    // prePromptMessageCount = 9 + 20 = 29; ephemeral injected => boundary 30
+    // The history boundary precedes the injected environment.
     messages.push({ role: 'user', content: '<ephemeral>tick context</ephemeral>' });
     messages.push({ role: 'user', content: 'New tick prompt' });
 
-    const result = computeCacheBreakpointIndices(messages, { slotEnd: slotCount, boundary: 30 });
+    const result = computeCacheBreakpointIndices(messages, { slotEnd: slotCount, boundary: 29 });
 
     // Slots: API 0..8 => BP2 = 8
     expect(result.bp2ApiIndex).toBe(8);
     // Each history turn is 3 API messages (toolResults merge): 9 slots + 15 = API 9..23,
-    // ephemeral = 24 => BP3 = 24
-    expect(result.bp3ApiIndex).toBe(24);
+    // BP3 lands on the merged tool result before the environment.
+    expect(result.bp3ApiIndex).toBe(23);
   });
 });
 
@@ -295,6 +295,16 @@ describe('addCacheControlToMessage', () => {
     const content = message['content'] as Array<Record<string, unknown>>;
     expect(content[0]!['cache_control']).toBeUndefined();
     expect(content[1]!['cache_control']).toEqual({ type: 'ephemeral' });
+  });
+
+  it('leaves signed thinking blocks untouched at the end of history', () => {
+    const text = { type: 'text', text: 'answer' };
+    const thinking = { type: 'redacted_thinking', data: 'signed' };
+    addCacheControlToMessage({ role: 'assistant', content: [text, thinking] }, { type: 'ephemeral' });
+    expect(text).toHaveProperty('cache_control');
+    expect(thinking).not.toHaveProperty('cache_control');
+    addCacheControlToMessage({ role: 'assistant', content: [thinking] }, { type: 'ephemeral' });
+    expect(thinking).not.toHaveProperty('cache_control');
   });
 
   it('adds cache_control with TTL', () => {

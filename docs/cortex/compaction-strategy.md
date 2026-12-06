@@ -62,9 +62,9 @@ Large tool results are truncated at insertion time before entering conversation 
 
 #### Tier 2: cache-aware token-offset trimming (in `transformContext`)
 
-L1's reactive trimming is gated on two checks before any work happens:
+L1's reactive trimming is gated on two checks before shortening a new result:
 
-1. **Cache check**: Is the prompt cache still warm? If the time since the last LLM call is less than the active provider's cache TTL, L1 is **dormant** and history is returned untouched. This preserves cache hits during active use, which is where the biggest cost savings live. A provider that caches the prompt prefix automatically, with no stated lifetime (Ollama, for example), has no TTL to read: there L1 preserves the prefix until utilization reaches `prefixTrimRatio` (default 70%) and trims from there.
+1. **Cache check**: Is the prompt cache still warm? If the time since the last LLM call is less than the active provider's cache TTL, L1 reuses previously shortened results and leaves new results at their original size. This preserves cache hits during active use, which is where the biggest cost savings live. A provider that caches the prompt prefix automatically, with no stated lifetime (Ollama, for example), has no TTL to read: there L1 preserves the prefix until utilization reaches `prefixTrimRatio` (default 70%) and trims from there.
 2. **Trim floor check**: Is context utilization at least `trimFloorRatio` (default 25%)? Below this, trimming offers little benefit even when the cache is cold.
 
 When both gates pass, L1 walks history from the most recent message backwards, accumulating token offsets. Each tool result lands in one of three zones based on its distance from the end:
@@ -159,16 +159,16 @@ Cortex resolves the active cache TTL for the current `CacheRetention` setting fr
 | OpenAI | 10 minutes | 24 hours |
 | Google / Mistral / Azure | no caching (L1 runs freely) | no caching |
 
-The consumer's `CacheRetention` setting is set via `setCacheRetention()` on `AgentLoop` for the default retention level. For per-call overrides, `prompt()`, `directComplete()`, and `structuredComplete()` all accept `{ cacheRetention }` in their options parameter. This lets consumers use different retention levels for different call types (e.g., short retention for cheap thought-generation calls, long retention for expensive multi-turn agentic loops). AgentLoop automatically wires the effective retention (and the active provider) into `CompactionManager.setCacheInfo()`. The CompactionManager records `lastLlmCallTimestamp` automatically inside `updateCurrentContextTokenCount()`, so cache-coldness is computed without any consumer-side bookkeeping.
+An unset retention uses pi’s default tier (short unless `PI_CACHE_RETENTION=long`). Children inherit the active override when one exists. The consumer's `CacheRetention` setting is set via `setCacheRetention()` on `AgentLoop` for the default retention level. For per-call overrides, `prompt()`, `directComplete()`, and `structuredComplete()` all accept `{ cacheRetention }` in their options parameter. This lets consumers use different retention levels for different call types (e.g., short retention for cheap thought-generation calls, long retention for expensive multi-turn agentic loops). AgentLoop automatically wires the effective retention (and the active provider) into `CompactionManager.setCacheInfo()`. The CompactionManager records `lastLlmCallTimestamp` automatically inside `updateCurrentContextTokenCount()`, so cache-coldness is computed without any consumer-side bookkeeping.
 
 **Result**:
-- During rapid tool calls (cache warm): L1 stays dormant. Tool results stay full. Cache hit rates maximized.
+- During rapid tool calls with a warm cache, each tool result retains its last rendered form.
 - During idle periods: L1 fires once when the cache has naturally expired, reducing the size of the prompt that gets cached on the next call.
 - All subsequent calls within the cache TTL hit the trimmed (smaller) cached content.
 
 #### Trim state caching
 
-L1 caches trim decisions across consecutive calls when `(historyLength, utilizationBand)` is unchanged. When either changes, the engine recomputes. This is mostly redundant with the cache-aware gate (L1 only runs when the cache is cold, and immediately after running the cache will be warm again until the next TTL expiry), but the cache is cheap to keep as a safety net.
+Once a replacement saves tokens, L1 keeps that rendered message, including any persistence path, for the lifetime of the source message in the loop. Appending history, warming the cache, or falling below the trim floor reuses the same bytes. The source transcript stays verbatim.
 
 #### Persistence model
 

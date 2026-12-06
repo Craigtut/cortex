@@ -261,6 +261,52 @@ describe('per-spawn child config overrides', () => {
       });
   }
 
+  it.each([null, 'none', 'short', 'long'] as const)('inherits the parent retention override %s', async retention => {
+    const agent = createTestAgentLoop();
+    if (retention !== null) agent.setCacheRetention(retention);
+    const spy = spyOnManagedCreate();
+    try {
+      const child = await (agent as unknown as CreateChildInternals).createChildAgent({
+        taskId: 'retention', instructions: 'read context',
+      }) as AgentLoop;
+      if (retention === null) expect(child.setCacheRetention).not.toHaveBeenCalled();
+      else expect(child.setCacheRetention).toHaveBeenCalledWith(retention);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it.each([['short', 300_000], ['long', 3_600_000]] as const)(
+    'uses the provider default %s lifetime for compaction when no override was set', (tier, ttl) => {
+      vi.stubEnv('PI_CACHE_RETENTION', tier);
+      try {
+        const agent = createTestAgentLoop();
+        const manager = agent.getCompactionManager();
+        manager.updateCurrentContextTokenCount(100_000);
+        expect(agent.getCacheRetention()).toBeNull();
+        expect(manager.providerCacheTtlMs).toBe(ttl);
+        expect(manager.shouldTrimHistory(100_000)).toBe(false);
+        agent.setCacheRetention('none');
+        expect(manager.shouldTrimHistory(100_000)).toBe(true);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    },
+  );
+
+  it('uses a prompt retention override for compaction and restores the loop setting afterwards', async () => {
+    const agent = createTestAgentLoop();
+    agent.setCacheRetention('long');
+    const manager = agent.getCompactionManager();
+    const pi = (agent as unknown as { agent: PiAgent }).agent;
+    vi.spyOn(pi, 'prompt').mockImplementation(async () => {
+      expect(manager.providerCacheTtlMs).toBe(0);
+    });
+    await agent.prompt('uncached turn', { cacheRetention: 'none' });
+    expect(pi.prompt).toHaveBeenCalledOnce();
+    expect(manager.providerCacheTtlMs).toBe(3_600_000);
+  });
+
   it('applies model, thinkingLevel, and compaction overrides to the child config', async () => {
     const agent = createTestAgentLoop();
     const override = makeModel({

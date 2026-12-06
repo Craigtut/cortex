@@ -137,6 +137,21 @@ describe('setHeadlineProvider', () => {
     expect(withHeadline).toEqual(withoutHeadline);
   });
 
+  it('keeps the history breakpoint before refreshed ephemeral content and the current prompt', async () => {
+    const loop = createLoop({ slots: ['notes'] });
+    loop.getContextManager().setSlot('notes', 'stable slot');
+    const context = baseContext(loop);
+    context.messages.push({ role: 'user', content: 'old question', timestamp: 1 }, textAssistant('old answer', 2));
+    partsOf(loop).runner.boundary = context.messages.length;
+    context.messages.push({ role: 'user', content: 'current question', timestamp: 3 });
+    for (const environment of ['usage 100k', 'usage 120k']) {
+      loop.getContextManager().setEphemeral(environment);
+      const view = await runHook(loop);
+      expect(view.messages.slice(-3).map(contentOf)).toEqual([contentOf(textAssistant('old answer', 2)), environment, 'current question']);
+      expect(partsOf(loop).pipeline.cacheBreakpointIndices).toEqual({ bp2ApiIndex: 0, bp3ApiIndex: 2 });
+    }
+  });
+
   it('hard-caps oversized content with a truncation marker', async () => {
     const loop = createLoop();
     loop.setHeadlineProvider(() => 'x'.repeat(100_000), { maxTokens: 100 });
