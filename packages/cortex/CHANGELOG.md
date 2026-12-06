@@ -15,6 +15,7 @@ All notable changes to `@animus-labs/cortex` are documented here.
 - Inspector: `memory.observer_end` and `memory.reflector_end` carry the `callId` of the run's last model request, `memory.reflector_end` carries the condensed log (`previous`) with `tokensBefore` and `tokensAfter`, and `memory.observer_start` carries `inputTokens`. The memory trace's end event gains `callId`, `input` and `inputTokens`, and a `CompleteFn` may receive `onCallId`.
 - Inspector: Cortex emits `memory.activation` when buffered observation chunks move into the log, with the chunk count, the history range they cover, and whether memory calls ran while the caller waited.
 - Inspector: `memory.state` thresholds carry `bufferInterval`. The observational memory engine's `getThresholds()` returns it, as the latest turn end computed it.
+- Inspector: API key validation calls are recorded with purpose `key_validation` instead of `other`.
 
 ## 0.7.0
 

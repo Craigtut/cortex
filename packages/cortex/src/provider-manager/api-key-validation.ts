@@ -78,7 +78,8 @@ async function tryValidation(
     const result = await streamModelSimple(
       model,
       { messages: [{ role: 'user', content: 'hi', timestamp: Date.now() }] },
-      { apiKey, maxTokens: 1 },
+      // No agent made this call; the inspector records it by purpose alone.
+      { apiKey, maxTokens: 1, inspect: { agentId: null, purpose: 'key_validation' } },
     ).result();
     const silentError = extractSilentValidationError(result);
     if (silentError) {
