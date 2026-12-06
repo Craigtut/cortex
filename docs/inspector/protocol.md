@@ -42,7 +42,7 @@ Fields listed are the important ones. Exact types are in the protocol module.
 |---|---|
 | `agent.registered` | `agentId, label, mode ('duplex' \| 'passthrough' \| 'standalone'), cortexVersion` |
 | `agent.disposed` | `agentId` |
-| `loop.created` | `loopPath, role ('talker' \| 'reasoner' \| 'main' \| 'subagent' \| 'lookup'), model, contextWindow, parentLoopPath?` |
+| `loop.created` | `agentId, loopPath, role ('talker' \| 'reasoner' \| 'main' \| 'subagent' \| 'lookup'), modelId?, provider?, contextWindow?, parentLoopPath?` |
 | `loop.disposed` | `loopPath` |
 | `probe.state` | `state ('attached' \| 'detached' \| 'recording')` |
 | `probe.error` | `message, site`: the recorder's own failures |
@@ -52,8 +52,8 @@ Fields listed are the important ones. Exact types are in the protocol module.
 
 | Kind | Data |
 |---|---|
-| `loop.run_start` / `loop.run_end` | `runId, attempt, causeTags, outcome?` |
-| `loop.turn_start` / `loop.turn_end` | `turnIndex, callId?, stopReason?, textOutput?`. `callId` on `turn_end` is the turn's `llm.request`; it is absent when that request went out before the hub attached |
+| `loop.run_start` / `loop.run_end` | `runId, attempt, causeTags?` / `runId, outcome ('ok' \| 'error' \| 'aborted'), error?`. One `run_start` per run, before its first provider attempt, so `attempt` is 1. A retry continues the same run (same `runId`); its attempts are the `retry.*` records |
+| `loop.turn_start` / `loop.turn_end` | `turnIndex` / `turnIndex, callId?, stopReason?`. The turn's text is the `message` of the `llm.response` with the same `callId`, so turn records do not repeat it. `callId` on `turn_end` is the turn's `llm.request`; it is absent when that request went out before the hub attached |
 | `tool.call_start` | `toolCallId, toolName, args (BlobRef), callId?` (the `llm.request` whose response asked for the call; absent when that request went out before the hub attached) |
 | `tool.call_update` | `toolCallId, partial?` |
 | `tool.call_end` | `toolCallId, result (BlobRef), isError, durationMs` |
@@ -66,15 +66,15 @@ Fields listed are the important ones. Exact types are in the protocol module.
 |---|---|
 | `llm.request` | `callId, purpose, parentToolCallId?, provider, api, modelId, thinkingLevel?, cacheRetention?, system (BlobRef), messages (BlobRef[]), tools (BlobRef[]), toolsHash?` |
 | `llm.payload` | `callId, payload (BlobRef)`: the provider-native request after Cortex's `onPayload` |
-| `llm.response_headers` | `callId, status, headers (redacted)` |
+| `llm.response_headers` | `callId, attempt?, status, headers (redacted)`. `attempt` counts HTTP responses within the call |
 | `llm.first_token` | `callId, msSinceRequest` |
-| `llm.response` | `callId, message (BlobRef), stopReason, errorMessage?, usage { input, output, cacheRead, cacheWrite, cacheWrite1h?, reasoning?, cost? }, durationMs` |
+| `llm.response` | `callId, message (BlobRef), stopReason, errorMessage?, usage { input, output, cacheRead, cacheWrite, cacheWrite1h?, reasoning?, costUsd?, totalFromProvider? }, durationMs` |
 
 ### Context
 
 | Kind | Data |
 |---|---|
-| `context.manifest` | `callId, segments[], breakpoints, removed, messageCount, preTransformCount`. Emitted just before its `llm.request`. Ranges index that request's `messages` (after pi's `convertToLlm`), so segment `range` slices the recorded message list directly |
+| `context.manifest` | `callId, segments[], breakpoints, removed, systemHash?, toolsHash?, messageCount, preTransformCount`. Emitted just before its `llm.request`. Ranges index that request's `messages` (after pi's `convertToLlm`), so segment `range` slices the recorded message list directly |
 
 ```ts
 interface ManifestSegment {
@@ -109,10 +109,11 @@ All scoped to the loop that owns the memory manager.
 | `memory.observer_start` | `runId, trigger ('buffer' \| 'activation' \| 'idle' \| 'compact-now' \| 'observe-now'), inputRange?` (post-slot history range)`, inputTokens?` (estimated tokens of the history the observer reads, its text). The call's own `llm.request` (purpose `observer`) falls between start and end on the same loop |
 | `memory.observer_retry` | `runId, attempt, reason, messageCount`. Each additional provider attempt belongs to the same batch. New probes set `tracksAttempts` on its start record. |
 | `memory.observer_end` | `runId, outcome ('ok' \| 'error' \| 'cancelled' \| 'stale'), callId?, observations?` (a `{ text }` blob)`, durationMs, error?`. `stale` means the call returned but was invalidated, so nothing landed. `callId` is the run's last `llm.request` (a retried run makes one per attempt); absent when no request was recorded |
-| `memory.reflector_start` | `runId, trigger, inputTokens, generation, compressionLevel` |
+| `memory.reflector_start` | `runId, trigger, inputTokens, generation`. The compression level is not known at the start (the reflector escalates it per attempt); a landed reflection reports it on `memory.reflection` |
 | `memory.reflector_end` | `runId, outcome, callId?, previous?, next?, tokensBefore?, tokensAfter?, durationMs, error?`. `previous` is the log the reflector condensed and `tokensBefore` its estimated tokens (the start's `inputTokens`); `next` is the reflector's output and `tokensAfter` its estimated tokens. `callId` is the run's last `llm.request` (each compression level is its own request) |
 | `memory.activation` | `chunksActivated, rangeObserved, sync`. Buffered chunks moved into the observation log: by a swap (activation, `compact-now`, an overflow drop) or by `observe-now`. `rangeObserved` is the post-slot history range they cover, as it was just before; `sync` is whether memory calls ran while the caller waited. Emitted just before the `memory.swap` that reports the same change; a swap that only removes messages observed earlier has no activation |
-| `memory.swap` | `trigger, removedRange, removedCount, tokensBefore, tokensAfter, utilization` |
+| `memory.swap` | `trigger, removedCount, observedCount, tokensBefore, tokensAfter, utilization, sync`. A swap removes the oldest messages of the post-slot history (keeping the latest user message), so `removedCount` locates them; there is no separate range |
+| `memory.reflection` | `previous (BlobRef), next (BlobRef), generation, compressionLevel?`. A reflection that landed in the log |
 | `memory.error` / `memory.recovered` / `memory.gap` | the existing `MemoryErrorInfo`, `MemoryRecoveredInfo`, `MemoryGapInfo` |
 
 ### Compaction
@@ -126,9 +127,9 @@ All scoped to the loop that owns the memory manager.
 | Kind | Data |
 |---|---|
 | `duplex.log_entry` | the `SessionLogEntry` (content as BlobRef when large) |
+| `duplex.delivery_decision` | `decision: 'delivered', wake, via ('interrupt' \| 'idle' \| 'degraded'), heldMs` or `decision: 'dropped', count`. When held content reached the talker. Admission (absorbed, demoted) is in the log entries |
 
 The talker's headline is the `headline` segment of its `context.manifest`. A dispatch's composed message is the reasoner run's `tick` segment; the run's `causeTags` name the directive log entry that caused it. Router state (delegations, pending deliveries) is in the agent's `duplex` snapshot alongside the log replay.
-| `duplex.delivery_decision` | `decision: 'delivered', wake, via ('interrupt' \| 'idle' \| 'degraded'), heldMs` or `decision: 'dropped', count`. When held content reached the talker. Admission (absorbed, demoted) is in the log entries |
 
 ### Safety and permissions
 
@@ -148,7 +149,7 @@ The talker's headline is the `headline` segment of its `context.manifest`. A dis
 | `subagent.failed` | `taskId, loopPath, error` |
 | `subagent.dead_lettered` | `taskId, kind ('subagent' \| 'bash' \| 'wake_delivery' \| 'silent_delivery'), reason`. Background work whose result could not be delivered |
 | `error.classified` | `category, message` |
-| `retry.scheduled` / `.succeeded` / `.exhausted` | `attempt, delayMs?, category` |
+| `retry.scheduled` / `.succeeded` / `.exhausted` | `attempt, delayMs, category?` / `attempt` / `attempts, category?` |
 | `log.line` | `level, message, data?` |
 
 Budget, MCP connections and available skills are snapshot domains (`budget`, `mcp`, `skills`), sent on attach and on a `snapshot` command; they have no live records yet. Loaded skill instructions appear in requests as the `skills` stable injection segment.
