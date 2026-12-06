@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { promises as dns } from 'node:dns';
+import { z } from 'zod';
 import { AgentLoop } from '../../../src/agent-loop.js';
 import { ProviderManager } from '../../../src/provider-manager.js';
 import { TOOL_NAMES } from '../../../src/tools/index.js';
@@ -68,5 +69,67 @@ describe('tool records', () => {
     const summary = ofKind(hub, 'llm.request').find((r) => r.data.purpose === 'webfetch');
     expect(summary).toBeDefined();
     expect(summary!.data.parentToolCallId).toBe('call-fetch');
+  });
+
+  it('records a result the persistence layer cut down, with its sizes', async () => {
+    const hub = await inspectorHub();
+    const server = ollamaServer();
+    const big = 'X'.repeat(20_000);
+    const loop = await loopWith(server, [], {
+      tools: [{ name: 'big', description: 'Big output', parameters: z.object({}), execute: async () => ({ content: [{ type: 'text', text: big }] }) }],
+      toolResultThresholds: { big: 100 },
+    });
+    await loop.prompt('warm up');
+    await attachHub(hub);
+    server.replies.push(toolCall('call-big', 'big', {}));
+    await loop.prompt('make it big');
+    await hub.waitFor(() => ofKind(hub, 'tool.call_end').length > 0);
+
+    const persisted = ofKind(hub, 'tool.persisted');
+    expect(persisted).toHaveLength(1);
+    expect(persisted[0]!.data).toMatchObject({ toolCallId: 'call-big', toolName: 'big', mode: 'bookended', originalSize: big.length });
+    expect(persisted[0]!.data.keptSize).toBeLessThan(big.length);
+    expect(persisted[0]!.scope.loopPath).toBe('main');
+  });
+
+  it('records the deferred tools a ToolSearch loaded', async () => {
+    const hub = await inspectorHub();
+    const server = ollamaServer();
+    const loop = await loopWith(server, [], {
+      tools: [{ name: 'hidden_tool', description: 'Hidden', parameters: z.object({}), shouldDefer: true, execute: async () => ({ content: [{ type: 'text', text: 'ok' }] }) }],
+      deferredTools: { enabled: true },
+    });
+    await loop.prompt('warm up');
+    await attachHub(hub);
+    server.replies.push(toolCall('call-search', 'ToolSearch', { query: 'select:hidden_tool' }));
+    await loop.prompt('find it');
+    await hub.waitFor(() => ofKind(hub, 'tool.deferred_loaded').length > 0);
+
+    expect(ofKind(hub, 'tool.deferred_loaded')[0]!.data).toEqual({ toolNames: ['hidden_tool'] });
+    expect(ofKind(hub, 'tool.deferred_loaded')[0]!.scope.loopPath).toBe('main');
+  });
+
+  it('records a sandbox denial against the Bash call that hit it', async () => {
+    const hub = await inspectorHub();
+    const server = ollamaServer();
+    const denial = { dimension: 'filesystem-write', detail: 'file-write-create /etc/blocked', escalatable: true } as const;
+    const sandbox = {
+      initialize: async () => ({ filesystem: 'enforced', network: 'enforced', backend: 'seatbelt', degradations: [] }),
+      wrapSpawn: async (spec: { shell: string; shellArgs: string[]; command: string; env: NodeJS.ProcessEnv }) =>
+        ({ file: spec.shell, args: [...spec.shellArgs, spec.command], env: spec.env }),
+      classifyFailure: () => denial,
+      dispose: async () => {},
+    };
+    const loop = await loopWith(server, [TOOL_NAMES.Bash], { sandbox, isAutoApprove: () => true });
+    await loop.prompt('warm up');
+    await attachHub(hub);
+    server.replies.push(toolCall('call-denied', 'Bash', { command: 'exit 3', description: 'fail' }));
+    server.replies.push(reply('{"decision":"allow","reason":"harmless"}'));
+    await loop.prompt('run it');
+    await hub.waitFor(() => ofKind(hub, 'tool.call_end').length > 0);
+
+    expect(ofKind(hub, 'safety.sandbox').map((r) => r.data)).toEqual([
+      { toolCallId: 'call-denied', kind: 'filesystem-write', detail: 'file-write-create /etc/blocked', escalatable: true },
+    ]);
   });
 });
