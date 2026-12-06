@@ -239,7 +239,7 @@ interface OAuthResult {
   /**
    * Display-safe metadata extracted at login time.
    * The consumer can store this unencrypted for UI display
-   * (e.g., "Connected as craig@example.com", "Expires in 4 hours").
+   * (e.g., "Connected as user@example.com", "Expires in 4 hours").
    */
   meta: OAuthMeta;
 }

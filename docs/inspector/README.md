@@ -4,7 +4,7 @@
 
 An attachable debugger for any process that embeds Cortex. You start the inspector, it lists every running Cortex app on the machine, you click one, and that app switches on its instrumentation and streams its internals: the exact context of every LLM call, how each request was composed, where the prompt cache broke and why, the full observational memory lifecycle, talker and reasoner traffic, safety and permission decisions, and live state. Coding agents see the same data through MCP, including whatever you have selected in the UI.
 
-Consumers (Cortex Code, Animus, anything else) get this without writing any debug features. Cortex carries the instrumentation, dormant until a verified inspector attaches.
+Consumers such as Cortex Code get this without writing any debug features. Cortex carries the instrumentation, dormant until a verified inspector attaches.
 
 ## Why build our own
 

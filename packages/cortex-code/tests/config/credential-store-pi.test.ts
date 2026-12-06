@@ -113,7 +113,7 @@ describe('CredentialStore as pi-ai CredentialStore', () => {
           provider: 'anthropic',
           method: 'oauth',
           oauthCredentials: JSON.stringify(blob),
-          oauthMeta: { displayName: 'craig@example.com', expiresAt: 5, refreshable: true },
+          oauthMeta: { displayName: 'user@example.com', expiresAt: 5, refreshable: true },
           addedAt: 42,
         },
       },
@@ -128,7 +128,7 @@ describe('CredentialStore as pi-ai CredentialStore', () => {
       provider: 'anthropic',
       method: 'oauth',
       addedAt: 42,
-      oauthMeta: { displayName: 'craig@example.com', expiresAt: 9, refreshable: true },
+      oauthMeta: { displayName: 'user@example.com', expiresAt: 9, refreshable: true },
     });
   });
 

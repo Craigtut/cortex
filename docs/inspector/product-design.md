@@ -240,7 +240,7 @@ The Cortex brand: carbon surfaces with moss panels, bone type, acid used rarely 
 ## Design process
 
 1. Real Cortex sessions are recorded with `CORTEX_INSPECT=record`: a duplex conversation with memory activation and reflection, sub-agent work, permission waits, and cache breaks. These are the development fixtures.
-2. The shell, the Story, the overview strip and the call inspector are built first against those recordings, and Craig reviews them running before the remaining views are built.
+2. The shell, the Story, the overview strip and the call inspector are built first against those recordings, and a maintainer reviews them running before the remaining views are built.
 3. The rest of the views follow, each checked against the fixtures at real volume.
 
 ## UI stack

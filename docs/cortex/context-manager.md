@@ -199,9 +199,9 @@ The `build*Context()` functions are the mind's responsibility (they live in the 
 
 Cortex automatically appends a `_observations` slot as the last slot position. It stays empty until there are observations. This slot is managed internally by Cortex's `ObservationalMemoryEngine` and consumers never interact with it directly. See [observational-memory-architecture.md](./observational-memory-architecture.md) for details.
 
-### Consumer Observation Slots (Example: Animus)
+### Consumer observation slots
 
-Consumers may define their own observation-related slots for domain-specific needs. For example, Animus splits its observations into three consumer-owned slots (thought-observations, experience-observations, message-observations) for finer-grained cache preservation: each stream updates on a different cadence, so splitting them means only the changed slot forces a cache miss while the others remain cached.
+Consumers may define their own observation-related slots for domain-specific needs. For example, a consumer can keep streams that update at different rates in separate slots so that updating a later slot preserves the cached prefix.
 
 These consumer slots are independent of Cortex's `_observations` slot and are managed entirely by the consumer via `setSlot()`.
 

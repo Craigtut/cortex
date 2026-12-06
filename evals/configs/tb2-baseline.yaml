@@ -1,6 +1,6 @@
 # Terminal-Bench 2.0, all 89 tasks once: a rough placement against published
 # harnesses (about +/-5 points) and the baseline that later runs compare to.
-# About $35 on Opus. Needs Craig's explicit go-ahead, like every eval run.
+# About $35 on Opus. Each eval run requires explicit maintainer approval.
 # From evals/:  uv run harbor run --env-file .env -c configs/tb2-baseline.yaml
 job_name: tb2-baseline
 jobs_dir: jobs

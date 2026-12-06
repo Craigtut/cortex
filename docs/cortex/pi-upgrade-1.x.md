@@ -129,7 +129,7 @@ four lines, all for `onProviderStreamEvent`.
 | ai 0.99.0 | Browser sign-in callback servers unified (`auth/oauth/callback-server.ts`), which now honor the abort signal and reject on a provider error redirect. Page helpers moved to `utils/oauth-page` | Cortex: the branded-page shim still matches, because the page titles are unchanged (`utils/oauth-page.ts:94-104`). The `callbackFailure` race and the "pi ignores abort" workaround (`oauth-flows.ts:243-278`) are now redundant |
 | ai 0.99.0 | Claude Sonnet 5.5 added. `AssistantMessage.thinkingLevel` added | Cortex: catalog-driven, no change |
 | ai 0.99.2 | `@earendil-works/pi-ai/models`: a light entrypoint with `createModels` and `createProvider` that doesn't load TypeBox or the catalogs | An option for Phase 3 |
-| ai 0.99.2 | Anthropic workload identity federation from `ANTHROPIC_FEDERATION_*` env vars when no key or auth header is resolved | Cortex: one more ambient auth path (see [open questions](#decisions-craig-2026-10-08)) |
+| ai 0.99.2 | Anthropic workload identity federation from `ANTHROPIC_FEDERATION_*` env vars when no key or auth header is resolved | Cortex: one more ambient auth path (see [open questions](#decisions-2026-10-08)) |
 | ai 0.99.2 | Z.AI CN overflow pattern, strict-schema fallback, Retry-After parsing fix | Cortex benefits only once overflow detection goes through pi (Phase 6) |
 | ai 1.0.0 | Anthropic login starts with a `select` prompt (browser or copy code) | Cortex: a consumer without `onSelect` gets a free-text prompt asking for an option id (`oauth-flows.ts:322-334`). Cortex Code passes `onSelect` (`setup-tui.ts:243`) |
 | ai 1.0.1 | Anthropic native tool changes moved to `inline-tools-2026-09-15`. Later tools are defined by value in `tool_addition` blocks, and a same-name redefinition keeps the prompt cache | Cortex: a cache win. `system-prompt.md:256` still describes `defer_loading`. The comment at `agent-loop/system-prompt.ts:388-391` ("declaring a tool twice is outside what native tool-change transports accept") is no longer true for Anthropic |
@@ -275,7 +275,7 @@ are unchanged. It does need these changes:
   Map ChatGPT's `EADDRINUSE` text to `callback_port_in_use` instead.
 
 The patch stays. We do not ask pi upstream for a renderer hook (see
-[decisions](#decisions-craig-2026-10-08)).
+[decisions](#decisions-2026-10-08)).
 
 ### Re-homing Ollama on `createProvider`
 
@@ -330,8 +330,7 @@ extra env handling, since Cortex is env-blind by default (decision 3).
   own.
 - **`compaction/failsafe.ts:153-176`** has a second overflow detector, which the
   turn runner calls (`agent-loop/turn-runner.ts:355`).
-- **`token-estimator.ts`** divides by 4. Its header points at
-  `@animus-labs/shared`, which isn't in this repo.
+- **`token-estimator.ts`** estimates one token per four characters.
 - **Retry policy.** `DEFAULT_RETRY_POLICY` retries `rate_limit`, `server_error`
   and `network` up to 20 times with 2m, 4m and 8m backoff, then a 10m cap
   (`retry-policy.ts:18-20`, `types.ts:773-796`). That totals about 3 hours.
@@ -343,7 +342,7 @@ extra env handling, since Cortex is env-blind by default (decision 3).
 | `isContextOverflow(message, contextWindow?)` | Takes an `AssistantMessage` (`utils/overflow.ts:137`) | Pattern matches plus silent overflow (`usage.input > contextWindow` with `stopReason: "stop"`) and length-stop overflow. Excludes Bedrock throttling and rate limits. Cortex's Error-only check misses the silent case |
 | `getOverflowPatterns()` | Returns `RegExp[]` | For thrown `Error`s that have no assistant message |
 | `isRetryableAssistantError(message)` | Takes an `AssistantMessage` (`utils/retry.ts:252`) | A broad transient list: `server_busy`, "model is at capacity", "stream ended before message_stop", "pending stream has been canceled", `ResourceExhausted`, "provider returned error", "terminated", "websocket closed", "retry delay" and more. Cortex calls several of these `unknown` today |
-| `estimateTextTokens()`, `estimateMessageTokens()` | 3.5 characters per token | See [open questions](#decisions-craig-2026-10-08) |
+| `estimateTextTokens()`, `estimateMessageTokens()` | 3.5 characters per token | See [open questions](#decisions-2026-10-08) |
 
 pi also has a non-retryable "provider limit" list (`utils/retry.ts:7-28`). It is
 **too broad to adopt whole**. It matches the bare strings `billing` and
@@ -409,8 +408,7 @@ hours). A wait for a stated reset time counts as one attempt.
 ### Consumer-visible changes
 
 - **`ErrorCategory` gains `'billing'` (`types.ts:719-726`).** This breaks
-  exhaustive switches in consumers at compile time, which is intended: Animus
-  will be forced to handle it.
+  exhaustive switches in consumers at compile time so they handle the new category.
 - **Cortex Code changes:**
   - `session/agent-events.ts:137-175` needs a `billing` case: an "Out of credits"
     notification with a provider billing link, and `retry.clear()`. Without it,
@@ -707,7 +705,7 @@ against the pre-change source: revert only the source with
    its OAuth API within days. The adoption recommendations above assume that
    pace continues.
 
-## Decisions (Craig, 2026-10-08)
+## Decisions (2026-10-08)
 
 Guiding rule: rely on pi for anything it provides, and do not ask pi upstream
 for changes. Where pi lacks something, keep our own code.

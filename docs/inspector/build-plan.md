@@ -68,7 +68,7 @@ Built so far: the shell, Story, Context, Memory, Cache (`analysis/cache-report.t
 
 **M1. Data path complete.** A, B, C, D (minus the web assets). Every record kind flows from a real `CortexAgent` to the hub store. MCP answers every tool against live and recorded sessions. Run the full Cortex test suite, typecheck, the packaging check, and Windows runner validation of the probe (dialing, key file, disk sink paths).
 
-**M2. Design approved.** Real sessions recorded. Craig has reviewed the visual direction, palette and mockups of the key views.
+**M2. Design approved.** Real sessions recorded. A maintainer has reviewed the visual direction, palette and mockups of the key views.
 
 **M3. UI complete.** Every view in product-design.md works against live and recorded sessions. Playwright smoke run across views on a large recorded session.
 

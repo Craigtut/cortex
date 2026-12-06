@@ -357,7 +357,7 @@ A background observer owns a range and its retry budget across turns. It respect
 
 Consumers can apply higher-level backoff between prompts:
 
-### Heartbeat Consumers (e.g., Animus)
+### Heartbeat consumers
 
 For consumers with autonomous tick loops, rate limits should also delay the next tick:
 

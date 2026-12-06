@@ -24,7 +24,6 @@ This document covers how production coding agents render tool call results in th
 |-------|---------------|----------|-----------------|
 | Mastra Code | pi-tui | TypeScript | Imperative, component-based |
 | pi-coding-agent | pi-tui | TypeScript | Imperative, pluggable renderers per tool |
-| Anthropic CLI | Custom Ink fork (React) | TypeScript | Declarative, React component tree |
 | Codex | ratatui | Rust | Immediate-mode, widget-based |
 
 ### 1. Mastra Code (github.com/mastra-ai/mastra, `mastracode/`)
@@ -162,67 +161,7 @@ Every tool result follows the same expand/collapse pattern controlled by the `To
 
 ---
 
-### 3. Anthropic CLI
-
-Anthropic's CLI agent was built on a custom fork of Ink (React-based terminal rendering). While not open-source, details are available from the March 2026 source disclosure and public documentation.
-
-#### Architecture
-
-- **React component tree**: Every UI element is a React component rendered via a custom Ink reconciler
-- **Virtual DOM**: Terminal "nodes" (Box, Text) are reconciled and diffed against the previous frame
-- **Custom Yoga layout**: Full Flexbox layout engine ported to TypeScript
-- **Collapsible tool output blocks**: Standard component for all tool results with streaming status
-- **Word-level diffs**: `StructuredDiffFallback` component for edit operations
-- **Syntax highlighting**: `HighlightedCodeFallback` with LRU cache for performance
-- **Optimized rendering**: Cursor position tracking, ANSI code deduplication, EL sequences for SSH performance
-
-#### Per-Tool Rendering (from public documentation and leaked source analysis)
-
-**File Read**:
-- Shows file path and line count in collapsed view
-- Syntax highlighted content when expanded
-- Line numbers displayed
-- Truncation indicator for large files
-
-**File Edit**:
-- Collapsed: shows file path, line range, and change summary (e.g., "+5 -3")
-- Expanded: unified diff with word-level highlighting on changed tokens
-- Green checkmark on success, red X on failure
-
-**File Write**:
-- Shows file path and status
-- Content preview when expanded
-
-**Bash/Shell**:
-- Real-time streaming of stdout/stderr
-- Spinner animation while running
-- Exit code and duration on completion
-- Output collapsed by default with expand capability
-- Truncated output for very long commands
-
-**Grep/Search**:
-- Match count in collapsed summary
-- Grouped by file with context lines when expanded
-
-**Glob/File Listing**:
-- File count in summary
-- Flat list when expanded
-
-**Sub-Agent**:
-- Shows nested tool calls as indented items
-- Progress indicator while running
-- Summary (tool count, token usage) on completion
-
-#### Key Design Choices
-
-- Background colors per status state (pending/success/error)
-- Consistent collapse/expand across all tools
-- Duration tracking on all tool calls
-- File paths as clickable hyperlinks in supported terminals
-
----
-
-### 4. Codex (OpenAI, github.com/openai/codex, `codex-rs/`)
+### 3. Codex (OpenAI, github.com/openai/codex, `codex-rs/`)
 
 Codex uses ratatui (Rust) for its TUI, with a fundamentally different approach based on "history cells" and "exec cells".
 
@@ -286,7 +225,7 @@ Codex uses ratatui (Rust) for its TUI, with a fundamentally different approach b
 
 ### Patterns That Work Well Across All Agents
 
-1. **Bordered boxes for tool output**: Mastra Code's bordered box pattern (`╭──`/`│`/`╰──` with footer summary) is the most visually clean and information-dense approach. The pi-coding-agent and Anthropic's CLI use background color blocks instead, which can be harder to distinguish at a glance.
+1. **Bordered boxes for tool output**: Mastra Code's bordered box pattern (`╭──`/`│`/`╰──` with footer summary) is the most visually clean and information-dense approach. Background color blocks can be harder to distinguish at a glance.
 
 2. **Streaming args display**: Both Mastra Code and pi-coding-agent stream partial tool arguments as they arrive, so the user sees the file path or command before execution begins. This significantly improves perceived responsiveness.
 

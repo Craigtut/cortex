@@ -21,10 +21,9 @@ We review every PR carefully. Contributions that don't align with the project vi
 
 ### Getting Started
 
+Clone this repository using the URL under GitHub’s **Code** menu, then open the checkout.
+
 ```bash
-# Clone the repo
-git clone https://github.com/Craigtut/cortex.git
-cd cortex
 
 # Install dependencies
 npm install

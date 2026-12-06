@@ -62,11 +62,12 @@ For `@animus-labs/cortex-code`:
 - Environment: `npm-publish`
 - Allowed action: `npm publish`
 
-With npm 11.15 or newer, the CLI does the same:
+With npm 11.15 or newer, the CLI does the same. Set `repo` to the GitHub owner and repository name.
 
 ```bash
-npm trust github @animus-labs/cortex --file release-cortex.yml --repo Craigtut/cortex --env npm-publish --allow-publish
-npm trust github @animus-labs/cortex-code --file release-cortex-code.yml --repo Craigtut/cortex --env npm-publish --allow-publish
+repo=OWNER/REPO
+npm trust github @animus-labs/cortex --file release-cortex.yml --repo "$repo" --env npm-publish --allow-publish
+npm trust github @animus-labs/cortex-code --file release-cortex-code.yml --repo "$repo" --env npm-publish --allow-publish
 npm trust list @animus-labs/cortex
 ```
 

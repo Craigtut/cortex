@@ -1,6 +1,6 @@
 # Session stream
 
-> **STATUS: DESIGNED, NOT BUILT.** Agreed with Craig 2026-12-05. First consumer: `cortex exec` (see `docs/cortex-code/exec-mode.md`).
+> **STATUS: DESIGNED, NOT BUILT.** Design agreed on 2026-12-05. First consumer: `cortex exec` (see `docs/cortex-code/exec-mode.md`).
 
 A stable, serializable record of what a `CortexAgent` said and did, delivered as a sequence of plain JSON objects. Any consumer can turn it on: a headless CLI writes it to stdout as JSONL, a server forwards it over a socket, an eval harness scores it.
 

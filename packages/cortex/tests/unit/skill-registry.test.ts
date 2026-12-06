@@ -333,8 +333,8 @@ User: \${USER_NAME}`);
 
       registry.addSkill({ path: filePath, source: 'builtin' });
       registry.setPreprocessorVariables({
-        AGENT_NAME: 'Animus',
-        USER_NAME: 'Craig',
+        AGENT_NAME: 'Example Agent',
+        USER_NAME: 'Riley',
       });
 
       const body = await registry.getSkillBody('var-test', {
@@ -342,8 +342,8 @@ User: \${USER_NAME}`);
         rawArgs: '',
       });
 
-      expect(body).toContain('Agent name: Animus');
-      expect(body).toContain('User: Craig');
+      expect(body).toContain('Agent name: Example Agent');
+      expect(body).toContain('User: Riley');
     });
   });
 

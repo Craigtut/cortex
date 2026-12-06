@@ -57,7 +57,7 @@ Buffer intervals are computed dynamically at each turn boundary based on current
 
 ### 5. Consumer hooks
 
-Method-level hooks notify consumers: `onObservation` (observations recorded, messages swapped out), `onReflection` (the log condensed), and the memory health hooks `onMemoryError`, `onMemoryRecovered` and `onMemoryGap`. Multiple handlers, register at any time. On `CortexAgent` they fan out to both resident loops with the loop's origin. They let consumers with their own memory (e.g., Animus's thought and experience compression) coordinate with Cortex's.
+Method-level hooks notify consumers: `onObservation` (observations recorded, messages swapped out), `onReflection` (the log condensed), and the memory health hooks `onMemoryError`, `onMemoryRecovered` and `onMemoryGap`. Multiple handlers, register at any time. On `CortexAgent` they fan out to both resident loops with the loop's origin. They let consumers with their own memory coordinate with Cortex's.
 
 ### 6. Optional recall via consumer-provided search
 

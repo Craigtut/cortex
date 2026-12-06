@@ -51,7 +51,7 @@ describe.skipIf(!isMac)('SandboxRuntimeProvider containment (macOS Seatbelt)', (
     workspaceDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cortex-sbx-ws-'));
     outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cortex-sbx-out-'));
     secretFile = path.join(workspaceDir, 'secret.env');
-    fs.writeFileSync(secretFile, 'TOPSECRET=hunter2\n');
+    fs.writeFileSync(secretFile, 'TOPSECRET sandbox test fixture\n');
 
     const policy = buildDefaultPolicy('workspace', {
       workspaceRoots: [workspaceDir],

@@ -10,7 +10,7 @@ Cortex exists to solve this problem. It provides fine-grained, structured contro
 
 ## Origin
 
-Cortex was originally built for [Animus](https://github.com/Craigtut/animus), an autonomous AI assistant with a persistent inner life. Animus operates on a heartbeat loop: every tick, it gathers context from multiple sources (observations, memories, emotional state, active contacts, goals, tasks), runs an agentic loop with tool access, and produces responses. This creates a uniquely demanding context management problem:
+Cortex was originally built for a long-running assistant. On each tick, the assistant gathers updated context, runs an agent loop with tool access, and produces responses. That pattern creates a context management problem:
 
 - Context changes every tick, but most of it changes incrementally, not wholesale.
 - Some context is permanent (identity, core memories), some is semi-stable (goals, recent observations), and some is fully ephemeral (current emotional state, tick trigger details).
@@ -53,7 +53,7 @@ The ordering is the key design decision. The first slot (position 1, right after
 
 This enables a pattern that would be impossible with a flat context buffer: **the consumer can update a single aspect of context without invalidating everything else.** If only the "goals" slot changes, the identity slot, the user profile slot, and the project context slot all remain cached.
 
-For Animus, this manifests as splitting observation streams into separate slots (thoughts, experiences, messages), each with its own update cadence. When only thought observations compress, the experience and message observation slots remain cached. This granularity is what makes continuous operation cost-effective.
+A consumer can keep observations from different sources in separate slots. When a later slot changes, earlier slots remain cached.
 
 Cortex imposes no formatting on slot content. The consumer provides the full string, including any XML wrapping or structure they choose. Cortex just places it at the right position. This keeps the framework general-purpose while giving consumers complete control over what the model sees.
 

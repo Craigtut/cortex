@@ -4,7 +4,7 @@ Harbor adapter and job configs for benchmarking Cortex Code. The strategy, and w
 
 ## Running
 
-Needs Docker and [uv](https://docs.astral.sh/uv/). Every run that calls a model needs Craig's explicit go-ahead first (see the project CLAUDE.md).
+Needs Docker and [uv](https://docs.astral.sh/uv/). Every run that calls a model needs explicit maintainer approval first (see the project CLAUDE.md).
 
 Terminal-Bench task images are large: a full run pulls about 40 GB of them, and Harbor keeps pulled images after each trial. The first baseline filled Docker Desktop's disk twice, the second time at 27 images (34 GB). Before a full run, free the space (`docker images 'alexgshaw/*' -q | xargs docker rmi`) or raise Docker Desktop's disk limit.
 

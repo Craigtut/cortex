@@ -2,7 +2,7 @@
 
 How we tell whether Cortex is getting better: against other harnesses, and against its own earlier versions.
 
-> **STATUS: ADAPTER BUILT, NO BENCHMARK RUN YET.** Strategy agreed with Craig 2026-12-05. [`cortex exec`](../cortex-code/exec-mode.md), the [session stream](../cortex/session-stream.md) and the Harbor adapter in [`evals/`](../../evals/README.md) are built. The adapter has run a full trial in local Docker (install, credentials, run, logs, scoring) against an invalid key; no trial has run against a live model. Everything under [Later](#later) is recorded so the approach isn't lost, not planned work.
+> **STATUS: ADAPTER BUILT, NO BENCHMARK RUN YET.** Strategy agreed on 2026-12-05. [`cortex exec`](../cortex-code/exec-mode.md), the [session stream](../cortex/session-stream.md) and the Harbor adapter in [`evals/`](../../evals/README.md) are built. The adapter has run a full trial in local Docker (install, credentials, run, logs, scoring) against an invalid key; no trial has run against a live model. Everything under [Later](#later) is recorded so the approach isn't lost, not planned work.
 
 ## The gap
 
@@ -69,7 +69,7 @@ Cortex Code must never set `inspector: { enabled: false }` in exec mode, or it o
 
 ## Budget and permission
 
-Eval spend comes out of a limited monthly budget, so runs are sized to fit it. Every run needs Craig's explicit go-ahead (see the project CLAUDE.md). The goal is a rough placement against published harnesses and a baseline to compare Cortex changes against, not publishable results.
+Eval spend comes out of a limited monthly budget, so runs are sized to fit it. Every run needs explicit maintainer approval (see the project CLAUDE.md). The goal is a rough placement against published harnesses and a baseline to compare Cortex changes against, not publishable results.
 
 | Run | Size | Cost on Opus (from the smoke run's ~$0.39 a task) | For |
 |---|---|---|---|

@@ -606,7 +606,7 @@ Variable substitution:
 
 Script context:
   Cortex built-ins:      { skillDir: '/path/to/skill', args: ['topic'], scriptArgs: { limit: '5' } }
-  Consumer context:      { user: { id: '...', name: 'Craig' }, ... }
+  Consumer context:      { user: { id: '...', name: 'Riley' }, ... }
   Merged (consumer wins): { skillDir: '/path/to/skill', args: ['topic'], user: { ... }, ... }
 ```
 

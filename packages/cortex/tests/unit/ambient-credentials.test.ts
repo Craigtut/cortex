@@ -23,7 +23,7 @@ import { unwrapModel, wrapModel } from '../../src/model-wrapper.js';
 import type { CortexModel } from '../../src/model-wrapper.js';
 import { TOOL_NAMES } from '../../src/tools/index.js';
 
-const ENV_KEY = 'sk-ant-from-the-environment';
+const ENV_KEY = 'ambient-test-credential';
 
 /** A server that records each request's API key header and refuses it. */
 async function anthropicStandIn(): Promise<{ baseUrl: string; keys: string[]; close: () => Promise<void> }> {

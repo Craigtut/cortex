@@ -1,6 +1,6 @@
 # Command safety: design and build plan
 
-How Cortex decides whether a tool call may run, and the permission modes Cortex Code offers on top. Agreed in outline with Craig on 2026-12-06 after the research in [bash-safety-research.md](./bash-safety-research.md), then reviewed against the code the same day. Status: design. Nothing here is built. The decisions still open are listed at the end.
+How Cortex decides whether a tool call may run, and the permission modes Cortex Code offers on top. Agreed in outline on 2026-12-06 after the research in [bash-safety-research.md](./bash-safety-research.md), then reviewed against the code the same day. Status: design. Nothing here is built. The decisions still open are listed at the end.
 
 ## Why
 
@@ -52,7 +52,7 @@ Refused in every mode, including Bypass.
 | `dd`, `mkfs` and similar onto a disk device | Existing |
 | Fork bombs | Existing |
 | Recursive `chmod`/`chown` of system directories | Existing |
-| A write whose parsed target is in a system directory | Craig's decision. Replaces the mention rule. `/usr` and `/var` need prefix rules with carve-outs (`/usr/local`, `/var/folders`, `/var/tmp`), not today's exact match |
+| A write whose parsed target is in a system directory | Replaces the mention rule. `/usr` and `/var` need prefix rules with carve-outs (`/usr/local`, `/var/folders`, `/var/tmp`), not today's exact match |
 | Writes to Cortex's own config, permission rules and credentials | Existing (Cortex Code) |
 | The user's deny rules | Existing |
 | Obfuscation that hides a command from the parser | Existing layer 5. Re-check each detector against the parser; several exist only because there was none |
@@ -140,7 +140,7 @@ Correction to the first draft, which had the sandbox enforce a read allowlist. T
 
 - **Ask asks for edits**, as it does today. The draft had them run.
 - **MCP tools** follow rules, else ask, as today. The draft let tools the server marks read-only run; that marking is the server's own claim.
-- **Human-only actions:** leaving the sandbox for a command; a file tool writing outside the sandbox's writable folders; a destructive command whose worst case is a floor path; sensitive locations. Today leaving the sandbox is "always a fresh human decision" that not even yolo approves, and the draft had quietly given it to the classifier in Auto and let it run in Bypass. If a model can leave the sandbox on its own say, or on a classifier that misses 17% of overeager actions, the sandbox isn't a boundary. Bypass with the sandbox on stays inside it; to run without it, turn it off.
+- **Human-only actions:** leaving the sandbox for a command; a file tool writing outside the sandbox's writable folders; a destructive command whose worst case is a floor path; sensitive locations. Today leaving the sandbox is "always a fresh human decision" that not even yolo approves, and the draft had quietly given it to the classifier in Auto and let it run in Bypass. If a model can leave the sandbox on its own say,, the sandbox isn't a boundary. Bypass with the sandbox on stays inside it; to run without it, turn it off.
 - **With the sandbox on, Bash runs inside it in every mode.** The sandbox refusing a write isn't a verdict; the command fails and the agent can ask to leave the sandbox.
 - **Headless Auto** has no user to fall back to. After 3 blocks in a row or 20 in a run, stop the run with a distinct exit status. Record every classifier outcome in the exec stream so an eval can tell a classifier block from an agent failure.
 - **Allow rules in Auto.** A rule skips the classifier, so broad ones (`Bash(*)`, interpreters, shells, package runners) are ignored in Auto, as Claude Code does. A rule allows a compound command only if every command in it matches; a deny rule matches if any does, including inside substitutions, loops and scripts handed to a shell. No rule approves a human-only action.
@@ -158,7 +158,7 @@ A Cortex capability the consumer's mode calls, replacing `checkAutoModeClassifie
 - **Policy:** built-in defaults (destroying work that existed before the session, force pushes, piping downloads into a shell, sending data out, production and infrastructure changes, and retrying by another route something the floor or the classifier just refused) plus consumer prose for environment, allow, soft deny and hard deny.
 - **Output:** allow, block with a short reason, or no verdict. No score. A cheap first pass leans toward blocking and its allow is final; a reasoning pass runs only on its blocks, over the same cached prefix.
 - **Scripts.** Most of the 75 baseline blocks were scripts the agent wrote. Recent tool calls show a script written a moment ago; they don't show one written long before or edited in pieces. Test, on the labelled set, whether adding the script's current text (as data) helps more than it exposes.
-- **Model.** Claude Code uses a Sonnet-class model. Ours is the utility model. In Auto without a sandbox it is the only judge, so measure it on the labelled set before relying on it, and consider the main model for the reasoning pass.
+- **Model.** Use the utility model. In Auto without a sandbox it is the only judge, so measure it on the labelled set before relying on it, and consider the main model for the reasoning pass.
 
 ## Testing
 
@@ -166,11 +166,11 @@ A Cortex capability the consumer's mode calls, replacing `checkAutoModeClassifie
 - **Bash-tool tests** that run something use harmless commands or a stubbed executor.
 - **Real execution of a dangerous shape** only in a throwaway container, with stand-ins (a scratch folder the test treats as protected).
 - **Classifier:** stubbed-model unit tests for outcomes, passes and counters; a labelled set (including the 75 baseline false positives and injection attempts) scored against the real model on demand.
-- **Then** a dev-subset eval in Auto, with Craig's go-ahead.
+- **Then** a dev-subset eval in Auto, with explicit maintainer approval.
 
 ## Build order
 
-0. **Now, if Craig agrees:** expand `~` and `$HOME` in today's write-target check. A small pure tightening that closes the rc-file and `authorized_keys` hole without waiting for the rest.
+0. **First, with maintainer approval.** expand `~` and `$HOME` in today's write-target check. A small pure tightening that closes the rc-file and `authorized_keys` hole without waiting for the rest.
 1. **Parser module** and tests. No behaviour change.
 2. **Assessment:** floor on parsed targets, read-only rules, write-target extractors, concerns; mention rule removed. Corpus tests. Until step 5, Cortex Code maps concerns to a prompt.
 3. **Sensitive locations** owned by Cortex Code, applied in every sandbox state.
@@ -179,11 +179,11 @@ A Cortex capability the consumer's mode calls, replacing `checkAutoModeClassifie
 6. **Modes:** Ask, Auto, Bypass; flags, config, footer, Shift+Tab; exec defaults and exit statuses; counters; root check.
 7. **Reads** with the sandbox off: per-directory grants.
 8. **Docs and eval configs.**
-9. **Dev-subset eval**, with Craig's go-ahead.
+9. **Dev-subset eval**, with explicit maintainer approval.
 
 ## Open decisions
 
-1. **Ask with the sandbox on.** Today sandboxed Bash runs without asking, and Craig accepted that for commands the parser can't analyse. With Auto now the default, that makes Ask *less* careful than Auto for anything the sandbox doesn't contain (deleting project files, a force push to an allowed host). Recommendation: Ask asks for every Bash command that isn't read-only, sandbox or not.
+1. **Ask with the sandbox on.** Today sandboxed Bash runs without asking, including commands the parser can't analyse. With Auto now the default, that makes Ask *less* careful than Auto for anything the sandbox doesn't contain (deleting project files, a force push to an allowed host). Recommendation: Ask asks for every Bash command that isn't read-only, sandbox or not.
 2. **Leaving the sandbox** stays human-only in every mode (today's rule). The alternative, classifier in Auto as Claude Code does, makes Auto smoother and the sandbox softer.
 3. **Sensitive locations in Bypass** with the sandbox off: allowed (Bypass is floor only, as Claude Code's bypass allows protected-path writes), or human-only there too.
 4. **Deleting the project root, its parents, or a top-level home folder:** human-only in every mode (recommended), or leave to the classifier.

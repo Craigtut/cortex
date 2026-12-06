@@ -1,6 +1,6 @@
 # Inspector decisions
 
-Each entry: what was decided, why, and what was rejected. Dates are when the decision was made with Craig.
+Each entry: what was decided, why, and what was rejected. Each date records when the decision was made.
 
 ## D1. A Cortex-specific record format and protocol, not OpenTelemetry at the core (2026-12-05)
 
@@ -54,7 +54,7 @@ The env var is only a debugging switch. It carries no credential, so the no-env-
 
 ## D8. Browser UI with React (2026-12-05)
 
-Served by the hub on localhost. Stack: React, Vite, TanStack Router, TanStack Query, Zustand, Panda CSS, Motion, Phosphor icons, TanStack Virtual for long lists. Craig's stated preferences; the router choice was left open and TanStack Router fits the rest of the stack.
+Served by the hub on localhost. Stack: React, Vite, TanStack Router, TanStack Query, Zustand, Panda CSS, Motion, Phosphor icons, TanStack Virtual for long lists. TanStack Router fits the rest of the stack.
 
 **Rejected.** A desktop shell (Electron or Tauri): packaging cost with little gain for a local developer tool.
 
@@ -82,4 +82,4 @@ The protocol types are part of `@animus-labs/cortex` and exported at `@animus-la
 
 ## D14. Design the UI against real captured data (2026-12-05)
 
-The data path is built first. Real Cortex Code sessions are captured (duplex, memory activation, sub-agents, cache breaks), and the UI design pass happens against those recordings, with Craig reviewing layout and the key views before the full UI build. This is ordering inside one build, not a separate phase.
+The data path is built first. Real Cortex Code sessions are captured (duplex, memory activation, sub-agents, cache breaks), and the UI design pass happens against those recordings, with a maintainer reviewing layout and the key views before the full UI build. This is ordering inside one build, not a separate phase.

@@ -325,7 +325,7 @@ Whenever the source writer lands a rewrite, the manager clears the post-hoc coun
 
 On the facade it compacts both resident loops (decision 3 below): the reasoner runs the full sequence above; the talker runs only steps 2 to 5 of the swap plan, never waiting on an observer call. The result is per loop, and the call preempts a running idle digestion.
 
-**`triggerObservation`: keep the capability, fix it, rename it `observeNow()`.** Its documented purpose is capturing a correction in the log immediately (`observational-memory-architecture.md` decision 8, `agent-loop/api/context.ts:161-165`). That purpose is still real: consumers read the log (Animus-style persistence, `onObservation` handlers), and the reflector can only reconcile a correction it has seen. What is broken is the mechanism: it re-observes all of history (`observational/index.ts:576-591`), appends duplicates, never moves the watermark, so buffering observes the same messages a third time, and it runs outside the gate (`agent-loop.ts:439-444`).
+**`triggerObservation`: keep the capability, fix it, rename it `observeNow()`.** Its documented purpose is capturing a correction in the log immediately (`observational-memory-architecture.md` decision 8, `agent-loop/api/context.ts:161-165`). That purpose is still real: consumers read the log (for example, through `onObservation` handlers), and the reflector can only reconcile a correction it has seen. What is broken is the mechanism: it re-observes all of history (`observational/index.ts:576-591`), appends duplicates, never moves the watermark, so buffering observes the same messages a third time, and it runs outside the gate (`agent-loop.ts:439-444`).
 
 `observeNow()` runs under the gate, waits for the tracked observer, observes `[W, N)`, merges every completed chunk into the log and removes nothing, so `P` advances to `N` and nothing is ever observed again. It fires `onObservation` with `removedMessages: []`. The rename matters because the semantics change materially and because it pairs visibly with `compactNow()`: one records, the other records and swaps.
 
@@ -448,7 +448,7 @@ Steps 1 to 8 are independent fixes that are worth landing even if the rest waits
 
 ## Decisions on the open questions (2026-10-08)
 
-Decided by the tech lead, to whom Craig delegated these calls.
+Decided by the tech lead.
 
 1. **Emergency numbers.** Accepted as proposed: in-band view truncation at 0.95 of the effective window; the reactive path drops to 0.8 of capacity. The reactive drop is the only lossy step, so it drops the minimum; the lossless in-band view truncation then enforces the consumer's budget on the next call.
 2. **In-band emergency stays view-only.** Accepted: a one-call note in the view in-band; a durable drop plus a `GAP` note in the log only on provider overflow. This matches "never lose memory" better than the original wording.

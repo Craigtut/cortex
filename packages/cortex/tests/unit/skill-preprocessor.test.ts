@@ -32,9 +32,9 @@ describe('substituteVariables', () => {
   it('substitutes ${VAR} references', () => {
     const result = substituteVariables(
       'Hello ${NAME}, welcome to ${PLACE}.',
-      { NAME: 'Craig', PLACE: 'Animus' },
+      { NAME: 'Riley', PLACE: 'Example City' },
     );
-    expect(result).toBe('Hello Craig, welcome to Animus.');
+    expect(result).toBe('Hello Riley, welcome to Example City.');
   });
 
   it('substitutes $ARGUMENTS', () => {
@@ -123,12 +123,12 @@ describe('preprocessSkillBody', () => {
     const body = 'Agent: ${AGENT_NAME}\nVersion: ${VERSION}';
 
     const result = await preprocessSkillBody(body, {
-      variables: { AGENT_NAME: 'Animus', VERSION: '1.0' },
+      variables: { AGENT_NAME: 'Example Agent', VERSION: '1.0' },
       scriptContext: {},
       skillDir: tmpDir,
     });
 
-    expect(result).toBe('Agent: Animus\nVersion: 1.0');
+    expect(result).toBe('Agent: Example Agent\nVersion: 1.0');
   });
 
   it('processes shell commands', async () => {
@@ -236,11 +236,11 @@ export default async function(ctx) {
 
     const result = await preprocessSkillBody(body, {
       variables: {},
-      scriptContext: { contactName: 'Craig' },
+      scriptContext: { contactName: 'Riley' },
       skillDir: tmpDir,
     });
 
-    expect(result).toContain('contact=Craig');
+    expect(result).toContain('contact=Riley');
   });
 
   it('runs shell commands and scripts in parallel', async () => {

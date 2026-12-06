@@ -2,7 +2,7 @@
 
 Research done on 2026-12-06, before changing anything in Cortex's Bash safety layers. The trigger was the first Terminal-Bench baseline: 11 of 89 trials hit Cortex's "critical system directory" block, mostly on commands that were harmless. Rather than patch each false positive, this compares how eight other coding-agent harnesses decide whether a shell command may run, and asks which of our checks are actually protecting anything.
 
-Status: research, a recommendation and Craig's decisions (see the end). Nothing here is implemented except the `df`/`du`/`/dev/null` fix that landed before it (`33bb1c1`).
+Status: research, a recommendation and recorded design decisions (see the end). Nothing here is implemented except the `df`/`du`/`/dev/null` fix that landed before it (`33bb1c1`).
 
 ## What Cortex does today
 
@@ -161,7 +161,7 @@ Keep what is a real protection, replace the mention rule, and give everything on
 
 **Keep:**
 - The catastrophic floor, never overridable. It is stricter than any other harness's.
-- Layer 4's checks on parsed write targets, including the refusal of system directories. This is how "never write `/etc` or `/usr`" stays a hard rule, on what a command actually writes rather than what it mentions. It is stricter than every harness above (they ask or let the sandbox refuse), which is the choice Craig made; it costs us benchmark tasks that configure system services.
+- Layer 4's checks on parsed write targets, including the refusal of system directories. This is how "never write `/etc` or `/usr`" stays a hard rule, on what a command actually writes rather than what it mentions. It is stricter than every harness above (they ask or let the sandbox refuse), which can prevent benchmark tasks from configuring system services.
 - The obfuscation detectors and Cortex Code's protected paths.
 - The OS sandbox as the boundary, on by default in Cortex Code.
 
@@ -181,7 +181,7 @@ Keep what is a real protection, replace the mention rule, and give everything on
 
 **Verify with a corpus:** the 13 commands above plus the baseline's 14 blocked commands, each with the verdict it must get (allow, ask, refuse), so the tests prove both directions: no false positives on reads, heredoc files and loops, and no new holes for `bash <<EOF`, loops writing `/etc` and interpreter one-liners.
 
-## Decisions (Craig, 2026-12-06)
+## Decisions (2026-12-06)
 
 1. **Writes to system directories are refused outright**, in every mode, on parsed write targets.
 2. **In yolo, commands the parser can't fully analyse run, but always through the classifier.** The classifier is the backstop for what static analysis can't see. Outside yolo they go to the consumer's permission flow (Cortex Code asks).
