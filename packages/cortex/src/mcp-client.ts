@@ -15,8 +15,20 @@
  *   - docs/cortex/plans/phase-3-plugin-tools.md
  */
 
-import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
-import type { CallToolRequestOptions, PriorDiscovery, VersionNegotiationMode } from '@modelcontextprotocol/client';
+import {
+  Client,
+  ClientCredentialsProvider,
+  PrivateKeyJwtProvider,
+  StreamableHTTPClientTransport,
+  UnauthorizedError,
+} from '@modelcontextprotocol/client';
+import type {
+  AuthProvider,
+  CallToolRequestOptions,
+  OAuthClientProvider,
+  PriorDiscovery,
+  VersionNegotiationMode,
+} from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { cortexPackageVersion } from './package-version.js';
 import type {
@@ -27,6 +39,11 @@ import type {
   McpHttpConfig,
   McpToolCallProgress,
   McpProtocolMode,
+  McpHttpAuth,
+  McpBearerAuth,
+  McpClientCredentialsAuth,
+  McpPrivateKeyJwtAuth,
+  McpOAuthAuth,
   CortexLogger,
   ToolExecuteContext,
 } from './types.js';
@@ -136,8 +153,97 @@ function redactTransportConfig(config: McpTransportConfig): McpRedactedTransport
     const { env, ...rest } = config;
     return { ...rest, hasEnv: env !== undefined && Object.keys(env).length > 0 };
   }
-  const { headers, ...rest } = config;
-  return { ...rest, hasHeaders: headers !== undefined && Object.keys(headers).length > 0 };
+  const { headers, auth, ...rest } = config;
+  return {
+    ...rest,
+    hasHeaders: headers !== undefined && Object.keys(headers).length > 0,
+    ...(auth ? { authType: auth.type } : {}),
+  };
+}
+
+/**
+ * Whether two auth settings are the same. Callbacks and providers compare by
+ * identity (a new provider object is a new credential source); credentials
+ * by value.
+ */
+function authEqual(a: McpHttpAuth | undefined, b: McpHttpAuth | undefined): boolean {
+  if (a === undefined || b === undefined) return a === b;
+  if (a.type !== b.type) return false;
+  switch (a.type) {
+    case 'bearer': {
+      const other = b as McpBearerAuth;
+      return a.token === other.token && a.onUnauthorized === other.onUnauthorized;
+    }
+    case 'client_credentials': {
+      const other = b as McpClientCredentialsAuth;
+      return a.clientId === other.clientId && a.clientSecret === other.clientSecret
+        && a.expectedIssuer === other.expectedIssuer && a.scope === other.scope;
+    }
+    case 'private_key_jwt': {
+      const other = b as McpPrivateKeyJwtAuth;
+      return a.clientId === other.clientId && a.algorithm === other.algorithm
+        && a.expectedIssuer === other.expectedIssuer && a.scope === other.scope
+        && JSON.stringify(keyMaterial(a.privateKey)) === JSON.stringify(keyMaterial(other.privateKey));
+    }
+    case 'oauth':
+      return a.provider === (b as McpOAuthAuth).provider;
+  }
+}
+
+function keyMaterial(key: McpPrivateKeyJwtAuth['privateKey']): unknown {
+  return key instanceof Uint8Array ? Array.from(key) : key;
+}
+
+/** The SDK auth provider for a Cortex auth setting. */
+function createAuthProvider(auth: McpHttpAuth): AuthProvider | OAuthClientProvider {
+  switch (auth.type) {
+    case 'bearer': {
+      const provider: AuthProvider = { token: async () => (await auth.token()) ?? undefined };
+      const refresh = auth.onUnauthorized;
+      if (refresh) provider.onUnauthorized = async () => { await refresh(); };
+      return provider;
+    }
+    case 'client_credentials':
+      return new ClientCredentialsProvider({
+        clientId: auth.clientId,
+        clientSecret: auth.clientSecret,
+        expectedIssuer: auth.expectedIssuer,
+        ...(auth.scope !== undefined ? { scope: auth.scope } : {}),
+      });
+    case 'private_key_jwt':
+      return new PrivateKeyJwtProvider({
+        clientId: auth.clientId,
+        privateKey: auth.privateKey,
+        algorithm: auth.algorithm,
+        expectedIssuer: auth.expectedIssuer,
+        ...(auth.scope !== undefined ? { scope: auth.scope } : {}),
+      });
+    case 'oauth':
+      return auth.provider;
+  }
+}
+
+/**
+ * Thrown by `connect()` when an HTTP server requires authorization the
+ * configured `auth` could not supply. For the OAuth authorization-code flow
+ * the user has been sent to the authorization server: complete it with
+ * `McpClientManager.finishAuth(serverName, callbackParams)`.
+ */
+export class McpAuthorizationRequiredError extends Error {
+  override readonly name = 'McpAuthorizationRequiredError';
+  constructor(
+    readonly serverName: string,
+    /** True when an OAuth authorization-code flow is waiting for `finishAuth`. */
+    readonly awaitingCallback: boolean,
+    cause: unknown,
+  ) {
+    super(
+      awaitingCallback
+        ? `MCP server "${serverName}" requires authorization; finish the OAuth flow with finishAuth()`
+        : `MCP server "${serverName}" rejected the configured credentials`,
+      { cause },
+    );
+  }
 }
 
 /**
@@ -161,6 +267,7 @@ function transportConfigsEqual(a: McpTransportConfig, b: McpTransportConfig): bo
   if (a.transport === 'http' && b.transport === 'http') {
     if (a.url !== b.url) return false;
     if (a.toolTimeoutMs !== b.toolTimeoutMs) return false;
+    if (!authEqual(a.auth, b.auth)) return false;
     return stringRecordEqual(a.headers ?? {}, b.headers ?? {});
   }
   return false;
@@ -199,6 +306,8 @@ function addListener<T>(listeners: T[], listener: T): () => void {
 
 export class McpClientManager {
   private connections = new Map<string, McpConnection>();
+  /** OAuth code flows waiting for their callback, by server name. */
+  private readonly pendingAuth = new Map<string, { transport: StreamableHTTPClientTransport; config: McpHttpConfig }>();
 
   // Listener ARRAYS, not single-slot callback fields: one manager (and its
   // stdio subprocesses) can be shared across several loops plus a facade
@@ -320,6 +429,7 @@ export class McpClientManager {
     if (this.connections.has(serverName)) {
       await this.disconnect(serverName);
     }
+    this.pendingAuth.delete(serverName);
 
     this.logger.info('[MCP] connecting', { serverName, transport: config.transport });
 
@@ -331,6 +441,16 @@ export class McpClientManager {
     } catch (err) {
       // A failed handshake can leave a spawned server running.
       await client.close().catch(() => {});
+      if (UnauthorizedError.isInstance(err) && config.transport === 'http') {
+        // The OAuth code flow redirected the user; finishAuth needs this
+        // transport (it holds the resource metadata and scope from the 401).
+        const awaitingCallback = config.auth?.type === 'oauth';
+        if (awaitingCallback && transport instanceof StreamableHTTPClientTransport) {
+          this.pendingAuth.set(serverName, { transport, config });
+        }
+        this.logger.warn('[MCP] authorization required', { serverName, awaitingCallback });
+        throw new McpAuthorizationRequiredError(serverName, awaitingCallback, err);
+      }
       this.logger.error('[MCP] connection failed', { serverName, error: err instanceof Error ? err.message : String(err) });
       throw new Error(`MCP connection failed for "${serverName}": ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -394,12 +514,39 @@ export class McpClientManager {
   }
 
   /**
+   * Complete an OAuth authorization-code flow that `connect()` started (it
+   * threw {@link McpAuthorizationRequiredError} with `awaitingCallback`), then
+   * connect. Pass the callback's whole query string or `URLSearchParams`; the
+   * SDK validates the `iss` parameter and exchanges the code, and the
+   * consumer's provider saves the tokens.
+   *
+   * The SDK does not check the OAuth `state` parameter: compare it with the
+   * value your provider generated before calling this.
+   */
+  async finishAuth(serverName: string, callbackParams: URLSearchParams | string): Promise<void> {
+    const pending = this.pendingAuth.get(serverName);
+    if (!pending) throw new Error(`No OAuth flow is waiting for MCP server "${serverName}"`);
+    const params = typeof callbackParams === 'string' ? new URLSearchParams(callbackParams) : callbackParams;
+    await pending.transport.finishAuth(params);
+    this.pendingAuth.delete(serverName);
+    // A started transport cannot be restarted: connect on a fresh one, which
+    // finds the saved tokens.
+    await this.connect(serverName, pending.config);
+  }
+
+  /** Whether an OAuth flow for `serverName` is waiting for `finishAuth`. */
+  isAwaitingAuth(serverName: string): boolean {
+    return this.pendingAuth.has(serverName);
+  }
+
+  /**
    * Disconnect from a specific MCP server.
    * Closes the transport and removes all tools from that server.
    *
    * @param serverName - The server name to disconnect
    */
   async disconnect(serverName: string): Promise<void> {
+    this.pendingAuth.delete(serverName);
     const conn = this.connections.get(serverName);
     if (!conn) return;
 
@@ -425,6 +572,7 @@ export class McpClientManager {
    * Kills all stdio subprocesses and closes HTTP connections.
    */
   async closeAll(): Promise<void> {
+    this.pendingAuth.clear();
     const names = [...this.connections.keys()];
     const results = await Promise.allSettled(
       names.map(name => this.disconnect(name)),
@@ -613,16 +761,12 @@ export class McpClientManager {
 
   private createHttpTransport(config: McpHttpConfig): StreamableHTTPClientTransport {
     const url = new URL(config.url);
-
-    if (config.headers && Object.keys(config.headers).length > 0) {
-      return new StreamableHTTPClientTransport(url, {
-        requestInit: {
-          headers: config.headers,
-        },
-      });
-    }
-
-    return new StreamableHTTPClientTransport(url);
+    return new StreamableHTTPClientTransport(url, {
+      ...(config.headers && Object.keys(config.headers).length > 0
+        ? { requestInit: { headers: config.headers } }
+        : {}),
+      ...(config.auth ? { authProvider: createAuthProvider(config.auth) } : {}),
+    });
   }
 
   // -----------------------------------------------------------------------

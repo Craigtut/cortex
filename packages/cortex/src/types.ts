@@ -14,6 +14,7 @@
  */
 
 import type { ClientIdentity, ModelAuth } from '@earendil-works/pi-ai';
+import type { OAuthClientProvider } from '@modelcontextprotocol/client';
 import type { CortexModel } from './model-wrapper.js';
 import type {
   ObservationalMemoryConfig,
@@ -1335,14 +1336,87 @@ export interface McpHttpConfig extends McpProtocolOptions {
   transport: 'http';
   /** The URL of the MCP server endpoint. */
   url: string;
-  /** Optional HTTP headers (e.g., for authentication). */
+  /** Optional static HTTP headers. For credentials that expire, prefer `auth`. */
   headers?: Record<string, string>;
+  /**
+   * How to authenticate to the server. The token is attached to every
+   * request; on a 401 the provider refreshes and the request is retried once.
+   * See {@link McpHttpAuth}.
+   */
+  auth?: McpHttpAuth;
   /**
    * Per-tool timeout for `tools/call`, in milliseconds. See
    * {@link McpStdioConfig.toolTimeoutMs} for semantics.
    */
   toolTimeoutMs?: number;
 }
+
+/**
+ * Authentication for an HTTP MCP server. Cortex holds no credentials of its
+ * own: each variant either asks the consumer for a token or uses credentials
+ * the consumer supplied.
+ */
+export type McpHttpAuth =
+  | McpBearerAuth
+  | McpClientCredentialsAuth
+  | McpPrivateKeyJwtAuth
+  | McpOAuthAuth;
+
+/** A bearer token the consumer owns (an API key, a gateway token, a secret store). */
+export interface McpBearerAuth {
+  type: 'bearer';
+  /** The current token, read before every request. Undefined sends no Authorization header. */
+  token: () => string | undefined | Promise<string | undefined>;
+  /**
+   * Called when the server answers 401. Refresh the credential so the next
+   * `token()` is valid; the request is retried once. Without it a 401 fails
+   * the connect with {@link McpAuthorizationRequiredError}.
+   */
+  onUnauthorized?: () => void | Promise<void>;
+}
+
+/** OAuth `client_credentials` grant with a shared secret (no user present). */
+export interface McpClientCredentialsAuth {
+  type: 'client_credentials';
+  clientId: string;
+  clientSecret: string;
+  /**
+   * The `issuer` of the authorization server the client is registered with.
+   * Discovery resolving a different issuer fails instead of sending the secret.
+   */
+  expectedIssuer: string;
+  scope?: string;
+}
+
+/** OAuth `client_credentials` grant authenticated with a signed JWT (RFC 7523). */
+export interface McpPrivateKeyJwtAuth {
+  type: 'private_key_jwt';
+  clientId: string;
+  /** PEM string, raw key bytes, or a JWK object. */
+  privateKey: string | Uint8Array | Record<string, unknown>;
+  /** Signing algorithm, e.g. `'RS256'` or `'ES256'`. */
+  algorithm: string;
+  /** See {@link McpClientCredentialsAuth.expectedIssuer}. */
+  expectedIssuer: string;
+  scope?: string;
+}
+
+/**
+ * The OAuth authorization-code flow for a signed-in user. The consumer's
+ * provider stores tokens, client registrations and the PKCE verifier, and
+ * sends the user to the authorization server in `redirectToAuthorization`.
+ * The first connect then fails with {@link McpAuthorizationRequiredError};
+ * when the callback arrives, pass its query to
+ * `McpClientManager.finishAuth(serverName, params)`, which completes the
+ * exchange and connects. Later connects reuse the stored tokens.
+ */
+export interface McpOAuthAuth {
+  type: 'oauth';
+  provider: McpOAuthClientProvider;
+}
+
+/** The MCP SDK's OAuth client provider interface, re-exported for consumers. */
+export type McpOAuthClientProvider = OAuthClientProvider;
 
 /**
  * Progress event surfaced when an MCP server emits `notifications/progress`
@@ -1376,12 +1450,14 @@ export type McpRedactedStdioConfig = Omit<McpStdioConfig, 'env'> & {
 
 /**
  * Redacted HTTP transport config. Identical to {@link McpHttpConfig} except
- * that the secret-bearing `headers` map is dropped and replaced by a boolean
- * presence flag.
+ * that the secret-bearing `headers` map and `auth` are dropped, replaced by a
+ * presence flag and the auth kind.
  */
-export type McpRedactedHttpConfig = Omit<McpHttpConfig, 'headers'> & {
+export type McpRedactedHttpConfig = Omit<McpHttpConfig, 'headers' | 'auth'> & {
   /** True when the original config supplied HTTP headers (values withheld). */
   hasHeaders: boolean;
+  /** The kind of `auth` configured, if any (credentials withheld). */
+  authType?: McpHttpAuth['type'];
 };
 
 /**

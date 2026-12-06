@@ -190,6 +190,36 @@ mcpClientManager.connect('browser', {
 });
 ```
 
+## HTTP Authentication
+
+Static `headers` suit credentials that never change. For anything else, set `auth` on the HTTP config. Cortex holds no credentials itself: each kind either asks the consumer for a token or uses credentials the consumer passed in.
+
+| `auth.type` | Use | Consumer supplies |
+|-------------|-----|-------------------|
+| `'bearer'` | API keys, gateway tokens, a secret store | `token()` (read before every request), optional `onUnauthorized()` to refresh after a 401 |
+| `'client_credentials'` | Machine-to-machine OAuth with a shared secret | `clientId`, `clientSecret`, `expectedIssuer`, optional `scope` |
+| `'private_key_jwt'` | Machine-to-machine OAuth with a signed JWT (RFC 7523) | `clientId`, `privateKey`, `algorithm`, `expectedIssuer`, optional `scope` |
+| `'oauth'` | A signed-in user (authorization-code flow with PKCE) | An `McpOAuthClientProvider` (the SDK's `OAuthClientProvider`) |
+
+On a 401 the provider refreshes and the request is retried once. `expectedIssuer` is required for the OAuth grants: if discovery resolves a different authorization server, the SDK fails instead of sending the credential to it.
+
+**The user flow.** The consumer's provider stores tokens, client registrations and the PKCE verifier, and opens the authorization URL in `redirectToAuthorization`. The first connect then rejects with `McpAuthorizationRequiredError` (`awaitingCallback: true`). When the redirect arrives, the consumer checks the `state` parameter against the one its provider generated (the SDK does not) and hands the query to the manager:
+
+```typescript
+try {
+  await agent.connectMcpServer('linear', { transport: 'http', url, auth: { type: 'oauth', provider } });
+} catch (err) {
+  if (!(err instanceof McpAuthorizationRequiredError) || !err.awaitingCallback) throw err;
+  const callback = await waitForRedirect();            // the consumer's callback endpoint
+  if (callback.get('state') !== provider.lastState) throw new Error('state mismatch');
+  await agent.getMcpClientManager().finishAuth('linear', callback);
+}
+```
+
+`finishAuth` exchanges the code (validating the RFC 9207 `iss` parameter) and connects on a fresh transport, which finds the saved tokens. Later connects skip the browser. A bearer token rejected with no `onUnauthorized` also rejects with `McpAuthorizationRequiredError`, with `awaitingCallback: false`.
+
+Connection state never carries credentials: `getConnectionStates()` reports `authType` in place of `auth`, as it reports `hasHeaders` in place of `headers`. `configMatches` compares credentials by value and callbacks or providers by identity.
+
 ## Permission Integration
 
 All tools, regardless of source, flow through the same `beforeToolCall` hook on the pi-agent-core Agent. This hook is the single enforcement point for the permission system.

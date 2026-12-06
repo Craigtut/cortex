@@ -56,6 +56,12 @@ export type {
   McpToolCallProgress,
   McpProtocolMode,
   McpProtocolOptions,
+  McpHttpAuth,
+  McpBearerAuth,
+  McpClientCredentialsAuth,
+  McpPrivateKeyJwtAuth,
+  McpOAuthAuth,
+  McpOAuthClientProvider,
   SkillConfig,
   SkillEntry,
   LoadedSkill,
@@ -265,7 +271,7 @@ export { fromPiAgentTool, assertValidCortexTool } from './tool-contract.js';
 export type { CortexTool, PiAgentTool } from './tool-contract.js';
 
 // MCP Client Manager (Phase 3)
-export { McpClientManager } from './mcp-client.js';
+export { McpAuthorizationRequiredError, McpClientManager } from './mcp-client.js';
 export type { AgentTool } from './mcp-client.js';
 
 // Built-in Tools (Phase 1C)

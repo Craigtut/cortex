@@ -8,8 +8,9 @@
 
 import { afterEach, describe, expect, it } from 'vitest';
 import { fileURLToPath } from 'node:url';
-import { McpClientManager } from '../../src/mcp-client.js';
+import { McpAuthorizationRequiredError, McpClientManager } from '../../src/mcp-client.js';
 import type { McpStdioConfig } from '../../src/types.js';
+import { startHttpMcpServer, type TestHttpServer } from '../helpers/mcp-servers/http-server.js';
 
 const LEGACY_SERVER = fileURLToPath(new URL('../helpers/mcp-servers/legacy-server.mjs', import.meta.url));
 const MODERN_SERVER = fileURLToPath(new URL('../helpers/mcp-servers/modern-server.mjs', import.meta.url));
@@ -106,6 +107,60 @@ describe('McpClientManager against real servers', () => {
       await manager.connect('modern', stdio(MODERN_SERVER));
       expect(manager.getConnectionStates()[0]?.protocolEra).toBe('legacy');
       expect(textOf(await tool(manager, 'modern__echo').execute({ text: 'hi' }))).toBe('echo:hi');
+    });
+  });
+
+  describe('HTTP authentication', () => {
+    const servers: TestHttpServer[] = [];
+    afterEach(async () => {
+      await Promise.all(servers.splice(0).map((server) => server.close()));
+    });
+
+    it('attaches a consumer bearer token to every request', async () => {
+      const server = await startHttpMcpServer({ acceptToken: () => 'secret-1' });
+      servers.push(server);
+      const manager = createManager();
+      await manager.connect('svc', { transport: 'http', url: server.url, auth: { type: 'bearer', token: () => 'secret-1' } });
+      expect(textOf(await tool(manager, 'svc__echo').execute({ text: 'hi' }))).toBe('echo:hi');
+      expect(server.authorizations.length).toBeGreaterThan(0);
+      expect(server.authorizations.every((value) => value === 'Bearer secret-1')).toBe(true);
+    });
+
+    it('fails with McpAuthorizationRequiredError when the token is rejected and cannot be refreshed', async () => {
+      const server = await startHttpMcpServer({ acceptToken: () => 'secret-1' });
+      servers.push(server);
+      const manager = createManager();
+      const error = await manager
+        .connect('svc', { transport: 'http', url: server.url, auth: { type: 'bearer', token: () => 'stale' } })
+        .catch((err: unknown) => err);
+      expect(error).toBeInstanceOf(McpAuthorizationRequiredError);
+      expect((error as McpAuthorizationRequiredError).awaitingCallback).toBe(false);
+      expect(manager.isAwaitingAuth('svc')).toBe(false);
+    });
+
+    it('refreshes through onUnauthorized and retries', async () => {
+      let current = 'stale';
+      const server = await startHttpMcpServer({ acceptToken: () => 'fresh' });
+      servers.push(server);
+      const manager = createManager();
+      await manager.connect('svc', {
+        transport: 'http',
+        url: server.url,
+        auth: { type: 'bearer', token: () => current, onUnauthorized: () => { current = 'fresh'; } },
+      });
+      expect(textOf(await tool(manager, 'svc__echo').execute({ text: 'ok' }))).toBe('echo:ok');
+      expect(server.authorizations[0]).toBe('Bearer stale');
+    });
+
+    it('never surfaces credentials in connection state', async () => {
+      const server = await startHttpMcpServer({ acceptToken: () => 'secret-1' });
+      servers.push(server);
+      const manager = createManager();
+      await manager.connect('svc', { transport: 'http', url: server.url, auth: { type: 'bearer', token: () => 'secret-1' } });
+      const [state] = manager.getConnectionStates();
+      expect(state?.config).toMatchObject({ authType: 'bearer', hasHeaders: false });
+      expect(JSON.stringify(state)).not.toContain('secret-1');
+      expect(state?.config).not.toHaveProperty('auth');
     });
   });
 

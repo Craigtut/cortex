@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { Client } from '@modelcontextprotocol/client';
-import { DEFAULT_MCP_STDIO_MAX_MESSAGE_BYTES, McpClientManager } from '../../src/mcp-client.js';
+import { DEFAULT_MCP_STDIO_MAX_MESSAGE_BYTES, McpAuthorizationRequiredError, McpClientManager } from '../../src/mcp-client.js';
 import { cortexPackageVersion } from '../../src/package-version.js';
 import type { McpStdioConfig, McpHttpConfig } from '../../src/types.js';
 
@@ -81,9 +81,12 @@ const {
   }
 
   class MockHttpClass {
+    static instances: MockHttpClass[] = [];
+    constructor(readonly url: URL, readonly options: Record<string, unknown> = {}) { MockHttpClass.instances.push(this); }
     start = vi.fn();
     close = vi.fn();
     send = vi.fn();
+    finishAuth = vi.fn(async () => {});
     private _onclose: (() => void) | undefined;
     set onclose(handler: (() => void) | undefined) {
       this._onclose = handler;
@@ -119,6 +122,11 @@ vi.mock('@modelcontextprotocol/client', () => ({
     set onclose(handler: (() => void) | undefined) { setClientOnclose(handler); },
   })),
   StreamableHTTPClientTransport: MockHttpClass,
+  UnauthorizedError: class UnauthorizedError extends Error {
+    static isInstance(value: unknown): boolean { return value instanceof UnauthorizedError; }
+  },
+  ClientCredentialsProvider: class { readonly kind = 'client_credentials'; constructor(readonly options: unknown) {} },
+  PrivateKeyJwtProvider: class { readonly kind = 'private_key_jwt'; constructor(readonly options: unknown) {} },
 }));
 
 vi.mock('@modelcontextprotocol/client/stdio', () => ({
@@ -948,6 +956,90 @@ describe('McpClientManager', () => {
       } finally {
         vi.useRealTimers();
       }
+    });
+  });
+
+  describe('HTTP authentication', () => {
+    const url = 'https://mcp.example.com/mcp';
+    function lastHttpTransport() {
+      return MockHttpClass.instances.at(-1)!;
+    }
+
+    it('builds the SDK machine-auth providers from credentials', async () => {
+      await manager.connect('cc', {
+        transport: 'http', url,
+        auth: { type: 'client_credentials', clientId: 'job', clientSecret: 's3cret', expectedIssuer: 'https://auth.example.com', scope: 'read' },
+      });
+      expect(lastHttpTransport().options.authProvider).toMatchObject({
+        kind: 'client_credentials',
+        options: { clientId: 'job', clientSecret: 's3cret', expectedIssuer: 'https://auth.example.com', scope: 'read' },
+      });
+
+      await manager.connect('jwt', {
+        transport: 'http', url,
+        auth: { type: 'private_key_jwt', clientId: 'job', privateKey: 'PEM', algorithm: 'RS256', expectedIssuer: 'https://auth.example.com' },
+      });
+      expect(lastHttpTransport().options.authProvider).toMatchObject({ kind: 'private_key_jwt' });
+    });
+
+    it('passes an OAuth provider through unchanged', async () => {
+      const provider = { redirectUrl: 'http://localhost/cb' } as never;
+      await manager.connect('svc', { transport: 'http', url, auth: { type: 'oauth', provider } });
+      expect(lastHttpTransport().options.authProvider).toBe(provider);
+    });
+
+    it('holds an OAuth flow for finishAuth, then connects on a fresh transport', async () => {
+      const { UnauthorizedError } = await import('@modelcontextprotocol/client');
+      const provider = {} as never;
+      mockClientConnect.mockRejectedValueOnce(new UnauthorizedError('redirected'));
+
+      const error = await manager
+        .connect('svc', { transport: 'http', url, auth: { type: 'oauth', provider } })
+        .catch((err: unknown) => err);
+      expect(error).toBeInstanceOf(McpAuthorizationRequiredError);
+      expect(error).toMatchObject({ serverName: 'svc', awaitingCallback: true });
+      expect(manager.isAwaitingAuth('svc')).toBe(true);
+      const flowTransport = lastHttpTransport();
+
+      await manager.finishAuth('svc', '?code=abc&state=xyz&iss=https%3A%2F%2Fauth.example.com');
+      expect(flowTransport.finishAuth).toHaveBeenCalledTimes(1);
+      const params = flowTransport.finishAuth.mock.calls[0]![0] as URLSearchParams;
+      expect(params.get('code')).toBe('abc');
+      expect(lastHttpTransport()).not.toBe(flowTransport);
+      expect(manager.isConnected('svc')).toBe(true);
+      expect(manager.isAwaitingAuth('svc')).toBe(false);
+    });
+
+    it('rejects finishAuth with no flow waiting, and forgets flows on disconnect', async () => {
+      await expect(manager.finishAuth('svc', 'code=abc')).rejects.toThrow('No OAuth flow is waiting');
+      const { UnauthorizedError } = await import('@modelcontextprotocol/client');
+      mockClientConnect.mockRejectedValueOnce(new UnauthorizedError('redirected'));
+      await manager.connect('svc', { transport: 'http', url, auth: { type: 'oauth', provider: {} as never } }).catch(() => {});
+      await manager.disconnect('svc');
+      expect(manager.isAwaitingAuth('svc')).toBe(false);
+    });
+
+    it('compares auth by credential value and by callback identity', async () => {
+      const token = () => 't';
+      await manager.connect('b', { transport: 'http', url, auth: { type: 'bearer', token } });
+      expect(manager.configMatches('b', { transport: 'http', url, auth: { type: 'bearer', token } })).toBe(true);
+      expect(manager.configMatches('b', { transport: 'http', url, auth: { type: 'bearer', token: () => 't' } })).toBe(false);
+      expect(manager.configMatches('b', { transport: 'http', url })).toBe(false);
+
+      const cc = { type: 'client_credentials' as const, clientId: 'a', clientSecret: 'one', expectedIssuer: 'https://i' };
+      await manager.connect('c', { transport: 'http', url, auth: cc });
+      expect(manager.configMatches('c', { transport: 'http', url, auth: { ...cc } })).toBe(true);
+      expect(manager.configMatches('c', { transport: 'http', url, auth: { ...cc, clientSecret: 'two' } })).toBe(false);
+    });
+
+    it('redacts auth from connection state', async () => {
+      await manager.connect('c', {
+        transport: 'http', url,
+        auth: { type: 'client_credentials', clientId: 'a', clientSecret: 'one', expectedIssuer: 'https://i' },
+      });
+      const config = manager.getConnectionStates()[0]!.config;
+      expect(config).toMatchObject({ authType: 'client_credentials' });
+      expect(JSON.stringify(config)).not.toContain('one');
     });
   });
 
