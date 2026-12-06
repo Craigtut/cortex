@@ -338,6 +338,60 @@ export interface Decision {
   command: string | null;
 }
 
+export interface AskItem {
+  askId: string;
+  /** The permission asked about. */
+  kind: string;
+  loopPath: string | null;
+  openedAt: number;
+  voicedAt: number | null;
+  settledAt: number | null;
+  /** The ruling with the same askId, once there is one. */
+  decision: 'allow' | 'deny' | null;
+}
+
+/** The Gates view: how tool calls fared at each gate. */
+export interface GatesReport {
+  funnel: {
+    requested: number;
+    permissionDenied: number;
+    safetyBlocked: number;
+    executed: number;
+    /** Started with no result recorded: still running, or cut off when the process ended. */
+    unfinished: number;
+    sandboxDenied: number;
+  };
+  decisions: Array<Decision & { args: string | null }>;
+  asks: AskItem[];
+}
+
+export interface CacheCallRow {
+  callId: string;
+  loopPath: string | null;
+  purpose: CallPurpose;
+  modelId: string;
+  startedAt: number;
+  verdict: CacheVerdict;
+  read: number;
+  written: number;
+  uncached: number;
+  lostTokens: number;
+  /** Why it diverged from the previous call, normalized for grouping. */
+  cause: string | null;
+  costUsd: number;
+}
+
+/** The Cache view: verdicts per call, breaks by cause, and money by loop and purpose. */
+export interface CacheReport {
+  calls: CacheCallRow[];
+  causes: Array<{ cause: string; breaks: number; lostTokens: number; callIds: string[] }>;
+  byLoop: Array<{ loopPath: string; calls: number; costUsd: number; read: number; input: number }>;
+  byPurpose: CostBreakdown['byPurpose'];
+  /** Models that never reported a cache read or write across at least two calls. */
+  uncachedModels: Array<{ modelId: string; calls: number }>;
+  expired: { count: number; maxIdleMs: number; retentionMs: number | null };
+}
+
 /** The latest snapshot of a state domain, as the app reported it. */
 export interface StateSnapshot {
   agentId: string | null;

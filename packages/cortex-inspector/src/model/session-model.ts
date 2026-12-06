@@ -13,6 +13,7 @@ import { analyzeCache, type BetweenEvents, type CacheSide } from '../analysis/ca
 import { calibrate, messageSize, type MessageSize } from '../analysis/tokens.js';
 import type {
   AgentState,
+  AskState,
   BlobSource,
   CallState,
   DecisionState,
@@ -43,6 +44,7 @@ export class SessionModel {
   readonly logs: LogLine[] = [];
   readonly alerts: Alert[] = [];
   readonly decisions: DecisionState[] = [];
+  readonly asks = new Map<string, AskState>();
   readonly gaps: Array<{ dropped: number; fromSeq: number; toSeq: number; reason: string }> = [];
   readonly snapshots = new Map<string, { agentId: string | null; domain: string; loopPath: string | null; ts: number; data: unknown }>();
   /** Calls by toolCallId announced in a response, for linking tool calls to the call that asked. */
@@ -143,6 +145,13 @@ export class SessionModel {
       case 'tool.persisted': {
         const tool = this.toolFor(record.data.toolCallId, record);
         tool.persisted = { mode: record.data.mode, originalSize: record.data.originalSize, keptSize: record.data.keptSize };
+        return;
+      }
+      case 'permission.ask': {
+        const ask = this.asks.get(record.data.askId) ?? { askId: record.data.askId, kind: record.data.kind, loopPath: record.scope.loopPath ?? null, openedAt: record.ts, voicedAt: null, settledAt: null };
+        if (record.data.state === 'voiced') ask.voicedAt = record.ts;
+        if (record.data.state === 'settled') ask.settledAt = record.ts;
+        this.asks.set(ask.askId, ask);
         return;
       }
       case 'permission.decision': {

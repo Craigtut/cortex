@@ -5,6 +5,8 @@
 
 import type {
   CostBreakdown,
+  CacheReport,
+  GatesReport,
   Decision,
   DuplexLogEntry,
   StateSnapshot,
@@ -28,6 +30,8 @@ import type {
 import { exchangeStart, groupExchanges, type ExchangeIndex } from '../analysis/exchanges.js';
 import { costBreakdown, usageBaselines } from '../analysis/cost.js';
 import { duplexLog } from '../analysis/duplex-log.js';
+import { gatesReport } from '../analysis/gates.js';
+import { cacheReport } from '../analysis/cache-report.js';
 import { formatDuration, formatTokens, formatUsd } from '../analysis/format.js';
 import type { SessionRow } from '../store/store.js';
 import type { SessionModel } from './session-model.js';
@@ -349,6 +353,14 @@ export class SessionQueries {
     return [...this.model.snapshots.values()]
       .filter((s) => (!filter.domain || s.domain === filter.domain) && (!filter.loopPath || s.loopPath === filter.loopPath))
       .map((s) => ({ agentId: s.agentId, loopPath: s.loopPath, domain: s.domain, ts: s.ts, data: s.data }));
+  }
+
+  gates(): GatesReport {
+    return gatesReport(this.model);
+  }
+
+  cacheReport(): CacheReport {
+    return cacheReport([...this.model.calls.values()], this.cost().byPurpose);
   }
 
   duplexLog(): DuplexLogEntry[] {

@@ -77,6 +77,15 @@ export interface ToolState {
   persisted: { mode: string; originalSize: number; keptSize: number } | null;
 }
 
+export interface AskState {
+  askId: string;
+  kind: string;
+  loopPath: string | null;
+  openedAt: number;
+  voicedAt: number | null;
+  settledAt: number | null;
+}
+
 export interface DecisionState {
   seq: number;
   ts: number;

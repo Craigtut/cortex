@@ -90,6 +90,8 @@ export function createApi(deps: ApiDeps): (req: IncomingMessage, res: ServerResp
     if (kind === 'permission' || kind === 'safety' || kind === 'sandbox') filter.kind = kind;
     return session(params['id']).queries.decisions(filter);
   });
+  route('GET', '/api/sessions/:id/gates', ({ params }) => session(params['id']).queries.gates());
+  route('GET', '/api/sessions/:id/cache', ({ params }) => session(params['id']).queries.cacheReport());
   route('GET', '/api/sessions/:id/state', ({ params, query }) => {
     const filter: { domain?: string; loopPath?: string } = {};
     if (query.get('domain')) filter.domain = query.get('domain')!;

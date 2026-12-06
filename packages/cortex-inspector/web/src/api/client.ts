@@ -9,6 +9,8 @@ import type {
   Selection,
   Alert,
   CallDetail,
+  CacheReport,
+  GatesReport,
   CallListItem,
   Exchange,
   LiveNotice,
@@ -103,6 +105,14 @@ export function useLogs(id: string) {
 
 export function useAlerts(id: string) {
   return useQuery({ queryKey: keys.part(id, 'alerts'), queryFn: () => request<Alert[]>(`/api/sessions/${id}/alerts`) });
+}
+
+export function useGates(id: string) {
+  return useQuery({ queryKey: keys.part(id, 'gates'), queryFn: () => request<GatesReport>(`/api/sessions/${id}/gates`) });
+}
+
+export function useCacheReport(id: string) {
+  return useQuery({ queryKey: keys.part(id, 'cache'), queryFn: () => request<CacheReport>(`/api/sessions/${id}/cache`) });
 }
 
 /** Blobs are content-addressed: fetched once, never stale. */

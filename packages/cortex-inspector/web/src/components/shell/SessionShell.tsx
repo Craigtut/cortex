@@ -209,8 +209,8 @@ const VIEWS = [
   { to: '/s/$sessionId/context', label: 'context', built: true },
   { to: '/s/$sessionId/memory', label: 'memory', built: true },
   { to: '/s/$sessionId/timeline', label: 'timeline', built: false },
-  { to: '/s/$sessionId/cache', label: 'cache', built: false },
-  { to: '/s/$sessionId/gates', label: 'gates', built: false },
+  { to: '/s/$sessionId/cache', label: 'cache', built: true },
+  { to: '/s/$sessionId/gates', label: 'gates', built: true },
 ] as const;
 
 function ViewTabs({ sessionId, summary }: { sessionId: string; summary: SessionSummary }) {
