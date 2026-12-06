@@ -161,13 +161,30 @@ function overlayList(overlay: unknown): {
 }
 
 describe('sandboxCommand handler', () => {
-  it('prints the status report with no argument', async () => {
-    const { session, notifications, setSandboxRung } = makeFakeSession();
-    await sandboxCommand.handler(session, []);
-    expect(notifications).toHaveLength(1);
-    expect(notifications[0]!.title).toBe('Sandbox');
-    expect(notifications[0]!.message).toContain('Rung: workspace');
+  it('opens a rung picker with no argument and applies the pick', async () => {
+    const { session, overlays, setSandboxRung } = makeFakeSession();
+    const done = sandboxCommand.handler(session, []);
+    expect(overlays).toHaveLength(1);
+    overlayList(overlays[0]).onSelect?.({ value: 'trusted', label: 'trusted' });
+    await done;
+    expect(setSandboxRung).toHaveBeenCalledWith('trusted');
+  });
+
+  it('changes nothing when the picker lands on the current rung', async () => {
+    const { session, overlays, notifications, setSandboxRung } = makeFakeSession();
+    const done = sandboxCommand.handler(session, []);
+    overlayList(overlays[0]).onSelect?.({ value: 'workspace', label: 'workspace (current)' });
+    await done;
     expect(setSandboxRung).not.toHaveBeenCalled();
+    expect(notifications).toEqual([]);
+  });
+
+  it('shows the full report from the picker', async () => {
+    const { session, overlays, notifications } = makeFakeSession();
+    const done = sandboxCommand.handler(session, []);
+    overlayList(overlays[0]).onSelect?.({ value: 'status', label: 'Show full status' });
+    await done;
+    expect(notifications[0]!.message).toContain('Rung: workspace');
   });
 
   it('prints the status report for the explicit status argument', async () => {

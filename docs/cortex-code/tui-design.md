@@ -88,6 +88,24 @@ When YOLO mode is active, append a `YOLO` badge in amber after the mode badge:
 
 Changing a setting the footer shows (YOLO mode, effort, model, context window) posts nothing to the transcript: the footer is the confirmation. Only what the footer cannot say gets a notice, such as a failed switch or effort clamped to what the model supports.
 
+In fullscreen, each setting the footer shows opens its menu on click, the same as typing the command:
+
+| Segment | Opens |
+|---------|-------|
+| `⚡ YOLO` | `/yolo` (turns it off) |
+| `duplex` | `/settings general`, where agent mode lives |
+| `E:High` | `/effort` |
+| `sandbox: workspace` | `/sandbox`, the rung picker |
+| `provider/model` | `/model` |
+| `†` | `/status`, which explains the degraded setting |
+| `anthropic login expired · /login`, `login expires in 5h` | `/login` |
+| `12.4k/200k tokens` | `/context-window` |
+| `mem 3.2k` | `/memory` |
+
+The mode badge and branch are plain text, so they stay selectable.
+
+Hovering a clickable part underlines it and asks the terminal for a pointing-hand cursor (OSC 22; terminals without it ignore the request). The same applies to the transcript's clickable parts: a work block's line, a call's header inside an expanded block, and a notice whose action names a command (`run /login to reconnect` runs `/login`). One `HoverTracker` (`tui/pointer-hover.ts`) owns the hover. A component claims it when the pointer moves over one of its clickable parts. pi-tui never reports the pointer leaving, so the fullscreen layout's root clears the hover on any move nothing else claimed. Under tmux, zellij, and screen, pi-tui doesn't track plain pointer motion, so clicks still work there but nothing highlights.
+
 ## Input Editor
 
 The pi-tui Editor component handles multi-line input with emacs-style keybindings (Ctrl+A/E/K/Y, word movement, undo/redo, bracketed paste). The editor sits between two horizontal rule borders.

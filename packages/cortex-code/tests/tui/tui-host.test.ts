@@ -6,6 +6,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Container, Text, type Component, type TuiAltScreen } from '@earendil-works/pi-tui';
 import { TuiHost } from '../../src/tui/screen/tui-host.js';
+import { HoverTracker } from '../../src/tui/pointer-hover.js';
 import { DEFAULT_DISPLAY_SETTINGS, type DisplaySettings } from '../../src/config/display-settings.js';
 import { FakeTerminal } from '../helpers/fake-terminal.js';
 
@@ -30,7 +31,7 @@ afterEach(() => {
 
 function harness(settings: Partial<DisplaySettings> = {}, lines = 0): Harness {
   const terminal = new FakeTerminal(60, 12);
-  const host = new TuiHost({ terminal, settings: { ...DEFAULT_DISPLAY_SETTINGS, ...settings } });
+  const host = new TuiHost({ terminal, settings: { ...DEFAULT_DISPLAY_SETTINGS, ...settings }, hover: new HoverTracker(() => {}) });
   hosts.push(host);
   const transcript = new Container();
   for (let i = 1; i <= lines; i++) transcript.addChild(new Text(`line-${i}`, 0, 0));

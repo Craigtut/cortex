@@ -237,6 +237,9 @@ Typing `/` in the input editor triggers a command picker overlay. The picker sho
 | `/login` | Add a provider (re-runs provider setup flow) |
 | `/logout` | Remove credentials for a provider |
 | `/yolo` | Toggle YOLO mode (bypass permissions) |
+| `/memory` | See what observational memory has recorded, or compact now |
+| `/sandbox` | Pick the sandbox rung; `/sandbox status` prints the full report, `/sandbox <rung>` sets one directly |
+| `/settings` | Display, General, and Model settings; `/settings <tab>` opens that tab |
 | `/exit` | Exit the application |
 
 Commands are registered as simple objects with a name, description, and handler. Skills discovered from `.cortex/skills/` directories also appear in the command picker as `/skill-name`.

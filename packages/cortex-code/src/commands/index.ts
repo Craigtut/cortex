@@ -18,6 +18,7 @@ import { mcpReloadCommand } from './mcp-reload.js';
 import { sandboxCommand } from './sandbox.js';
 import { statusCommand } from './status.js';
 import { settingsCommand } from './settings.js';
+import { memoryCommand } from './memory.js';
 
 /**
  * The part of the session slash commands reach. Picked from Session itself
@@ -121,4 +122,5 @@ export function registerBuiltinCommands(): void {
   registerCommand(mcpReloadCommand);
   registerCommand(sandboxCommand);
   registerCommand(settingsCommand);
+  registerCommand(memoryCommand);
 }

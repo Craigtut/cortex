@@ -5,6 +5,7 @@ import { colors, markdownTheme } from './theme.js';
 import { addSplitFlapBoard } from './split-flap.js';
 import { WorkBlock } from './renderers/work-block.js';
 import { Notice, type NoticeContent, type NoticeSeverity } from './notice.js';
+import { NO_HOVER, type HoverTracker } from './pointer-hover.js';
 // Import renderers to trigger their self-registration with the registry
 import './renderers/read-renderer.js';
 import './renderers/edit-renderer.js';
@@ -76,6 +77,9 @@ export class TranscriptManager {
   /** The block tool calls are joining now; prose or the turn's end closes it. */
   private activeBlock: WorkBlock | null = null;
   private lastExpandable: ExpandableTranscriptItem | null = null;
+  /** Runs a slash command, as if typed: a notice's action ("run /login") is clickable. */
+  onRunCommand: ((command: string) => void) | null = null;
+  private hover: HoverTracker = NO_HOVER;
   /** Track running sub-agent IDs for the activity indicator. */
   private runningSubAgents = new Set<string>();
   private activityIndicator: Text | null = null;
@@ -94,6 +98,11 @@ export class TranscriptManager {
     private activityContainer?: Container,
     private diagnostics?: FreezeDiagnostics,
   ) {}
+
+  /** The hover fullscreen's clickable rows share (work blocks, notices with a command). */
+  setHoverTracker(hover: HoverTracker): void {
+    this.hover = hover;
+  }
 
   /**
    * Request a TUI render, throttled to avoid flooding the terminal with output
@@ -410,6 +419,8 @@ export class TranscriptManager {
     this.currentAssistantText = '';
     this.assistantTurnText = '';
     this.currentAssistantSegmentStart = 0;
+    // A hovered row may be one of those just removed.
+    this.hover.release();
     this.toolCalls.clear();
     this.workBlocks = [];
     this.activeBlock = null;
@@ -562,7 +573,7 @@ export class TranscriptManager {
   private getOrCreateWorkBlock(): WorkBlock {
     if (this.activeBlock) return this.activeBlock;
     this.maybeAddSpacer(true);
-    const block = WorkBlock.forTui(this.tui);
+    const block = WorkBlock.forTui(this.tui, this.hover);
     this.chatContainer.addChild(block);
     this.workBlocks.push(block);
     this.activeBlock = block;
@@ -584,7 +595,7 @@ export class TranscriptManager {
   private addNotice(content: NoticeContent, category: 'routine-notification' | 'other'): void {
     const packs = category === 'routine-notification' && this.lastAddedItemCategory === 'routine-notification';
     if (!packs) this.maybeAddSpacer(false);
-    this.chatContainer.addChild(new Notice(content));
+    this.chatContainer.addChild(new Notice(content, { onCommand: this.onRunCommand ?? undefined, hover: this.hover }));
     this.lastAddedItemCategory = category;
     if (category === 'routine-notification') this.diagnostics?.recordTranscriptMutation('notification_routine');
   }

@@ -109,14 +109,21 @@ export function formatSandboxStatus(view: SandboxStatusView): string {
 
 export const sandboxCommand: Command = {
   name: 'sandbox',
-  description: 'Show sandbox status or change the trust rung (restricted|workspace|trusted|off)',
+  description: 'Pick the trust rung, or /sandbox status|restricted|workspace|trusted|off',
   handler: async (session, args) => {
     const app = session.getApp();
     if (!app) return;
 
     const arg = (args[0] ?? '').toLowerCase();
 
-    if (arg === '' || arg === 'status') {
+    // No argument opens the picker, like /model and /effort.
+    if (arg === '') {
+      const choice = await pickRung(session);
+      if (choice) await sandboxCommand.handler(session, [choice]);
+      return;
+    }
+
+    if (arg === 'status') {
       app.transcript.addNotification(
         'Sandbox',
         formatSandboxStatus({
@@ -206,3 +213,31 @@ export const sandboxCommand: Command = {
     await apply();
   },
 };
+
+/** The rung picker: each rung with what it allows, then the full report. */
+function pickRung(session: Parameters<Command['handler']>[0]): Promise<string | null> {
+  const app = session.getApp();
+  if (!app) return Promise.resolve(null);
+  const current = session.getSandboxRung();
+  const items: SelectItem[] = [
+    ...RUNGS.map((rung) => ({
+      value: rung,
+      label: rung === current ? `${rung} (current)` : rung,
+      description: rung === 'off' ? 'No containment: full user access.' : RUNG_SUMMARIES[rung],
+    })),
+    { value: 'status', label: 'Show full status', description: 'Backend, enforcement, paths, and domains' },
+  ];
+  const list = new SelectList(items, items.length, selectListTheme);
+  list.setSelectedIndex(Math.max(0, RUNGS.indexOf(current)));
+  const handle = app.tui.showOverlay(new OverlayBox(list, 'Sandbox'), { anchor: 'center', width: '60%', maxHeight: 12 });
+  return new Promise((resolve) => {
+    const finish = (value: string | null) => {
+      handle.hide();
+      app.focusEditor();
+      // Picking the rung already in force changes nothing; say nothing.
+      resolve(value === current ? null : value);
+    };
+    list.onSelect = (item) => finish(item.value);
+    list.onCancel = () => finish(null);
+  });
+}

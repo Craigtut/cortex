@@ -1,6 +1,45 @@
-import { type Component, type TUI, visibleWidth, truncateToWidth } from '@earendil-works/pi-tui';
+import {
+  type Component,
+  type TUI,
+  type TuiMouseEvent,
+  type TuiMouseEventResult,
+  visibleWidth,
+  truncateToWidth,
+} from '@earendil-works/pi-tui';
 import chalk from 'chalk';
 import { colors } from './theme.js';
+import { NO_HOVER, type HoverOwner, type HoverTracker } from './pointer-hover.js';
+
+/**
+ * A run of footer text. One with a `command` is clickable in fullscreen: a
+ * click runs the slash command that opens that setting's menu, the same as
+ * typing it.
+ */
+interface Piece {
+  /** Pre-colored. */
+  text: string;
+  command?: string;
+}
+
+/** Where a clickable piece landed in the last render, in columns. */
+interface Hotspot {
+  start: number;
+  end: number;
+  command: string;
+}
+
+/** Concatenate pieces, recording where each clickable one landed. */
+function place(pieces: readonly Piece[], startColumn: number, hotspots: Hotspot[]): string {
+  let column = startColumn;
+  let out = '';
+  for (const piece of pieces) {
+    const width = visibleWidth(piece.text);
+    if (piece.command && width > 0) hotspots.push({ start: column, end: column + width, command: piece.command });
+    out += piece.text;
+    column += width;
+  }
+  return out;
+}
 
 /**
  * Trouble with the active provider's login, shown in place of (or after)
@@ -120,7 +159,7 @@ const RESOLUTION_MARK = '†';
  * Footer status bar with progressive reduction.
  * Picks the most detailed layout that fits the terminal width.
  */
-export class StatusBar implements Component {
+export class StatusBar implements Component, HoverOwner {
   private state: StatusBarState = {
     mode: 'build',
     modeCount: 1,
@@ -140,6 +179,13 @@ export class StatusBar implements Component {
     sandboxEnforcement: 'none',
     credentialAlert: null,
   };
+
+  /** Runs a footer piece's slash command. Unset (inline, tests): nothing is clickable. */
+  onCommand: ((command: string) => void) | null = null;
+  private hover: HoverTracker = NO_HOVER;
+  /** The command of the hovered piece, underlined while the pointer is on it. */
+  private hovered: string | null = null;
+  private hotspots: Hotspot[] = [];
 
   private hintText: string | null = null;
   private hintTimer: ReturnType<typeof setTimeout> | null = null;
@@ -165,6 +211,35 @@ export class StatusBar implements Component {
   /** Provide TUI reference for driving pulse animation renders. */
   setTui(tui: TUI): void {
     this.tui = tui;
+  }
+
+  setHoverTracker(hover: HoverTracker): void {
+    this.hover = hover;
+  }
+
+  endHover(): void {
+    this.hovered = null;
+  }
+
+  /**
+   * Fullscreen mouse: a click on a clickable piece runs its command; moving
+   * over one underlines it. Anything else falls through (text selection).
+   */
+  handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+    if (!this.onCommand) return undefined;
+    const hit = this.hotspots.find((spot) => event.x >= spot.start && event.x < spot.end);
+    if (event.type === 'move') {
+      if (!hit) return undefined;
+      const changed = this.hovered !== hit.command || !this.hover.isHovering(this);
+      this.hover.claim(this);
+      this.hovered = hit.command;
+      return { handled: true, render: changed };
+    }
+    if (event.type === 'click' && event.button === 'left' && hit) {
+      this.onCommand(hit.command);
+      return { handled: true };
+    }
+    return undefined;
   }
 
   /** Show a temporary hint in place of the model text. Auto-clears after durationMs. */
@@ -207,9 +282,7 @@ export class StatusBar implements Component {
     const modelStr = this.hintText ?? (s.provider ? `${s.provider}/${s.model}` : s.model);
     // Suppressed while a hint is showing: the hint has replaced the model
     // text entirely, so a mark about the model would be pointing at nothing.
-    const mark = s.resolutionDegraded && this.hintText === null
-      ? colors.muted(` ${RESOLUTION_MARK}`)
-      : '';
+    const mark = s.resolutionDegraded && this.hintText === null;
     const fullModel = this.modelSegment(modelStr, mark, true);
     const shortModel = this.modelSegment(s.model, mark, false);
     const tokenStr = this.formatTokens(s.contextTokenCount, s.contextTokenLimit);
@@ -240,12 +313,19 @@ export class StatusBar implements Component {
     ];
 
     for (const layout of layouts) {
+      this.hotspots = [];
       const result = layout();
       if (result !== null) return [result];
     }
 
     // Absolute fallback
+    this.hotspots = [];
     return [truncateToWidth(modeBadge || tokenStr, width)];
+  }
+
+  /** A clickable piece, underlined while hovered. */
+  private clickable(text: string, command: string): Piece {
+    return { text: this.hovered === command ? chalk.underline(text) : text, command };
   }
 
   // -------------------------------------------------------------------------
@@ -258,35 +338,42 @@ export class StatusBar implements Component {
     yoloBadge: string,
     effortBadge: string,
     sandboxBadge: string,
-    /** Pre-colored model segment ({@link modelSegment}). */
-    modelSegment: string,
+    /** Pre-colored model pieces ({@link modelSegment}). */
+    modelSegment: Piece[],
     tokenStr: string,
     memStr: string,
     branchStr: string,
     width: number,
   ): string | null {
-    const flags: string[] = [];
-    if (modeBadge) flags.push(colors.bold(colors.primary(modeBadge)));
+    const flags: Piece[] = [];
+    if (modeBadge) flags.push({ text: colors.bold(colors.primary(modeBadge)) });
     // Muted, like the effort badge: a fact about the session, not a warning.
-    if (duplexBadge) flags.push(colors.muted(duplexBadge));
-    if (yoloBadge) flags.push(colors.bold(colors.accent(yoloBadge)));
-    if (effortBadge) flags.push(colors.muted(effortBadge));
-    if (sandboxBadge) flags.push(sandboxBadge); // pre-colored (state-dependent)
-    const flagStr = flags.join('  ');
+    if (duplexBadge) flags.push(this.clickable(colors.muted(duplexBadge), '/settings general'));
+    if (yoloBadge) flags.push(this.clickable(colors.bold(colors.accent(yoloBadge)), '/yolo'));
+    if (effortBadge) flags.push(this.clickable(colors.muted(effortBadge), '/effort'));
+    if (sandboxBadge) flags.push(this.clickable(sandboxBadge, '/sandbox')); // pre-colored (state-dependent)
 
-    const left = (flagStr ? flagStr + colors.muted(' | ') : '') + modelSegment;
+    const leftPieces: Piece[] = [];
+    flags.forEach((flag, index) => {
+      if (index > 0) leftPieces.push({ text: '  ' });
+      leftPieces.push(flag);
+    });
+    if (flags.length > 0) leftPieces.push({ text: colors.muted(' | ') });
+    leftPieces.push(...modelSegment);
 
-    const right = this.colorizeTokens(tokenStr)
-      + (memStr ? colors.muted('  ') + memStr : '')
-      + (branchStr ? colors.muted('   ') + colors.muted(branchStr) : '');
+    const rightPieces: Piece[] = [this.clickable(this.colorizeTokens(tokenStr), '/context-window')];
+    if (memStr) rightPieces.push({ text: colors.muted('  ') }, this.clickable(memStr, '/memory'));
+    if (branchStr) rightPieces.push({ text: colors.muted('   ') + colors.muted(branchStr) });
 
-    const leftWidth = visibleWidth(left);
-    const rightWidth = visibleWidth(right);
+    const leftWidth = leftPieces.reduce((sum, piece) => sum + visibleWidth(piece.text), 0);
+    const rightWidth = rightPieces.reduce((sum, piece) => sum + visibleWidth(piece.text), 0);
     const totalNeeded = leftWidth + 4 + rightWidth; // 4 = minimum gap
 
     if (totalNeeded > width) return null;
 
     const gap = width - leftWidth - rightWidth;
+    const left = place(leftPieces, 0, this.hotspots);
+    const right = place(rightPieces, leftWidth + gap, this.hotspots);
     return left + ' '.repeat(gap) + right;
   }
 
@@ -294,19 +381,26 @@ export class StatusBar implements Component {
    * The model text with its marks, or the login alert that replaces it. A
    * temporary hint still wins: it is about to clear, and the alert stays.
    */
-  private modelSegment(modelText: string, mark: string, withProvider: boolean): string {
+  private modelSegment(modelText: string, mark: boolean, withProvider: boolean): Piece[] {
     const alert = this.state.credentialAlert;
-    if (!alert || this.hintText !== null) return colors.white(modelText) + mark;
+    // A hint ("Press Ctrl+C again to exit") is not the model: not clickable.
+    if (this.hintText !== null) return [{ text: colors.white(modelText) }];
+    const model = this.clickable(colors.white(modelText), '/model');
+    // The dagger asks "what is off?"; /status answers it.
+    const dagger: Piece[] = mark ? [{ text: ' ' }, this.clickable(colors.muted(RESOLUTION_MARK), '/status')] : [];
+    if (!alert) return [model, ...dagger];
     if (alert.kind === 'expiring') {
-      return colors.white(modelText) + mark + colors.accent(` · login expires ${shortExpiresIn(alert.expiresAt - Date.now())}`);
+      return [model, ...dagger, { text: colors.accent(' · ') }, this.clickable(colors.accent(`login expires ${shortExpiresIn(alert.expiresAt - Date.now())}`), '/login')];
     }
+    // The model is unusable until the login is fixed: the whole alert is the way to fix it.
     const what = alert.kind === 'expired' ? 'login expired' : 'not connected';
-    return colors.error(withProvider ? `${alert.provider} ${what}` : what) + colors.muted(' · ') + colors.accent('/login');
+    return [this.clickable(colors.error(withProvider ? `${alert.provider} ${what}` : what) + colors.muted(' · ') + colors.accent('/login'), '/login')];
   }
 
   private layoutMinimal(modeBadge: string, tokenStr: string, width: number): string | null {
     const left = modeBadge ? colors.bold(colors.primary(modeBadge)) : '';
-    const right = this.colorizeTokens(tokenStr);
+    const tokens = this.clickable(this.colorizeTokens(tokenStr), '/context-window');
+    const right = tokens.text;
     const leftWidth = visibleWidth(left);
     const rightWidth = visibleWidth(right);
     const totalNeeded = leftWidth + 2 + rightWidth;
@@ -314,6 +408,7 @@ export class StatusBar implements Component {
     if (totalNeeded > width) return null;
 
     const gap = width - leftWidth - rightWidth;
+    place([tokens], leftWidth + gap, this.hotspots);
     return left + ' '.repeat(gap) + right;
   }
 

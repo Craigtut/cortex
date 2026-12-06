@@ -161,6 +161,15 @@ describe('/settings', () => {
     await vi.waitFor(() => expect(generalUpdate).toHaveBeenCalledWith('terminalTitle', 'static'));
   });
 
+  it('opens on a named tab: /settings general', async () => {
+    const { s, overlays, generalUpdate } = session();
+    await settingsCommand.handler(s as never, ['general']);
+
+    // No Tab press: Enter lands on General's first row (Terminal title).
+    press(overlays[0], '\r');
+    await vi.waitFor(() => expect(generalUpdate).toHaveBeenCalledWith('terminalTitle', 'static'));
+  });
+
   it('opens the existing picker from a Model row and closes the panel', async () => {
     const { s, hide, overlays } = session();
     await settingsCommand.handler(s as never, []);

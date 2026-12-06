@@ -13,6 +13,7 @@ import { NetworkPromptComponent } from './network-prompt.js';
 import { StatusSpinner } from './spinner.js';
 import { editorTheme } from './theme.js';
 import { TuiHost, type ApplyDisplayResult } from './screen/tui-host.js';
+import { HoverTracker } from './pointer-hover.js';
 import type { DisplayMode, DisplaySettings } from '../config/display-settings.js';
 import type { FreezeDiagnostics } from '../diagnostics/freeze.js';
 import type { NetworkAccessRequest } from '@animus-labs/cortex';
@@ -66,10 +67,13 @@ export class App {
     this.cwd = cwd;
     this.diagnostics = options.diagnostics;
     this.terminal = options.terminal ?? new ProcessTerminal();
+    // Fullscreen's clickable parts share one hover; inline mode sends no mouse events.
+    const hover = new HoverTracker(() => this.tui.requestRender(), (data) => this.terminal.write(data));
     this.host = new TuiHost({
       terminal: this.terminal,
       settings: options.display,
       diagnostics: options.diagnostics,
+      hover,
     });
     this.tui = this.host.tui;
 
@@ -78,6 +82,9 @@ export class App {
     this.statusContainer = new Container();
     this.promptContainer = new Container();
     this.statusBar = new StatusBar();
+    this.statusBar.setHoverTracker(hover);
+    // A footer click runs the command that opens that setting, as if typed.
+    this.statusBar.onCommand = (command) => callbacks.onSubmit(command);
 
     const editorCallbacks: CustomEditorCallbacks = {
       onSubmit: callbacks.onSubmit,
@@ -109,6 +116,8 @@ export class App {
       this.activityContainer,
       this.diagnostics,
     );
+    this.transcript.setHoverTracker(hover);
+    this.transcript.onRunCommand = (command) => callbacks.onSubmit(command);
   }
 
   /** Start the TUI event loop. */

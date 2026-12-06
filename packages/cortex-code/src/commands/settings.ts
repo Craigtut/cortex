@@ -190,8 +190,8 @@ function formatTokens(tokens: number): string {
 
 export const settingsCommand: Command = {
   name: 'settings',
-  description: 'Settings: display, general preferences, and model',
-  handler: (session) => {
+  description: 'Settings: display, general preferences, and model (/settings <tab> opens that tab)',
+  handler: (session, args) => {
     const app = session.getApp();
     if (!app) return;
     const display = session.getDisplayPreferences();
@@ -248,6 +248,8 @@ export const settingsCommand: Command = {
     ];
 
     const panel = new SettingsPanel(tabs, settingsPanelTheme, close);
+    // "/settings general": the footer's duplex badge opens where agent mode lives.
+    if (args[0]) panel.selectTab(args[0].toLowerCase());
     const overlayBox = new OverlayBox(panel, 'Settings');
     overlayBox.setActiveChild(panel);
     handle = app.tui.showOverlay(overlayBox, { anchor: 'center', width: '70%', minWidth: 56 });

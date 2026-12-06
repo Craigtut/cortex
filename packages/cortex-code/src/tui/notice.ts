@@ -11,8 +11,17 @@
  * the transcript's job, so a notice costs exactly the lines it has.
  */
 
-import { type Component, truncateToWidth, visibleWidth, wrapTextWithAnsi } from '@earendil-works/pi-tui';
+import {
+  type Component,
+  type TuiMouseEvent,
+  type TuiMouseEventResult,
+  truncateToWidth,
+  visibleWidth,
+  wrapTextWithAnsi,
+} from '@earendil-works/pi-tui';
+import chalk from 'chalk';
 import { colors } from './theme.js';
+import { NO_HOVER, type HoverOwner, type HoverTracker } from './pointer-hover.js';
 
 /**
  * Visual severity of a notice. It drives the glyph and the title's color;
@@ -42,11 +51,50 @@ export interface NoticeContent {
   body?: string | undefined;
 }
 
-export class Notice implements Component {
+/** The slash command an action names ("run /login to reconnect" -> "/login"), if any. */
+export function commandInAction(action: string | undefined): string | null {
+  return action?.match(/(?:^|\s)(\/[a-z][\w-]*)/)?.[1] ?? null;
+}
+
+export interface NoticeOptions {
+  /** Runs the action's slash command; with it, a click on the notice runs it. */
+  onCommand?: ((command: string) => void) | undefined;
+  hover?: HoverTracker | undefined;
+}
+
+export class Notice implements Component, HoverOwner {
   private cachedWidth = -1;
   private cachedLines: string[] = [];
+  private readonly command: string | null;
+  private readonly hover: HoverTracker;
+  private hovered = false;
 
-  constructor(private readonly content: NoticeContent) {}
+  constructor(private readonly content: NoticeContent, private readonly options: NoticeOptions = {}) {
+    this.command = options.onCommand ? commandInAction(content.action) : null;
+    this.hover = options.hover ?? NO_HOVER;
+  }
+
+  endHover(): void {
+    this.hovered = false;
+    this.cachedWidth = -1;
+  }
+
+  /** In fullscreen, a notice whose action names a command runs it on click. */
+  handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+    if (!this.command) return undefined;
+    if (event.type === 'move') {
+      const changed = !this.hovered || !this.hover.isHovering(this);
+      this.hover.claim(this);
+      this.hovered = true;
+      this.cachedWidth = -1;
+      return { handled: true, render: changed };
+    }
+    if (event.type === 'click' && event.button === 'left') {
+      this.options.onCommand?.(this.command);
+      return { handled: true };
+    }
+    return undefined;
+  }
 
   invalidate(): void {
     this.cachedWidth = -1;
@@ -59,7 +107,7 @@ export class Notice implements Component {
     const separator = colors.muted(' · ');
     const head = [tint(title)];
     if (detail) head.push(colors.muted(detail));
-    if (action) head.push(colors.accent(action));
+    if (action) head.push(this.hovered ? chalk.underline(colors.accent(action)) : colors.accent(action));
 
     const textWidth = Math.max(width - INDENT, 10);
     const pad = ' '.repeat(INDENT);

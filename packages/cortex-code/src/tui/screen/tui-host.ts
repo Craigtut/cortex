@@ -11,6 +11,7 @@ import type { Terminal, TUI, TuiMainScreenRenderState } from '@earendil-works/pi
 import type { DisplayMode, DisplaySettings } from '../../config/display-settings.js';
 import type { FreezeDiagnostics } from '../../diagnostics/freeze.js';
 import { createChatLayout, type ChatLayout, type ChatRegions } from './chat-layout.js';
+import type { HoverTracker } from '../pointer-hover.js';
 import { RenderGuard } from './render-guard.js';
 import { createScreen, FullscreenScreen, InlineScreen, type Screen } from './screens.js';
 import { createTuiReference } from './tui-reference.js';
@@ -24,6 +25,8 @@ export interface TuiHostOptions {
   terminal: Terminal;
   settings: DisplaySettings;
   diagnostics?: FreezeDiagnostics | undefined;
+  /** Shared hover owner for fullscreen's clickable parts. */
+  hover: HoverTracker;
 }
 
 export class TuiHost {
@@ -45,8 +48,11 @@ export class TuiHost {
   private started = false;
   private stopped = false;
 
+  private readonly hover: HoverTracker;
+
   constructor(options: TuiHostOptions) {
     this.terminal = options.terminal;
+    this.hover = options.hover;
     this.settings = { ...options.settings };
     this.guard = new RenderGuard(options.diagnostics);
     this.screen = createScreen(this.settings.mode, this.terminal, this.guard, this.settings);
@@ -66,7 +72,7 @@ export class TuiHost {
    * components (the editor in particular) are built with `tui`.
    */
   mount(regions: ChatRegions): void {
-    this.layout = createChatLayout(regions, this.settings.scrollbar);
+    this.layout = createChatLayout(regions, this.settings.scrollbar, this.hover);
     this.mountOn(this.screen);
   }
 
@@ -84,6 +90,8 @@ export class TuiHost {
   stop(): void {
     if (this.stopped) return;
     this.stopped = true;
+    // Put the pointer cursor back before the terminal is handed back.
+    this.hover.release();
     if (this.screen instanceof FullscreenScreen && this.layout) {
       this.screen.setLayoutRoot(this.layout.exitDocument);
     }
@@ -121,6 +129,8 @@ export class TuiHost {
   }
 
   private switchScreen(): void {
+    // The hovered part and the pointer cursor belong to the screen going away.
+    this.hover.release();
     const previous = this.screen;
     const focus = previous.getFocusedComponent();
     if (previous instanceof InlineScreen) {

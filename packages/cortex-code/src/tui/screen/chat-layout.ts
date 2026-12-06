@@ -18,8 +18,10 @@ import {
   VStack,
   type Component,
   type Container,
+  type TuiMouseEvent,
 } from '@earendil-works/pi-tui';
 import type { ScrollbarVisibility } from '../../config/display-settings.js';
+import type { HoverTracker } from '../pointer-hover.js';
 import { fullscreenTheme } from '../theme.js';
 
 export interface ChatRegions {
@@ -50,7 +52,24 @@ export interface ChatLayout {
   readonly exitDocument: Component;
 }
 
-export function createChatLayout(regions: ChatRegions, scrollbar: ScrollbarVisibility): ChatLayout {
+/**
+ * The fullscreen root. pi-tui offers a mouse event to the deepest component
+ * under the pointer first and the root last, so a move reaching here is one
+ * nothing clickable claimed: whatever was hovered no longer is. It handles
+ * nothing itself, so text selection carries on as before.
+ */
+class ChatRoot extends VStack {
+  constructor(entries: ConstructorParameters<typeof VStack>[0], private readonly hover: HoverTracker) {
+    super(entries);
+  }
+
+  override handleMouse(event: TuiMouseEvent): undefined {
+    if (event.type === 'move') this.hover.release();
+    return undefined;
+  }
+}
+
+export function createChatLayout(regions: ChatRegions, scrollbar: ScrollbarVisibility, hover: HoverTracker): ChatLayout {
   const transcriptView = new ScrollView(regions.transcript, {
     follow: 'end',
     primary: true,
@@ -79,10 +98,10 @@ export function createChatLayout(regions: ChatRegions, scrollbar: ScrollbarVisib
       regions.editor,
       regions.footer,
     ],
-    fullscreen: new VStack([
+    fullscreen: new ChatRoot([
       { component: transcriptView, basis: 0, grow: 1, shrink: 1, minSize: 1 },
       { component: dock, basis: 'auto', grow: 0, shrink: 1, minSize: 1 },
-    ]),
+    ], hover),
     transcriptView,
     exitDocument: regions.transcript,
   };

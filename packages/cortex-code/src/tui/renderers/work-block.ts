@@ -25,6 +25,7 @@ import {
 } from '@earendil-works/pi-tui';
 import chalk from 'chalk';
 import { getToolTheme, type ToolTheme } from '../theme.js';
+import { NO_HOVER, type HoverOwner, type HoverTracker } from '../pointer-hover.js';
 import { formatDuration } from './path-utils.js';
 import { ToolExecutionComponent } from './tool-execution.js';
 import type { ToolStatus } from './types.js';
@@ -67,7 +68,7 @@ const ROW_INDENT = '   ';
 /** Below this a stretch of work is not worth a duration. */
 const NOTABLE_ELAPSED_MS = 1000;
 
-export class WorkBlock implements Component {
+export class WorkBlock implements Component, HoverOwner {
   private readonly entries: WorkEntry[] = [];
   private readonly byId = new Map<string, WorkEntry>();
   private readonly startedAt: number;
@@ -75,17 +76,24 @@ export class WorkBlock implements Component {
   private expanded = false;
   /** Where each row starts in the last render, for routing clicks. */
   private rowOffsets: Array<{ start: number; end: number; row: WorkRow }> = [];
+  /** What the pointer is on: the headline, or a call's header line. */
+  private hovered: 'headline' | WorkRow | null = null;
 
   constructor(
     private readonly createRow: WorkRowFactory,
     private readonly now: () => number = Date.now,
+    private readonly hover: HoverTracker = NO_HOVER,
   ) {
     this.startedAt = now();
   }
 
   /** A block whose rows are the per-tool renderers, animated by `tui`. */
-  static forTui(tui: TUI): WorkBlock {
-    return new WorkBlock((toolName) => new ToolExecutionComponent(toolName, tui, { headerOnlyUntilExpanded: true }));
+  static forTui(tui: TUI, hover: HoverTracker = NO_HOVER): WorkBlock {
+    return new WorkBlock((toolName) => new ToolExecutionComponent(toolName, tui, { headerOnlyUntilExpanded: true }), Date.now, hover);
+  }
+
+  endHover(): void {
+    this.hovered = null;
   }
 
   get isOpen(): boolean {
@@ -150,6 +158,7 @@ export class WorkBlock implements Component {
   }
 
   dispose(): void {
+    this.hover.forget(this);
     for (const entry of this.entries) entry.row.dispose();
   }
 
@@ -158,6 +167,15 @@ export class WorkBlock implements Component {
    * once the block is open, expands or collapses that call's output.
    */
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+    if (event.type === 'move') {
+      // The headline, or a call's header line once expanded: the parts a click toggles.
+      const target = event.y === 0 ? 'headline' : this.rowOffsets.find((offset) => offset.start === event.y)?.row ?? null;
+      if (!target) return undefined;
+      const changed = this.hovered !== target || !this.hover.isHovering(this);
+      this.hover.claim(this);
+      this.hovered = target;
+      return { handled: true, render: changed };
+    }
     if (event.type !== 'click' || event.button !== 'left') return undefined;
     if (event.y === 0 || !this.expanded) {
       this.toggleExpand();
@@ -182,7 +200,9 @@ export class WorkBlock implements Component {
       for (const entry of this.entries) {
         const rowLines = entry.row.render(rowWidth);
         this.rowOffsets.push({ start: lines.length, end: lines.length + rowLines.length, row: entry.row });
-        for (const line of rowLines) lines.push(ROW_INDENT + line);
+        rowLines.forEach((line, index) => {
+          lines.push(ROW_INDENT + (index === 0 && this.hovered === entry.row ? chalk.underline(line) : line));
+        });
       }
     }
     return lines.map((line) => (visibleWidth(line) > width ? truncateToWidth(line, width) : line));
@@ -206,7 +226,7 @@ export class WorkBlock implements Component {
       const roomBesideAction = width - 3 - 4 - visibleWidth(action);
       const tallyWidth = Math.min(visibleWidth(tally), Math.max(Math.floor(width * 0.5), roomBesideAction));
       const actionWidth = Math.max(width - 3 - (tallyWidth > 0 ? tallyWidth + 4 : 0), 10);
-      const left = `${glyph}  ${truncateToWidth(action, actionWidth)}`;
+      const left = `${glyph}  ${this.underlineIfHovered(truncateToWidth(action, actionWidth))}`;
       if (!tally) return left;
       const right = truncateToWidth(tally, tallyWidth);
       const gap = Math.max(width - visibleWidth(left) - visibleWidth(right), 2);
@@ -217,7 +237,11 @@ export class WorkBlock implements Component {
     const summary = this.formatTally(parts, theme, true);
     const elapsed = (this.closedAt ?? this.now()) - this.startedAt;
     const duration = elapsed >= NOTABLE_ELAPSED_MS ? `  ${muted(formatDuration(elapsed))}` : '';
-    return `${dot}  ${summary}${duration}`;
+    return `${dot}  ${this.underlineIfHovered(summary)}${duration}`;
+  }
+
+  private underlineIfHovered(text: string): string {
+    return this.hovered === 'headline' ? chalk.underline(text) : text;
   }
 
   /**
