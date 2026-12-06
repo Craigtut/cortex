@@ -306,8 +306,10 @@ describe('TranscriptManager', () => {
 
     transcript.setRetryStatus({
       phase: 'waiting',
-      attempt: 1,
-      maxAttempts: 20,
+      attempt: 4,
+      maxAttempts: 26,
+      category: 'network',
+      providerWait: false,
       secondsRemaining: 120,
       detail: 'fetch failed: read ECONNRESET',
     });
@@ -315,9 +317,12 @@ describe('TranscriptManager', () => {
     const line = activity.children[0] as { args: unknown[]; setText?: (t: string) => void };
 
     // Updating reuses the same node (in place), not a new child.
-    transcript.setRetryStatus({ phase: 'waiting', attempt: 1, maxAttempts: 20, secondsRemaining: 60 });
+    transcript.setRetryStatus({
+      phase: 'waiting', attempt: 4, maxAttempts: 26, category: 'server_error', providerWait: false, secondsRemaining: 60,
+    });
     expect(activity.children).toHaveLength(1);
     expect(activity.children[0]).toBe(line);
+    expect((line as { text?: string }).text).toContain('Provider error');
 
     // The retry line never goes in the transcript flow.
     expect(chat.children).toHaveLength(0);
@@ -329,11 +334,27 @@ describe('TranscriptManager', () => {
     const tui = { requestRender: requestRenderSpy };
     const transcript = new TranscriptManager(chat as never, tui as never, activity as never);
 
-    transcript.setRetryStatus({ phase: 'failed', attempt: 3, maxAttempts: 3, detail: 'read ECONNRESET' });
+    transcript.setRetryStatus({ phase: 'failed', attempt: 3, category: 'network', detail: 'read ECONNRESET' });
     expect(activity.children).toHaveLength(1);
 
     transcript.clearRetryStatus();
     expect(activity.children).toHaveLength(0);
+  });
+
+  it('discards a failed response without removing preceding completed work', () => {
+    const chat = new Container();
+    const transcript = new TranscriptManager(chat as never, { requestRender: requestRenderSpy } as never);
+    transcript.startToolCall('tool', 'Read', { path: 'example.txt' });
+    const completedWork = [...chat.children];
+    transcript.startAssistantMessage();
+    transcript.appendAssistantChunk('Partial output');
+    expect(chat.children).toHaveLength(completedWork.length + 2);
+
+    transcript.discardAssistantMessage();
+    expect(chat.children).toEqual(completedWork);
+    transcript.startAssistantMessage();
+    transcript.appendAssistantChunk('Recovered answer');
+    expect(chat.children.at(-1)).toMatchObject({ text: 'Recovered answer' });
   });
 
   it('disposes work blocks when clearing', () => {

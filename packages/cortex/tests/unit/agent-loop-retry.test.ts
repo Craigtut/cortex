@@ -5,6 +5,7 @@ import type { PiEvent } from '../../src/event-bridge.js';
 import type { AgentLoopConfig } from '../../src/types.js';
 import { wrapModel } from '../../src/model-wrapper.js';
 import { CompactionManager } from '../../src/compaction/index.js';
+import { ProviderManager } from '../../src/provider-manager.js';
 import { partsOf } from './agent-loop/parts.js';
 
 // ---------------------------------------------------------------------------
@@ -144,7 +145,26 @@ describe('AgentLoop background retry', () => {
   let mock: RetryMockAgent;
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
+  });
+
+  it('schedules three quick retries before the first longer wait on the shared default', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    mock = createRetryMock(['fail', 'fail', 'fail', 'fail', 'ok']);
+    const loop = build(mock, createConfig({ retryPolicy: {} }));
+    const delays: number[] = [];
+    loop.onRetryScheduled(info => delays.push(info.delayMs));
+
+    const turn = loop.prompt('continue after a dropped request');
+    await vi.advanceTimersByTimeAsync(7_000);
+    expect(delays).toEqual([1_000, 2_000, 4_000, 15_000]);
+    expect(mock.continueCalls).toBe(3);
+    await vi.advanceTimersByTimeAsync(15_000);
+    await turn;
+    expect(mock.promptCalls).toBe(1);
+    expect(mock.continueCalls).toBe(4);
   });
 
   it('retries a transient failure by resuming with continue() and succeeds', async () => {
@@ -625,6 +645,7 @@ describe('AgentLoop billing and stated resets', () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   /** A mock whose attempts fail with `failures` in turn, then succeed. */
@@ -696,7 +717,6 @@ describe('AgentLoop billing and stated resets', () => {
   it('waits the retry delay a provider requested over the backoff', async () => {
     vi.useFakeTimers();
     const mock = failingWith('Server requested 3600s retry delay (max: 60s). 429 Rate limit exceeded');
-    // The default policy: a 2 minute first backoff.
     const loop = build(mock, createConfig({ retryPolicy: {} }));
     const scheduled = vi.fn();
     loop.onRetryScheduled(scheduled);
@@ -709,6 +729,32 @@ describe('AgentLoop billing and stated resets', () => {
     await turn;
     expect(mock.continueCalls).toBe(1);
   });
+
+  it.each([[429, 'rate_limit'], [503, 'server_error']])(
+    'honors Retry-After on an HTTP %i before sending the next request', async (status, category) => {
+      const model = await new ProviderManager().resolveModel('anthropic', 'claude-opus-5-5');
+      const fetch = vi.fn().mockImplementationOnce(async () => new Response(
+        JSON.stringify({ type: 'error', error: { message: 'Try later.' } }),
+        { status, headers: { 'content-type': 'application/json', 'retry-after': '25' } },
+      ));
+      vi.stubGlobal('fetch', fetch);
+      const loop = await AgentLoop.create(createConfig({ model, retryPolicy: {}, getApiKey: async () => 'test-key' }));
+      try {
+        const scheduled = new Promise(resolve => loop.onRetryScheduled(resolve));
+        const turn = loop.prompt('hi');
+        const outcome = turn.catch((error: unknown) => error);
+        expect(await Promise.race([scheduled, outcome])).toMatchObject({
+          category, attempt: 1, delayMs: 25_000, retryAfterMs: 25_000,
+        });
+        expect(fetch).toHaveBeenCalledTimes(1);
+        await loop.abort();
+        await expect(turn).rejects.toMatchObject({ name: 'AbortError' });
+        expect(fetch).toHaveBeenCalledTimes(1);
+      } finally {
+        await loop.destroy();
+      }
+    },
+  );
 
   it('does not wait for a reset further away than maxRetryAfterMs', async () => {
     const mock = failingWith('You have hit your ChatGPT usage limit (plus plan). Try again in ~420 min.');

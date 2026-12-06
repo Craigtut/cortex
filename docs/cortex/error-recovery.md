@@ -257,13 +257,7 @@ Cortex retries transient failures of a turn itself, in the background, before an
 
 ### Why Cortex owns this
 
-Provider-level retries exist but are inconsistent:
-- **Anthropic SDK**: 2 retries (built-in)
-- **OpenAI Codex**: 3 retries (custom in pi-ai)
-- **OpenAI, Mistral, Google SDK**: SDK built-in (varies)
-- **Groq, xAI, Cerebras, OpenRouter, etc.**: No retry at all
-
-Pi-agent-core has no retry at the agent loop level. When an LLM call fails after provider-level retries are exhausted, the agent appends a synthetic assistant failure message (`stopReason: "error"`) and stops. Cortex sits above that inconsistent behavior, so it can apply one policy to every provider and resume the failed turn without re-running completed tool calls.
+Cortex sets `maxRetries: 0` on agentic requests to pi-ai. Provider adapters can still recover from transport-specific failures, such as falling back from WebSocket to HTTP before streaming starts. When a model request fails, pi-agent-core records a failed assistant message (`stopReason: "error"`) and stops. Cortex decides when to resume the turn, with completed tool results still in the transcript.
 
 ### Retry policy
 
@@ -273,10 +267,11 @@ Pi-agent-core has no retry at the agent loop level. When an LLM call fails after
 |-------|---------|---------|
 | `enabled` | `true` | Master switch. `{ enabled: false }` turns background retry off. |
 | `retryableCategories` | `['network', 'server_error', 'rate_limit']` | Categories eligible for retry. |
-| `backoffMs` | `[120_000, 240_000, 480_000]` | Wait before each retry (2m, 4m, 8m). Entries past the end use `maxBackoffMs`. |
-| `maxBackoffMs` | `600_000` | Cap on any single wait (10m). |
-| `maxAttempts` | `20` | Retries before giving up (about a 3h window with the defaults). |
-| `maxElapsedMs` | unset | Optional ceiling on time since the turn's first failure. |
+| `backoffMs` | `[1_000, 2_000, 4_000, 15_000, 30_000, 60_000, 120_000, 240_000, 480_000]` | Three quick retries, then progressively longer waits. Entries past the end use `maxBackoffMs`. |
+| `backoffJitterRatio` | `0.2` | Varies each backoff by up to 20%, within `maxBackoffMs`. An explicit `backoffMs` schedule defaults to zero jitter. |
+| `maxBackoffMs` | `600_000` | Cap on a backoff (10m). A provider's stated delay can be longer. |
+| `maxAttempts` | `26` | Retries before giving up, allowing roughly three hours of backoff. |
+| `maxElapsedMs` | unset | Optional ceiling on the time from the first failure to the start of the last retry. |
 | `maxRetryAfterMs` | `21_600_000` | Longest wait for a reset the provider stated (6h). A reset further away, or past `maxElapsedMs`, is not waited for: the failure surfaces at once, since a retry before the reset would be refused the same way. |
 
 ### Mechanism
@@ -316,7 +311,7 @@ Two related consumer-visible guarantees:
 
 | Hook | Payload | Fires |
 |------|---------|-------|
-| `onRetryScheduled(handler)` | `RetryScheduledInfo`: `category`, `attempt` (1-based), `maxAttempts`, `delayMs`, `nextAttemptAt`, `originalMessage`, optional `causeDetail` | Before each backoff wait |
+| `onRetryScheduled(handler)` | `RetryScheduledInfo`: `category`, `attempt` (1-based), `maxAttempts`, `delayMs`, `nextAttemptAt`, `originalMessage`, optional `causeDetail` and `retryAfterMs` | Before each backoff wait |
 | `onRetrySucceeded(handler)` | `RetrySucceededInfo`: `attempts` | When a retry resolves the turn |
 | `onRetryExhausted(handler)` | `RetryExhaustedInfo`: `attempts`, `category` | When the policy stops retrying a retryable failure (consumer turns only) |
 | `onError(handler)` | `ClassifiedError` | For any failure Cortex gives up on |
@@ -336,11 +331,9 @@ Every handler also receives the loop's `LoopOriginContext` as its second argumen
 | `cancelled` | recoverable | No | User abort |
 | `unknown` | recoverable | No | Unclassified errors, including a 404 |
 
-### Interaction with provider-level retries
+### Provider-requested waits
 
-Provider SDKs retry inside each attempt, before the error reaches Cortex. Cortex's backoff starts only after those are spent.
-
-The `maxRetryDelayMs` option in pi-ai caps provider-requested retry delays. If a server asks for a longer delay, pi-ai throws immediately ("Server requested 3600s retry delay (max: 60s)") rather than waiting, and Cortex waits the requested delay instead of its backoff, within `maxRetryAfterMs`.
+On transient HTTP errors, Cortex honors `Retry-After` and `retry-after-ms` when the adapter exposes the response headers. Cortex also recognizes stated usage resets in provider error messages. The scheduled wait is at least as long as the provider's request, subject to the policy's retry budget and reset limit.
 
 ### Memory model calls
 

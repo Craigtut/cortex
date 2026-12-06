@@ -375,24 +375,19 @@ No special UI. The model sees the error and decides what to do next.
 
 Red X and error summary. The agent continues its turn and can retry, try a different approach, or ask the user for guidance. No user intervention needed.
 
-### API Rate Limit (429) / Overloaded (529)
+### Transient model failures
 
-Auto-retry with exponential backoff. No user prompt unless max retries are exhausted.
+Cortex automatically retries network failures, provider errors, and rate limits. The first three default waits are roughly 1, 2, and 4 seconds. Short waits keep the normal spinner. A wait of ten seconds or longer shows the reason and countdown immediately, even on the first retry if the provider asks for a long delay.
 
-**During auto-retry** (replaces the spinner):
 ```
-  ⠋ Rate limited, retrying in 8s...
-```
-
-Countdown updates in-place. Backoff schedule: 2s, 4s, 8s, 16s, 32s (5 retries max).
-
-**After max retries exhausted:**
-```
-  ─── Error ──────────────────────────────────────────────────────
-  API rate limited after 5 retries. Send another message to retry.
+  ⟳ Network error · retry in 15s (4/26)
 ```
 
-No interactive prompt. The user can simply send another message (or the same message again) to restart the request. This keeps the flow simple: the user is always in control of when to try again by sending input.
+The countdown updates in place. Esc cancels the wait. Cortex keeps retrying through a longer outage, with the default backoff eventually reaching ten minutes between attempts.
+
+```
+  ✕ Network error · gave up after 26 retries · send a message to retry
+```
 
 ### API Authentication Error (401 / 403)
 
@@ -764,5 +759,5 @@ These constraints shape the design:
 - **Mouse is fullscreen-only**: components can implement `handleMouse` (click to expand, wheel in viewers), and it is never called inline. Every mouse action has a keyboard equivalent.
 - **Overlays are the layering mechanism**: dialogs and pickers float above content as overlays. A display-mode switch is refused while one is open, because an overlay cannot move to the new screen.
 - **No built-in progress bars or tables**: custom components needed if we want these.
-- **Spinner is braille-only**: the Loader component provides the standard braille spinner at 80ms. No other animation primitives. Rate limit countdown text (`Retrying in 8s...`) updates in-place via re-render, not via animation.
+- **Spinner is braille-only**: the Loader component provides the standard braille spinner at 80ms. The retry countdown updates in place once per second.
 - **Resize handling**: pi-tui handles terminal resize automatically. Width changes trigger a full repaint; height changes trigger a viewport update. No consumer-side `SIGWINCH` handling needed.

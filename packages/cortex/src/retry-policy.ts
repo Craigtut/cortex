@@ -11,17 +11,19 @@
 
 import type { ClassifiedError, ErrorCategory, RetryPolicy } from './types.js';
 
+const DEFAULT_BACKOFF_JITTER_RATIO = 0.2;
+
 /**
- * Built-in defaults: retry transient categories with a 2m -> 4m -> 8m backoff
- * capped at 10m, up to 20 times (~3h window) before giving up. A reset the
- * provider states is waited for when it is up to 6h away.
+ * Three quick attempts for transient failures, followed by a gradual ramp to
+ * a 10-minute backoff. The longer schedule gives unattended turns hours to recover.
  */
 export const DEFAULT_RETRY_POLICY: RetryPolicy = {
   enabled: true,
   retryableCategories: ['network', 'server_error', 'rate_limit'],
-  backoffMs: [120_000, 240_000, 480_000],
+  backoffMs: [1_000, 2_000, 4_000, 15_000, 30_000, 60_000, 120_000, 240_000, 480_000],
+  backoffJitterRatio: DEFAULT_BACKOFF_JITTER_RATIO,
   maxBackoffMs: 600_000,
-  maxAttempts: 20,
+  maxAttempts: 26,
   maxRetryAfterMs: 6 * 60 * 60 * 1000,
 };
 
@@ -41,6 +43,10 @@ export function resolveRetryPolicy(partial?: Partial<RetryPolicy>): RetryPolicy 
   }
   if (!Array.isArray(merged.backoffMs) || merged.backoffMs.length === 0) {
     merged.backoffMs = DEFAULT_RETRY_POLICY.backoffMs;
+  }
+  const jitter = partial?.backoffJitterRatio;
+  if (jitter === undefined || !Number.isFinite(jitter) || jitter < 0 || jitter > 1) {
+    merged.backoffJitterRatio = partial?.backoffMs === merged.backoffMs ? 0 : DEFAULT_BACKOFF_JITTER_RATIO;
   }
   if (!Number.isFinite(merged.maxBackoffMs) || merged.maxBackoffMs <= 0) {
     merged.maxBackoffMs = DEFAULT_RETRY_POLICY.maxBackoffMs;
@@ -66,23 +72,16 @@ export function backoffForAttempt(policy: RetryPolicy, retryIndex: number): numb
 }
 
 /**
- * The wait before the retry at `retryIndex` after `error`: the backoff, or
- * the reset the provider stated (`retryAfterMs`) when that is later. A wait
- * for a stated reset counts as one attempt like any other.
+ * Vary the backoff within the configured range and cap. A provider's stated
+ * delay is a lower bound even when jitter makes the backoff shorter.
  */
 export function retryDelayForAttempt(policy: RetryPolicy, retryIndex: number, error: ClassifiedError): number {
-  return Math.max(backoffForAttempt(policy, retryIndex), error.retryAfterMs ?? 0);
-}
-
-/**
- * Whether a reset the provider stated is close enough to wait for: within
- * `maxRetryAfterMs`, and before the elapsed ceiling. A retry sooner would be
- * refused the same way, so a reset out of reach ends the retries.
- */
-function statedResetWithinReach(error: ClassifiedError, elapsedMs: number, policy: RetryPolicy): boolean {
-  if (error.retryAfterMs === undefined) return true;
-  if (error.retryAfterMs > policy.maxRetryAfterMs) return false;
-  return policy.maxElapsedMs === undefined || elapsedMs + error.retryAfterMs <= policy.maxElapsedMs;
+  const backoff = backoffForAttempt(policy, retryIndex);
+  const jitter = backoff * (policy.backoffJitterRatio ?? 0);
+  const lower = backoff - jitter;
+  const upper = Math.min(backoff + jitter, policy.maxBackoffMs);
+  const delay = jitter > 0 ? Math.round(lower + Math.random() * (upper - lower)) : backoff;
+  return Math.max(delay, error.retryAfterMs ?? 0);
 }
 
 /**
@@ -107,7 +106,8 @@ export interface RetryDecisionContext {
 }
 
 /**
- * Decide whether a failed turn should be retried in the background.
+ * Check whether the next retry fits the policy. Pass the actual delay when
+ * scheduling so the elapsed budget and the timer use the same jitter sample.
  *
  * Retries only transient categories, never when aborted, fatal, out of
  * attempts, or past the elapsed ceiling, nor when the provider stated a
@@ -118,16 +118,14 @@ export function shouldRetry(
   error: ClassifiedError,
   ctx: RetryDecisionContext,
   policy: RetryPolicy,
+  delayMs = retryDelayForAttempt(policy, ctx.retryIndex, error),
 ): boolean {
-  if (!policy.enabled) return false;
-  if (ctx.aborted) return false;
-  if (error.severity === 'fatal') return false;
-  if (!isRetryableCategory(error.category, policy)) return false;
-  if (ctx.retryIndex >= policy.maxAttempts) return false;
-  if (policy.maxElapsedMs !== undefined && ctx.elapsedMs >= policy.maxElapsedMs) {
-    return false;
-  }
-  return statedResetWithinReach(error, ctx.elapsedMs, policy);
+  if (!policy.enabled || ctx.aborted || error.severity === 'fatal') return false;
+  if (!isRetryableCategory(error.category, policy) || ctx.retryIndex >= policy.maxAttempts) return false;
+  if ((error.retryAfterMs ?? 0) > policy.maxRetryAfterMs) return false;
+  return policy.maxElapsedMs === undefined || (
+    ctx.elapsedMs < policy.maxElapsedMs && ctx.elapsedMs + delayMs <= policy.maxElapsedMs
+  );
 }
 
 /** Whether a category is in the policy's retryable set. */

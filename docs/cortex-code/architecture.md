@@ -561,15 +561,15 @@ All errors are inline notifications in the transcript. Auto-recover where possib
 | Scenario | Recovery | User action |
 |----------|----------|-------------|
 | Tool execution fails | Model sees error, decides next step | None |
-| API rate limit (429) / overloaded (529) | Cortex auto-retries with exponential backoff (5 retries max) | Send another message after max retries |
+| API rate limit (429) / overloaded (529) | Cortex retries, honoring provider-requested waits | Press Esc to cancel a pending retry |
 | API auth error (401/403) | None (credentials expired) | Run `/login` to re-authenticate |
-| Network failure | None (likely persistent) | Fix network, send another message |
-| Stream interrupted | Display partial response | Send another message to continue |
+| Network failure | Cortex retries with short waits first, then backs off | Press Esc to cancel a pending retry |
+| Stream interrupted | Cortex can resume the turn from completed work and replace partial output | Send another message if the retry policy gives up |
 | Compaction fires | Automatic (Cortex handles) | None (informational notification) |
 | Context limit reached | Compaction already exhausted | Increase limit via `/context-window` or `/clear` |
 | MCP server crash | Cortex auto-reconnects (3 retries) | Session continues without those tools |
 
-**Rate limit retry ownership**: Retry logic is handled by Cortex, not Cortex Code. Cortex wraps `prompt()` with automatic retry for transient errors (`rate_limit`, `server_error`, `network`) using `agent.continue()` from pi-agent-core with exponential backoff (default: 5 retries, 2s/4s/8s/16s/32s). This is necessary because provider-level retry coverage is inconsistent (some SDKs retry, others don't). Cortex emits `onRetry` and `onRetriesExhausted` events. Cortex Code subscribes to these for TUI feedback (countdown display, final error message). See the Cortex `error-recovery.md` doc for the full retry design.
+Cortex Code uses [Cortex's retry policy](../cortex/error-recovery.md#retry-policy) for transient model failures. The TUI keeps waits under ten seconds quiet. Longer waits show the error category and countdown, including a provider-requested wait on the first retry. When the policy gives up, the TUI shows the reason and how many retries ran.
 
 Users extend tool capabilities through MCP servers configured in `.cortex/mcp.json`.
 

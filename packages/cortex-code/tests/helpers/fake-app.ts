@@ -45,6 +45,7 @@ export function createFakeApp(): FakeApp {
       addUserMessage: record('transcript.addUserMessage'),
       addNotification: record('transcript.addNotification'),
       startAssistantMessage: record('transcript.startAssistantMessage'),
+      discardAssistantMessage: record('transcript.discardAssistantMessage'),
       appendAssistantChunk: vi.fn((chunk: string) => {
         calls.push('transcript.appendAssistantChunk');
         assistantChunks.push(chunk);

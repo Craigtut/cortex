@@ -16,6 +16,7 @@ import { classifyError, overflowedSilently, toError } from '../error-classifier.
 import type { CompactionManager } from '../compaction/index.js';
 import type { CortexModel } from '../model-wrapper.js';
 import type { PromptWatchdogDiagnostics } from '../prompt-diagnostics.js';
+import { failedProviderResponses } from '../provider-response-error.js';
 import { isRetryableCategory, retryDelayForAttempt, shouldRetry } from '../retry-policy.js';
 import type { CortexToolRuntime } from '../tools/runtime.js';
 import type {
@@ -339,6 +340,9 @@ export class TurnRunner {
         const agentState = this.ports.agent.state as Record<string, unknown>;
         const stateError = agentState['errorMessage'] ?? agentState['error'];
         if (stateError) {
+          const failure = this.lastAssistantMessage();
+          const providerError = failure && failedProviderResponses.get(failure);
+          if (providerError?.message === stateError) throw providerError;
           throw new Error(String(stateError));
         }
 
@@ -377,14 +381,14 @@ export class TurnRunner {
         const elapsedMs = Date.now() - firstFailureAt;
 
         // continue() rejects a transcript ending in a dangling assistant turn.
+        const delayMs = retryDelayForAttempt(policy, retryIndex, classified);
         const policyAllowsRetry = shouldRetry(
           classified,
           { retryIndex, elapsedMs, aborted },
           policy,
+          delayMs,
         );
-        const willRetry = policyAllowsRetry && this.resumableAfterTrim();
-
-        if (!willRetry) {
+        if (!policyAllowsRetry || !this.resumableAfterTrim()) {
           // "Gave up" only when a transient retry budget genuinely ran out,
           // and never for a drain delivery (its chain root dead-letters).
           if (
@@ -407,7 +411,6 @@ export class TurnRunner {
           throw error;
         }
 
-        const delayMs = retryDelayForAttempt(policy, retryIndex, classified);
         const attemptNumber = retryIndex + 1;
         const scheduled: RetryScheduledInfo = {
           category: classified.category,
@@ -416,6 +419,7 @@ export class TurnRunner {
           delayMs,
           nextAttemptAt: Date.now() + delayMs,
           originalMessage: classified.originalMessage,
+          ...(classified.retryAfterMs !== undefined ? { retryAfterMs: classified.retryAfterMs } : {}),
         };
         if (classified.causeDetail !== undefined) {
           scheduled.causeDetail = classified.causeDetail;

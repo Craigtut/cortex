@@ -37,7 +37,7 @@ export interface TurnRunnerDeps {
   getTitleManager: () => Pick<TitleManager, 'recordUserPrompt'> | null;
   activity: Pick<FileSessionActivityReporter, 'recordWorking' | 'recordError'>;
   transcriptWriter: Pick<TranscriptWriter, 'addUserMessage'>;
-  retry: Pick<RetryStatusLine, 'clear'>;
+  retry: Pick<RetryStatusLine, 'clearFailure'>;
   status: Pick<SessionStatusView, 'refreshEnvironment'>;
   work: Pick<WorkTracker, 'promptInFlight' | 'beginPrompt' | 'endPrompt' | 'watchForSettled'>;
   /** Runs the pre_turn hooks and returns the prompt the agent should see. */
@@ -102,7 +102,7 @@ export class TurnRunner {
     log.info('User prompt', { text: text.slice(0, 100) });
 
     // A fresh turn supersedes any terminal "gave up, send a message" retry line.
-    this.retry.clear();
+    this.retry.clearFailure();
 
     // Add user message to transcript
     app?.transcript.addUserMessage(text);

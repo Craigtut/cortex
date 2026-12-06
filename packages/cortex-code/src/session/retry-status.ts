@@ -8,7 +8,7 @@
  * waiting for.
  */
 
-import type { RetryScheduledInfo } from '@animus-labs/cortex';
+import type { ClassifiedError, RetryScheduledInfo } from '@animus-labs/cortex';
 import type { App } from '../tui/app.js';
 import type { TranscriptManager } from '../tui/transcript.js';
 
@@ -17,8 +17,11 @@ export type RetryStatusApp = Pick<App, 'hideStatusSpinner'> & {
   transcript: Pick<TranscriptManager, 'setRetryStatus' | 'clearRetryStatus'>;
 };
 
+const VISIBLE_RETRY_DELAY_MS = 10_000;
+
 export class RetryStatusLine {
-  /** Live retry state while a transient failure is being retried. */
+  private readonly attemptsByLoop = new Map<string, number>();
+  /** The countdown currently shown in the activity area. */
   private retryState: { info: RetryScheduledInfo; loopPath: string } | null = null;
   /** 1s ticker that refreshes the countdown. */
   private retryTicker: ReturnType<typeof setInterval> | null = null;
@@ -31,11 +34,17 @@ export class RetryStatusLine {
    * countdown live.
    */
   start(info: RetryScheduledInfo, loopPath: string): void {
+    this.attemptsByLoop.set(loopPath, info.attempt);
+    if (info.delayMs < VISIBLE_RETRY_DELAY_MS) {
+      this.noteProgress(loopPath);
+      return;
+    }
+
+    this.stopTicker();
     this.retryState = { info, loopPath };
     // A retry wait is not "thinking"; swap the spinner for the status line.
     this.getApp()?.hideStatusSpinner();
     this.renderWaiting();
-    this.stopTicker();
     this.retryTicker = setInterval(() => this.renderWaiting(), 1000);
   }
 
@@ -43,28 +52,26 @@ export class RetryStatusLine {
    * Retries are over (exhausted or disabled): collapse to the terminal
    * 'failed' line, keeping the attempt count the countdown had reached.
    */
-  fail(detail: string | undefined): void {
-    const attempts = this.retryState?.info.attempt ?? 0;
-    const maxAttempts = this.retryState?.info.maxAttempts ?? 0;
+  fail(error: ClassifiedError, loopPath: string): boolean {
+    const attempts = this.attemptsByLoop.get(loopPath) ?? 0;
+    this.attemptsByLoop.delete(loopPath);
+    if (this.retryState && this.retryState.loopPath !== loopPath) return false;
+
     this.stopTicker();
+    this.retryState = null;
     this.getApp()?.transcript.setRetryStatus({
       phase: 'failed',
       attempt: attempts,
-      maxAttempts,
-      ...(detail ? { detail } : {}),
+      category: error.category,
+      ...(error.causeDetail ? { detail: error.causeDetail } : {}),
+      ...(error.retryAfterMs ? { secondsRemaining: error.retryAfterMs / 1000 } : {}),
     });
+    return true;
   }
 
-  /** Stop the countdown only if `loopPath` owns it; the line itself stays. */
-  stopFor(loopPath: string): void {
-    if (this.retryState?.loopPath === loopPath) this.stopTicker();
-  }
-
-  /** Tear down all retry UI (ticker, line, state). */
-  clear(): void {
-    this.stopTicker();
-    this.retryState = null;
-    this.getApp()?.transcript.clearRetryStatus();
+  /** A new prompt dismisses a previous failure while any live countdown continues. */
+  clearFailure(): void {
+    if (!this.retryState) this.getApp()?.transcript.clearRetryStatus();
   }
 
   /**
@@ -73,8 +80,8 @@ export class RetryStatusLine {
    * the user is watching, and clearing on it would blank a live countdown.
    */
   clearFor(loopPath: string): void {
-    if (this.retryState && this.retryState.loopPath !== loopPath) return;
-    this.clear();
+    this.attemptsByLoop.delete(loopPath);
+    this.noteProgress(loopPath);
   }
 
   /**
@@ -82,8 +89,11 @@ export class RetryStatusLine {
    * which means we reconnected: drop the retry line immediately rather than
    * waiting for the whole turn to resolve.
    */
-  noteProgress(): void {
-    if (this.retryState) this.clear();
+  noteProgress(loopPath?: string): void {
+    if (!this.retryState || (loopPath !== undefined && loopPath !== this.retryState.loopPath)) return;
+    this.stopTicker();
+    this.retryState = null;
+    this.getApp()?.transcript.clearRetryStatus();
   }
 
   /** Stop the ticker so it cannot fire after teardown. */
@@ -106,7 +116,9 @@ export class RetryStatusLine {
             phase: 'waiting',
             attempt: info.attempt,
             maxAttempts: info.maxAttempts,
+            category: info.category,
             secondsRemaining,
+            providerWait: (info.retryAfterMs ?? 0) >= info.delayMs,
             ...(info.causeDetail ? { detail: info.causeDetail } : {}),
           }
         : { phase: 'reconnecting', attempt: info.attempt, maxAttempts: info.maxAttempts },

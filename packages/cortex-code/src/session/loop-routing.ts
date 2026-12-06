@@ -35,7 +35,11 @@ export class LoopRouting {
 
   /** True when an event came from the loop the user is actually talking to. */
   isConversationEvent(event: CortexEvent): boolean {
-    return event.loopPath === undefined || event.loopPath === this.conversationLoopPath;
+    return event.loopPath === undefined || this.isConversationLoop(event.loopPath);
+  }
+
+  isConversationLoop(loopPath: string): boolean {
+    return loopPath === this.conversationLoopPath;
   }
 
   /**

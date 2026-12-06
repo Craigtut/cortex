@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import {
   DEFAULT_RETRY_POLICY,
   resolveRetryPolicy,
@@ -52,22 +52,42 @@ describe('resolveRetryPolicy', () => {
     expect(p.enabled).toBe(false);
     expect(p.maxAttempts).toBe(0);
   });
+
+  it('preserves the timing of explicit schedules unless jitter is requested', () => {
+    expect(resolveRetryPolicy({ backoffMs: [1000] }).backoffJitterRatio).toBe(0);
+    expect(resolveRetryPolicy({ backoffMs: [1000], backoffJitterRatio: 0.1 }).backoffJitterRatio).toBe(0.1);
+    expect(resolveRetryPolicy({ backoffJitterRatio: 0 }).backoffJitterRatio).toBe(0);
+  });
 });
 
 describe('backoffForAttempt', () => {
   const policy = DEFAULT_RETRY_POLICY;
 
   it('follows the schedule then caps at maxBackoffMs', () => {
-    expect(backoffForAttempt(policy, 0)).toBe(120_000); // 2m
-    expect(backoffForAttempt(policy, 1)).toBe(240_000); // 4m
-    expect(backoffForAttempt(policy, 2)).toBe(480_000); // 8m
-    expect(backoffForAttempt(policy, 3)).toBe(600_000); // cap 10m
-    expect(backoffForAttempt(policy, 50)).toBe(600_000);
+    const waits = Array.from({ length: policy.maxAttempts }, (_, index) => backoffForAttempt(policy, index));
+    expect(waits.slice(0, 9)).toEqual([1_000, 2_000, 4_000, 15_000, 30_000, 60_000, 120_000, 240_000, 480_000]);
+    expect(waits.slice(9)).toEqual(Array.from({ length: 17 }, () => 600_000));
   });
 
   it('clamps a schedule entry above the cap', () => {
     const p = resolveRetryPolicy({ backoffMs: [5_000_000], maxBackoffMs: 600_000 });
     expect(backoffForAttempt(p, 0)).toBe(600_000);
+  });
+
+  it('jitters quick and capped waits without crossing a provider minimum', () => {
+    const random = vi.spyOn(Math, 'random');
+    try {
+      const network = err('network', 'retry');
+      random.mockReturnValue(0);
+      expect(retryDelayForAttempt(policy, 0, network)).toBe(800);
+      expect(retryDelayForAttempt(policy, 0, { ...network, retryAfterMs: 2_000 })).toBe(2_000);
+      expect(retryDelayForAttempt(policy, 25, network)).toBe(480_000);
+      random.mockReturnValue(0.9999);
+      expect(retryDelayForAttempt(policy, 0, network)).toBe(1200);
+      expect(retryDelayForAttempt(policy, 25, network)).toBeLessThanOrEqual(600_000);
+    } finally {
+      random.mockRestore();
+    }
   });
 });
 
@@ -99,13 +119,14 @@ describe('shouldRetry', () => {
   });
 
   it('stops once attempts are exhausted', () => {
-    expect(shouldRetry(err('network', 'retry'), { ...ctx, retryIndex: 19 }, policy)).toBe(true);
-    expect(shouldRetry(err('network', 'retry'), { ...ctx, retryIndex: 20 }, policy)).toBe(false);
+    expect(shouldRetry(err('network', 'retry'), { ...ctx, retryIndex: 25 }, policy)).toBe(true);
+    expect(shouldRetry(err('network', 'retry'), { ...ctx, retryIndex: 26 }, policy)).toBe(false);
   });
 
-  it('stops once the elapsed ceiling is passed', () => {
-    const capped = resolveRetryPolicy({ maxElapsedMs: 10_000 });
-    expect(shouldRetry(err('network', 'retry'), { ...ctx, elapsedMs: 9_999 }, capped)).toBe(true);
+  it('stops if the next wait would extend beyond the elapsed ceiling', () => {
+    const capped = resolveRetryPolicy({ maxElapsedMs: 10_000, backoffMs: [1_000] });
+    expect(shouldRetry(err('network', 'retry'), { ...ctx, elapsedMs: 9_000 }, capped)).toBe(true);
+    expect(shouldRetry(err('network', 'retry'), { ...ctx, elapsedMs: 9_001 }, capped)).toBe(false);
     expect(shouldRetry(err('network', 'retry'), { ...ctx, elapsedMs: 10_000 }, capped)).toBe(false);
   });
 });
@@ -120,9 +141,10 @@ describe('stated resets', () => {
   });
 
   it('waits for a stated reset later than the backoff, and the backoff otherwise', () => {
-    expect(retryDelayForAttempt(DEFAULT_RETRY_POLICY, 0, reset(2_520_000))).toBe(2_520_000);
-    expect(retryDelayForAttempt(DEFAULT_RETRY_POLICY, 0, reset(30_000))).toBe(120_000);
-    expect(retryDelayForAttempt(DEFAULT_RETRY_POLICY, 0, err('rate_limit', 'retry'))).toBe(120_000);
+    const policy = resolveRetryPolicy({ backoffJitterRatio: 0 });
+    expect(retryDelayForAttempt(policy, 0, reset(2_520_000))).toBe(2_520_000);
+    expect(retryDelayForAttempt(policy, 0, reset(500))).toBe(1_000);
+    expect(retryDelayForAttempt(policy, 0, err('rate_limit', 'retry'))).toBe(1_000);
   });
 
   it('retries for a reset up to maxRetryAfterMs away, and not beyond', () => {

@@ -1,6 +1,7 @@
 import { Container, Text, Markdown, Spacer } from '@earendil-works/pi-tui';
 import type { TUI } from '@earendil-works/pi-tui';
 import { stripWorkingTags } from '@animus-labs/cortex';
+import type { ErrorCategory } from '@animus-labs/cortex';
 import { colors, markdownTheme } from './theme.js';
 import { addSplitFlapBoard } from './split-flap.js';
 import { WorkBlock } from './renderers/work-block.js';
@@ -38,32 +39,42 @@ interface ExpandableTranscriptItem {
 /** Visual severity of a notification; see {@link Notice}. */
 export type NotificationSeverity = NoticeSeverity;
 
-/** View model for the compact background-retry status line. */
-export interface RetryStatusView {
-  /** waiting = counting down to next attempt; reconnecting = attempt in flight; failed = gave up. */
-  phase: 'waiting' | 'reconnecting' | 'failed';
-  /** 1-based attempt index. */
-  attempt: number;
-  /** Total retries allowed. */
-  maxAttempts: number;
-  /** Seconds until the next attempt (waiting phase only). */
-  secondsRemaining?: number;
-  /** Concise cause detail (e.g. "fetch failed: read ECONNRESET"). */
-  detail?: string;
-}
+/** The retry countdown, the attempt in flight, or the failure it ended with. */
+export type RetryStatusView =
+  | {
+      phase: 'waiting';
+      attempt: number;
+      maxAttempts: number;
+      category: ErrorCategory;
+      secondsRemaining: number;
+      providerWait: boolean;
+      detail?: string;
+    }
+  | { phase: 'reconnecting'; attempt: number; maxAttempts: number }
+  | { phase: 'failed'; attempt: number; category: ErrorCategory; secondsRemaining?: number; detail?: string };
 
-/** Format whole seconds as m:ss (or s when under a minute). */
+const RETRY_REASONS: Partial<Record<ErrorCategory, string>> = {
+  network: 'Network error',
+  server_error: 'Provider error',
+  rate_limit: 'Rate limited',
+};
+
+/** Format a countdown in hours, minutes, and seconds. */
 function formatDuration(totalSeconds: number): string {
-  const s = Math.max(0, Math.round(totalSeconds));
+  const s = Math.max(0, Math.ceil(totalSeconds));
   if (s < 60) return `${s}s`;
   const minutes = Math.floor(s / 60);
   const seconds = s % 60;
+  if (minutes >= 60) {
+    return `${Math.floor(minutes / 60)}h ${(minutes % 60).toString().padStart(2, '0')}m`;
+  }
   return `${minutes}:${seconds.toString().padStart(2, '0')}`;
 }
 
 export class TranscriptManager {
   /** The current streaming assistant message Markdown component. */
   private currentAssistantMarkdown: Markdown | null = null;
+  private streamingAssistantLayout: { spacer: Spacer | undefined; previousCategory: TranscriptItemCategory } | null = null;
   /** Accumulated raw text for the current visible assistant segment. */
   private currentAssistantText = '';
   /** Accumulated raw text streamed during the current assistant turn. */
@@ -142,13 +153,15 @@ export class TranscriptManager {
    * - One activity row (tool line or group) follows another: the activity
    *   stream packs contiguously, with blank lines only around prose.
    */
-  private maybeAddSpacer(nextIsActivity: boolean): void {
+  private maybeAddSpacer(nextIsActivity: boolean): Spacer | undefined {
     if (this.lastAddedItemCategory === null) return;
     if (this.lastAddedItemCategory === 'spacer') return;
     if (nextIsActivity && this.lastAddedItemCategory === 'activity') return;
 
-    this.chatContainer.addChild(new Spacer(1));
+    const spacer = new Spacer(1);
+    this.chatContainer.addChild(spacer);
     // Don't set lastAddedItemCategory here; the caller sets it for the actual item.
+    return spacer;
   }
 
   /** Add the startup banner to the transcript. */
@@ -228,7 +241,9 @@ export class TranscriptManager {
         return;
       }
 
-      this.maybeAddSpacer(false);
+      this.streamingAssistantLayout = {
+        spacer: this.maybeAddSpacer(false), previousCategory: this.lastAddedItemCategory,
+      };
       this.currentAssistantMarkdown = new Markdown(displayText, 0, 0, markdownTheme);
       this.chatContainer.addChild(this.currentAssistantMarkdown);
       this.lastAddedItemCategory = 'other';
@@ -262,6 +277,24 @@ export class TranscriptManager {
     }
     this.finalizeCurrentAssistant();
     this.diagnostics?.recordTranscriptMutation('assistant_final');
+    this.immediateRender();
+  }
+
+  /** Drop the incomplete stream before replaying a failed model request. */
+  discardAssistantMessage(): void {
+    if (this.currentAssistantMarkdown) {
+      const layout = this.streamingAssistantLayout;
+      if (layout && this.chatContainer.children.at(-1) === this.currentAssistantMarkdown) {
+        this.lastAddedItemCategory = layout.previousCategory;
+      }
+      this.chatContainer.removeChild(this.currentAssistantMarkdown);
+      if (layout?.spacer) this.chatContainer.removeChild(layout.spacer);
+    }
+    this.currentAssistantMarkdown = null;
+    this.streamingAssistantLayout = null;
+    this.currentAssistantText = '';
+    this.assistantTurnText = '';
+    this.currentAssistantSegmentStart = 0;
     this.immediateRender();
   }
 
@@ -416,6 +449,7 @@ export class TranscriptManager {
     }
     this.chatContainer.clear();
     this.currentAssistantMarkdown = null;
+    this.streamingAssistantLayout = null;
     this.currentAssistantText = '';
     this.assistantTurnText = '';
     this.currentAssistantSegmentStart = 0;
@@ -495,30 +529,27 @@ export class TranscriptManager {
   }
 
   private formatRetryStatus(view: RetryStatusView): string {
-    const counter = `retry ${view.attempt}/${view.maxAttempts}`;
-    const detail = view.detail ? colors.muted(` · ${view.detail}`) : '';
     switch (view.phase) {
       case 'waiting': {
-        const when =
-          view.secondsRemaining !== undefined
-            ? ` in ${formatDuration(view.secondsRemaining)}`
-            : '';
+        const reason = RETRY_REASONS[view.category] ?? 'Request failed';
+        const duration = formatDuration(view.secondsRemaining);
+        const timing = view.providerWait ? `provider requested a wait · retry in ${duration}` : `retry in ${duration}`;
         return (
-          colors.accent(`⟳ Connection lost`) +
-          colors.muted(` · ${counter}${when}`) +
-          detail
+          colors.accent(`⟳ ${reason}`) +
+          colors.muted(` · ${timing} (${view.attempt}/${view.maxAttempts})`) +
+          (view.detail ? colors.muted(` · ${view.detail}`) : '')
         );
       }
       case 'reconnecting':
-        return colors.accent(`⟳ Reconnecting…`) + colors.muted(` · ${counter}`);
+        return colors.accent('⟳ Retrying…') + colors.muted(` · ${view.attempt}/${view.maxAttempts}`);
       case 'failed': {
-        // attempt 0 means no retries ran (policy disabled or non-resumable):
-        // "gave up after 0 retries" would be nonsense.
-        const head =
-          view.attempt === 0
-            ? `✕ Request failed`
-            : `✕ Gave up after ${view.attempt} ${view.attempt === 1 ? 'retry' : 'retries'}`;
-        return colors.error(head) + detail + colors.muted(` · send a message to retry`);
+        const reason = RETRY_REASONS[view.category] ?? 'Request failed';
+        const attempts = view.attempt > 0 ? ` · gave up after ${view.attempt} ${view.attempt === 1 ? 'retry' : 'retries'}` : '';
+        const detail = view.detail ? ` · ${view.detail}` : '';
+        const action = view.secondsRemaining !== undefined
+          ? `try again in ${formatDuration(view.secondsRemaining)}`
+          : 'send a message to retry';
+        return colors.error(`✕ ${reason}`) + colors.muted(`${attempts}${detail} · ${action}`);
       }
     }
   }
@@ -527,6 +558,7 @@ export class TranscriptManager {
   private freezeCurrentAssistant(): void {
     if (this.currentAssistantMarkdown) {
       this.currentAssistantMarkdown = null;
+      this.streamingAssistantLayout = null;
       this.currentAssistantText = '';
       this.currentAssistantSegmentStart = this.assistantTurnText.length;
     }
@@ -621,6 +653,7 @@ export class TranscriptManager {
         this.lastAddedItemCategory = 'spacer';
       }
       this.currentAssistantMarkdown = null;
+      this.streamingAssistantLayout = null;
       this.currentAssistantText = '';
     }
   }

@@ -101,7 +101,7 @@ export function wireToolRows(bridge: EventBridge, app: ToolRowApp, ports: ToolRo
     if (ports.routing.isTalkerEvent(event)) return;
 
     // A tool starting means the agent is making progress again.
-    ports.retry.noteProgress();
+    ports.retry.noteProgress(event.loopPath);
 
     const { toolName, toolCallId, args } = readToolStart(event);
 

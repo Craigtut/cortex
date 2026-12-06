@@ -11,7 +11,7 @@ import type { App } from '../tui/app.js';
 import type { TranscriptManager } from '../tui/transcript.js';
 
 export type AssistantStreamApp = Pick<App, 'removeWorkingTagSubtitle' | 'enqueueWorkingTagText'> & {
-  transcript: Pick<TranscriptManager, 'startAssistantMessage' | 'appendAssistantChunk' | 'finalizeAssistantMessage'>;
+  transcript: Pick<TranscriptManager, 'startAssistantMessage' | 'appendAssistantChunk' | 'finalizeAssistantMessage' | 'discardAssistantMessage'>;
 };
 
 export class AssistantStream {
@@ -50,6 +50,11 @@ export class AssistantStream {
   finish(userFacing: string): void {
     this.getApp()?.transcript.finalizeAssistantMessage(userFacing);
     this.reset();
+  }
+
+  discardPartialResponse(): void {
+    if (this.assistantStarted) this.getApp()?.transcript.discardAssistantMessage();
+    this.begin();
   }
 
   private reset(): void {

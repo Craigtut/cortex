@@ -15,6 +15,7 @@
 
 import type { AssistantMessage } from '@earendil-works/pi-ai';
 import { isContextOverflow as piIsContextOverflow, isRetryableAssistantError } from '@earendil-works/pi-ai';
+import { ProviderResponseError } from './provider-response-error.js';
 import type { ClassifiedError, ErrorCategory, ErrorSeverity } from './types.js';
 
 /** A thrown value as an Error, wrapping a non-Error in one. */
@@ -128,6 +129,8 @@ const NETWORK_PATTERNS: RegExp[] = [
   /ENOTFOUND/,
   /ETIMEDOUT/,
   /ECONNRESET/,
+  /\bEAI_AGAIN\b/,
+  /\bENETUNREACH\b/,
   /network.*error/i,
   /fetch.failed/i,
   /socket.hang.up/i,
@@ -137,6 +140,8 @@ const NETWORK_PATTERNS: RegExp[] = [
   // APIConnectionTimeoutError). Match them so they classify as network/retry
   // rather than falling through to unknown.
   /connection error/i,
+  /\bconnection (?:closed|lost|reset)\b/i,
+  /\bstream ended (?:without a stop reason|before a terminal response event)\b/i,
   /timed out/i,
 ];
 
@@ -359,6 +364,8 @@ export function classifyError(
   // opaque ("Connection error.").
   const causeDetail = extractCauseDetail(error);
   const matchTarget = causeDetail ? `${message}\n${causeDetail}` : message;
+  const responseError = error instanceof ProviderResponseError ? error : undefined;
+  const retryAfterMs = responseError?.retryAfterMs;
 
   // 1. Cancelled (highest priority if wasAborted flag is set)
   if (options?.wasAborted) {
@@ -379,7 +386,9 @@ export function classifyError(
 
   // 3. Usage window: wait for the stated reset
   if (matchesAny(matchTarget, USAGE_WINDOW_PATTERNS)) {
-    return buildResult('rate_limit', message, causeDetail, statedRetryAfterMs(matchTarget));
+    const statedDelay = statedRetryAfterMs(matchTarget);
+    const delay = retryAfterMs === undefined ? statedDelay : Math.max(retryAfterMs, statedDelay ?? 0);
+    return buildResult('rate_limit', message, causeDetail, delay);
   }
 
   // 4. Authentication
@@ -388,8 +397,8 @@ export function classifyError(
   }
 
   // 5. Rate limit
-  if (matchesAny(matchTarget, RATE_LIMIT_PATTERNS)) {
-    return buildResult('rate_limit', message, causeDetail);
+  if (responseError?.status === 429 || matchesAny(matchTarget, RATE_LIMIT_PATTERNS)) {
+    return buildResult('rate_limit', message, causeDetail, retryAfterMs);
   }
 
   const response = failedResponse(matchTarget, options?.assistantMessage);
@@ -400,14 +409,14 @@ export function classifyError(
   }
 
   // 7. Server error, network, then whatever else pi calls transient
-  if (matchesAny(matchTarget, SERVER_ERROR_PATTERNS)) {
-    return buildResult('server_error', message, causeDetail);
+  if ((responseError && responseError.status >= 500) || matchesAny(matchTarget, SERVER_ERROR_PATTERNS)) {
+    return buildResult('server_error', message, causeDetail, retryAfterMs);
   }
-  if (matchesAny(matchTarget, NETWORK_PATTERNS)) {
-    return buildResult('network', message, causeDetail);
+  if (responseError?.status === 408 || matchesAny(matchTarget, NETWORK_PATTERNS)) {
+    return buildResult('network', message, causeDetail, retryAfterMs);
   }
   if (isRetryableAssistantError(response)) {
-    return buildResult('server_error', message, causeDetail);
+    return buildResult('server_error', message, causeDetail, retryAfterMs);
   }
 
   // 8. Unknown (catch-all)

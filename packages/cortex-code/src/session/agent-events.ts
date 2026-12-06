@@ -21,7 +21,6 @@ import type {
   MemoryGapInfo,
   MemoryRecoveredInfo,
   ObservationEvent,
-  RetryExhaustedInfo,
   RetryScheduledInfo,
   RetrySucceededInfo,
 } from '@animus-labs/cortex';
@@ -46,10 +45,10 @@ export type AgentEventApp = ToolRowApp & Pick<App, 'showStatusSpinner'> & {
 };
 
 export interface AgentEventPorts extends ToolRowPorts {
-  routing: Pick<LoopRouting, 'isConversationEvent' | 'isTalkerEvent' | 'isWorkLoop'>;
-  stream: Pick<AssistantStream, 'begin' | 'chunk' | 'finish'>;
+  routing: Pick<LoopRouting, 'isConversationEvent' | 'isConversationLoop' | 'isTalkerEvent' | 'isWorkLoop'>;
+  stream: Pick<AssistantStream, 'begin' | 'chunk' | 'finish' | 'discardPartialResponse'>;
   subAgents: Pick<SubAgentActivity, 'open' | 'close' | 'toolStarted' | 'toolEnded'>;
-  retry: Pick<RetryStatusLine, 'noteProgress' | 'fail' | 'clear' | 'start' | 'clearFor' | 'stopFor'>;
+  retry: Pick<RetryStatusLine, 'noteProgress' | 'fail' | 'start' | 'clearFor'>;
   work: Pick<WorkTracker, 'watchForSettled' | 'begin'>;
   status: Pick<SessionStatusView, 'refreshContextUsage' | 'refreshObservationalMemory'>;
   turns: Pick<TurnRunner, 'markErrorHandled'>;
@@ -93,7 +92,7 @@ export function wireAgentEvents(agent: CortexAgent, app: AgentEventApp, ports: A
     if (!ports.routing.isConversationEvent(event)) return;
 
     // Text flowing again means a pending retry reconnected.
-    ports.retry.noteProgress();
+    ports.retry.noteProgress(event.loopPath);
 
     ports.stream.chunk(event.data as Record<string, unknown> | undefined);
   });
@@ -117,7 +116,7 @@ export function wireAgentEvents(agent: CortexAgent, app: AgentEventApp, ports: A
   });
 
   // Error handling with per-category display
-  agent.onError((error: ClassifiedError) => {
+  agent.onError((error: ClassifiedError, origin: LoopOriginContext) => {
     // The framework emits here and then re-throws out of prompt(); mark the
     // failure handled so the prompt() catch does not render it a second time.
     ports.turns.markErrorHandled();
@@ -128,7 +127,9 @@ export function wireAgentEvents(agent: CortexAgent, app: AgentEventApp, ports: A
       case 'network':
       case 'server_error':
       case 'rate_limit': {
-        ports.retry.fail(error.causeDetail);
+        if (!ports.retry.fail(error, origin.loopPath)) {
+          app.transcript.addNotification('Request failed', error.originalMessage, { severity: 'error' });
+        }
         break;
       }
       case 'authentication':
@@ -136,20 +137,20 @@ export function wireAgentEvents(agent: CortexAgent, app: AgentEventApp, ports: A
         // already in the durable transcript; the user just needs the fix.
         // CredentialHealth shows it: the footer, and one notification per
         // prompt however many calls (the turn, the title) hit the dead login.
-        ports.retry.clear();
+        ports.retry.clearFor(origin.loopPath);
         ports.credentials.reportRejected();
         break;
       case 'billing':
         // Retrying cannot help until the account is topped up. The
         // provider's own message says which account and often where.
-        ports.retry.clear();
+        ports.retry.clearFor(origin.loopPath);
         app.transcript.addNotification('Out of credits', providerSentence(error.originalMessage ?? ''), {
           severity: 'error',
           action: 'add credits with your provider, or switch with /model',
         });
         break;
       case 'context_overflow':
-        ports.retry.clear();
+        ports.retry.clearFor(origin.loopPath);
         app.transcript.addNotification('Context limit reached', '', {
           severity: 'error',
           action: 'use /context-window or /clear',
@@ -157,10 +158,10 @@ export function wireAgentEvents(agent: CortexAgent, app: AgentEventApp, ports: A
         break;
       case 'cancelled':
         // User-initiated abort; drop any pending retry line, no notification.
-        ports.retry.clear();
+        ports.retry.clearFor(origin.loopPath);
         break;
       default:
-        ports.retry.clear();
+        ports.retry.clearFor(origin.loopPath);
         app.transcript.addNotification(
           error.originalMessage ?? String(error),
           error.causeDetail ?? '',
@@ -173,15 +174,11 @@ export function wireAgentEvents(agent: CortexAgent, app: AgentEventApp, ports: A
   // Every one of these is registered on both resident loops, so each keys
   // on the origin: the line has one slot and two possible owners.
   agent.onRetryScheduled((info: RetryScheduledInfo, origin: LoopOriginContext) => {
+    if (ports.routing.isConversationLoop(origin.loopPath)) ports.stream.discardPartialResponse();
     ports.retry.start(info, origin.loopPath);
   });
   agent.onRetrySucceeded((_info: RetrySucceededInfo, origin: LoopOriginContext) => {
     ports.retry.clearFor(origin.loopPath);
-  });
-  agent.onRetryExhausted((_info: RetryExhaustedInfo, origin: LoopOriginContext) => {
-    // The matching fatal onError fires right after and renders the terminal
-    // 'failed' line; just stop the countdown here.
-    ports.retry.stopFor(origin.loopPath);
   });
 
   // Observational memory events. The work loop's only: the footer they

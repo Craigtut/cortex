@@ -6,7 +6,7 @@
  * tool-result interceptor contract.
  */
 
-import type { Context, SimpleStreamOptions } from '@earendil-works/pi-ai';
+import type { Context, ProviderResponse, SimpleStreamOptions } from '@earendil-works/pi-ai';
 import { applyCacheBreakpoints } from '../cache-breakpoints.js';
 import type { CacheBreakpointIndices } from '../cache-breakpoints.js';
 import type { AgentContext, AgentMessage } from '../context-manager.js';
@@ -14,6 +14,7 @@ import { errorMessageOf } from '../error-classifier.js';
 import { streamModelSimple } from '../model-runtime.js';
 import type { InspectScope } from '../inspector/scope.js';
 import { unwrapModel } from '../model-wrapper.js';
+import { recordFailedProviderResponse } from '../provider-response-error.js';
 import type { AgentLoopConfig, CortexLogger } from '../types.js';
 import { createBeforeToolCall } from './permissions.js';
 import type { PermissionHost } from './permissions.js';
@@ -123,14 +124,24 @@ export function buildPiAgentConfig(params: {
     // a failed getApiKey.
     const auth = getAuth ? await getAuth(model.provider) : undefined;
     const { retention, sessionId } = host()?.streamOptions() ?? { retention: null, sessionId: null };
-    return streamModelSimple(model, context, {
+    let response: ProviderResponse | undefined;
+    const stream = streamModelSimple(model, context, {
       ...options,
+      maxRetries: 0,
+      onResponse: (received, responseModel) => {
+        response = received;
+        return options?.onResponse?.(received, responseModel);
+      },
       inspect: host()?.inspectScope(),
       ...(retention ? { cacheRetention: retention } : {}),
       ...(sessionId ? { sessionId } : {}),
       ...(auth ? { auth } : {}),
       ambientCredentials,
     });
+    void stream.result().then(message => {
+      if (response) recordFailedProviderResponse(message, response);
+    }).catch(error => process.emitWarning(error));
+    return stream;
   };
 
   // Runs before every provider request, the first included, after pi has

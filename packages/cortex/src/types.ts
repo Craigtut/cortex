@@ -810,9 +810,8 @@ export interface ClassifiedError {
   suggestedAction?: string;
   /**
    * How long the provider said to wait before trying again, in ms: a usage
-   * window's reset ("Try again in ~42 min") or a retry delay above pi-ai's
-   * own cap ("Server requested 3600s retry delay"). The retry engine waits
-   * at least this long, within `RetryPolicy.maxRetryAfterMs`.
+   * window's reset ("Try again in ~42 min") or a `Retry-After` header.
+   * The retry engine waits at least this long, within `RetryPolicy.maxRetryAfterMs`.
    */
   retryAfterMs?: number;
 }
@@ -822,11 +821,9 @@ export interface ClassifiedError {
 // ---------------------------------------------------------------------------
 
 /**
- * Policy for cortex's background retry loop, which sits ABOVE pi-ai's
- * HTTP-level retries. pi-ai retries fast (seconds, honoring `Retry-After`).
- * Cortex only sees an error after that is exhausted, and retries on the scale
- * of minutes by resuming the failed turn (pi-agent-core `continue()`), so no
- * tool calls re-run and the user message is not duplicated.
+ * Policy for Cortex's model request retries. Cortex uses pi-agent-core's
+ * `continue()` to resume the failed turn and keep the user message and
+ * completed tool results in the conversation.
  *
  * Only transient categories retry. Fatal or human-actionable failures
  * (authentication, context overflow, a 404 classified as unknown) surface
@@ -842,13 +839,18 @@ export interface RetryPolicy {
   retryableCategories: ErrorCategory[];
   /**
    * Backoff before each retry, indexed by retry number (0-based). Entries past
-   * the end of the array fall back to `maxBackoffMs`. Default:
-   * [120_000, 240_000, 480_000] (2m, 4m, 8m), then capped at 10m.
+   * the end of the array fall back to `maxBackoffMs`. Defaults in seconds:
+   * 1, 2, 4, 15, 30, 60, 120, 240, 480, then 600.
    */
   backoffMs: number[];
+  /**
+   * Fractional variation around each backoff (0 to 1), limited by `maxBackoffMs`.
+   * Defaults to 0.2 for the built-in schedule and 0 for an explicit `backoffMs`.
+   */
+  backoffJitterRatio?: number;
   /** Hard cap on any single backoff delay. Default: 600_000 (10m). */
   maxBackoffMs: number;
-  /** Maximum number of retries before giving up. Default: 20. */
+  /** Maximum number of retries before giving up. Default: 26. */
   maxAttempts: number;
   /**
    * Longest wait for a reset the provider stated (`ClassifiedError.retryAfterMs`).
@@ -859,8 +861,8 @@ export interface RetryPolicy {
    */
   maxRetryAfterMs: number;
   /**
-   * Optional ceiling on total elapsed time since the first failure. When set,
-   * no retry is scheduled once this is exceeded, regardless of attempt count.
+   * Optional ceiling on elapsed time from the first failure to the start of
+   * the last retry. A wait that would run past this ceiling is skipped.
    */
   maxElapsedMs?: number;
 }
@@ -873,8 +875,10 @@ export interface RetryScheduledInfo {
   attempt: number;
   /** Total retries allowed (from the policy). */
   maxAttempts: number;
-  /** Backoff delay, in ms, before this attempt. */
+  /** Actual wait, in ms, before this attempt, including any provider delay. */
   delayMs: number;
+  /** Minimum delay requested by the provider, when known. */
+  retryAfterMs?: number;
   /** Wall-clock timestamp (ms) the next attempt is expected to start. */
   nextAttemptAt: number;
   /** The original (top-level) error message. */
