@@ -45,6 +45,15 @@ describe('OAuth browser launch', () => {
     },
   );
 
+  it('shows the URL without opening it when the provider requests manual authorization', () => {
+    const container = new Container();
+    showBrowserAuthorization({ requestRender: vi.fn() } as unknown as TUI, container, { setMessage: vi.fn() } as unknown as Loader, {
+      url, openBrowserOnConfirm: false,
+    });
+    expect(container.render(200).join(' ')).toContain(url);
+    expect(execFile).not.toHaveBeenCalled();
+  });
+
   it('keeps a manual URL and failure message visible through provider progress', async () => {
     let failLaunch!: (error: Error) => void;
     execFile.mockImplementation((_file, _args, _options, callback) => { failLaunch = callback; });

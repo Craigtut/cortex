@@ -1,5 +1,12 @@
 import type { Command } from './index.js';
 
+function costSummary(total: number, reported?: number): string {
+  if (total === 0 && reported === undefined) return '';
+  if (reported === undefined) return `Estimated cost: $${total.toFixed(4)}`;
+  if (reported === total) return `Billed cost: $${reported.toFixed(4)}`;
+  return `Cost: $${total.toFixed(4)} ($${reported.toFixed(4)} billed, $${(total - reported).toFixed(4)} estimated)`;
+}
+
 export const costCommand: Command = {
   name: 'cost',
   description: 'Show token usage and cost summary',
@@ -33,7 +40,7 @@ export const costCommand: Command = {
       `Current context: ${ctxUsage}k / ${limit}k (${percentage}%)`,
       `Session tokens: ${(totalInput / 1000).toFixed(1)}k in / ${(totalOutput / 1000).toFixed(1)}k out`,
       `Turns: ${usage.totalTurns}`,
-      usage.totalCost > 0 ? `Estimated cost: $${usage.totalCost.toFixed(4)}` : '',
+      costSummary(usage.totalCost, usage.providerReportedCost),
       totalInput > 0 ? `Cache hit rate: ${cacheHitRate}%` : '',
     ].filter(Boolean);
 

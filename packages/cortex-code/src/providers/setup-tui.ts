@@ -195,7 +195,7 @@ class SetupRenderer {
               this.paint();
 
               try {
-                const models = await this.providerManager.listModels(provider);
+                const models = await this.providerManager.listModels(provider, { accountSpecific: true });
                 const modelStep = this.flow.advance('valid');
                 modelStep.options = models.map(m => {
                   const opt: { value: string; label: string; description?: string } = { value: m.id, label: m.id };
@@ -263,7 +263,7 @@ class SetupRenderer {
           this.paint();
 
           try {
-            const models = await this.providerManager.listModels(provider);
+            const models = await this.providerManager.listModels(provider, { accountSpecific: true });
             const modelStep = this.flow.advance('oauth-complete');
             modelStep.options = models.map(m => {
               const opt: { value: string; label: string; description?: string } = { value: m.id, label: m.id };

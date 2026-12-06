@@ -153,7 +153,7 @@ async function showModelPicker(
       const timeoutPromise = new Promise<never>((_, reject) =>
         setTimeout(() => reject(new Error('timed out')), 10_000),
       );
-      const rawModels = await Promise.race([pm.listModels(provider), timeoutPromise]);
+      const rawModels = await Promise.race([pm.listModels(provider, { accountSpecific: true }), timeoutPromise]);
       models = rawModels.map((m: any) => ({ id: m.id, name: m.name, contextWindow: m.contextWindow }));
     }
   } catch (err) {

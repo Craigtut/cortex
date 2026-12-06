@@ -9,11 +9,13 @@ export function showBrowserAuthorization(
   loader: Loader,
   auth: OAuthAuthInfo,
 ): void {
-  loader.setMessage(auth.instructions ?? 'Opening browser...');
-  const status = new Text('  If the browser does not open, use this URL:', 0, 0);
+  const manual = auth.openBrowserOnConfirm === false;
+  loader.setMessage(auth.instructions ?? (manual ? 'Waiting for authorization...' : 'Opening browser...'));
+  const status = new Text(manual ? '  Open this URL to continue:' : '  If the browser does not open, use this URL:', 0, 0);
   container.addChild(status);
   container.addChild(new Text(auth.url, 0, 0));
   tui.requestRender();
+  if (manual) return;
   void openExternalUrl(auth.url).catch(() => {
     // Launcher errors can include the entire OAuth URL. Keep them out of logs.
     status.setText('  Could not open the browser. Open this URL manually to continue:');
