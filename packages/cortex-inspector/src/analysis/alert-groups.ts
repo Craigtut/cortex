@@ -1,5 +1,5 @@
-/** Alert grouping for the header menu: worst first, repeats folded. */
-import type { Alert } from '../../../src/api/types';
+/** Alert grouping (header menu and MCP): worst first, repeats folded. */
+import type { Alert } from '../api/types.js';
 
 const RANK: Record<Alert['severity'], number> = { critical: 0, serious: 1, warning: 2 };
 

@@ -3,8 +3,9 @@ import { duration, pct, tokens, usd } from '../web/src/lib/format';
 import { textOf } from '../web/src/api/client';
 import { parseRef, refString } from '../web/src/state/selection';
 import { PART_ORDER, PARTS, partFill, partLabel } from '../web/src/theme/parts';
-import { diffLines, foldDiff, plainText } from '../web/src/lib/text';
-import { groupAlerts } from '../web/src/lib/alerts';
+import { plainText } from '../web/src/lib/text';
+import { diffLines, foldDiff } from '../src/analysis/text-diff';
+import { groupAlerts } from '../src/analysis/alert-groups';
 import type { Alert } from '../src/api/types';
 
 describe('web formatting', () => {

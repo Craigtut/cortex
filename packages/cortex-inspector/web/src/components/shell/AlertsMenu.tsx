@@ -7,7 +7,7 @@ import { Warning, WarningOctagon, XCircle } from '@phosphor-icons/react';
 import { useState } from 'react';
 import { css, cx } from 'styled-system/css';
 import type { Alert, SessionSummary } from '../../../../src/api/types';
-import { groupAlerts } from '../../lib/alerts';
+import { groupAlerts } from '../../../../src/analysis/alert-groups';
 import { clock } from '../../lib/format';
 import { useSelection } from '../../state/selection';
 import { mono } from '../common/primitives';

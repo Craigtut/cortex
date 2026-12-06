@@ -6,10 +6,11 @@
  * reads as one edit with a line diff.
  */
 import { css, cx } from 'styled-system/css';
-import type { CallDetail, CallPart, MessageRow } from '../../../../src/api/types';
+import type { CallDetail, MessageRow } from '../../../../src/api/types';
 import { textOf, useBlob, useCall } from '../../api/client';
 import { tokens } from '../../lib/format';
-import { diffLines, foldDiff } from '../../lib/text';
+import { diffMessages, type MessageEdit } from '../../../../src/analysis/message-diff';
+import { diffLines, foldDiff } from '../../../../src/analysis/text-diff';
 import { partLabel } from '../../theme/parts';
 import { useSelection } from '../../state/selection';
 import { Disclosure, EntityLink, SectionLabel, mono } from '../common/primitives';
@@ -33,10 +34,7 @@ export function ChangesTab({ sessionId, call }: { sessionId: string; call: CallD
   }
   const scale = Math.max(call.totalTokens, prev?.totalTokens ?? 0, 1);
   const prefixTokens = sumBefore(call.messages, cache.commonPrefix);
-  const currentKeys = new Set(call.messages.map((m) => m.key));
-  const removed = prev ? prev.messages.filter((m) => !currentKeys.has(m.key)) : [];
-  const added = call.messages.filter((m) => m.isNew);
-  const { edits, onlyRemoved, onlyAdded } = pairEdits(removed, prev?.callParts ?? [], added, call.callParts);
+  const { edits, removed: onlyRemoved, added: onlyAdded } = prev ? diffMessages(prev, call) : { edits: [], removed: [], added: call.messages.filter((m) => m.isNew) };
   const divergenceAt = cache.divergence ? sumBefore(call.messages, cache.divergence.index) : null;
   const ruleColor = cache.verdict === 'break' ? 'var(--colors-danger)' : 'var(--colors-warn)';
 
@@ -114,31 +112,7 @@ export function ChangesTab({ sessionId, call }: { sessionId: string; call: CallD
   );
 }
 
-interface Edit {
-  before: MessageRow;
-  after: MessageRow;
-  part: CallPart | undefined;
-  moved: boolean;
-}
-
-/** Pair each removed message with the first added one in the same named part. */
-function pairEdits(removed: MessageRow[], prevParts: readonly CallPart[], added: MessageRow[], parts: readonly CallPart[]) {
-  const id = (p: CallPart | undefined) => (p ? `${p.kind}:${p.name ?? ''}` : '?');
-  const pool = [...added];
-  const edits: Edit[] = [];
-  const onlyRemoved: MessageRow[] = [];
-  for (const r of removed) {
-    const want = id(prevParts[r.partIndex]);
-    const at = pool.findIndex((a) => id(parts[a.partIndex]) === want && a.role === r.role && want !== 'tick:' && want !== 'history:');
-    if (at >= 0) {
-      const a = pool.splice(at, 1)[0]!;
-      edits.push({ before: r, after: a, part: parts[a.partIndex], moved: a.index !== r.index });
-    } else onlyRemoved.push(r);
-  }
-  return { edits, onlyRemoved, onlyAdded: pool };
-}
-
-function EditRow({ edit }: { edit: Edit }) {
+function EditRow({ edit }: { edit: MessageEdit }) {
   return (
     <Disclosure
       summary={

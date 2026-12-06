@@ -21,13 +21,14 @@ interface ToolDecl {
   parameters?: unknown;
 }
 
-const STABILITY: Record<ZoneId, { label: string; tone: 'fixed' | 'stable' | 'volatile' }> = {
-  head: { label: 'fixed', tone: 'fixed' },
-  slots: { label: 'fixed', tone: 'fixed' },
-  observations: { label: 'stable', tone: 'stable' },
-  history: { label: 'stable', tone: 'stable' },
-  tail: { label: 'rebuilt each turn', tone: 'volatile' },
-  turn: { label: 'grows this turn', tone: 'volatile' },
+/** How each zone behaves across turns, in words. */
+const STABILITY_LABEL: Record<ZoneId, string> = {
+  head: 'fixed',
+  slots: 'fixed',
+  observations: 'stable',
+  history: 'stable',
+  tail: 'rebuilt each turn',
+  turn: 'grows this turn',
 };
 
 export function PromptMap({ call, openPart }: { call: CallDetail; openPart: number | null }) {
@@ -53,7 +54,7 @@ export function PromptMap({ call, openPart }: { call: CallDetail; openPart: numb
             <header className={css({ display: 'flex', alignItems: 'baseline', gap: '2', marginBottom: '1' })}>
               <h3 className={cx(mono, css({ fontSize: '11px', color: 'fg', textTransform: 'uppercase', letterSpacing: '0.06em' }))}>{zone.label}</h3>
               <span className={css({ fontSize: '12px', color: 'faint', flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' })}>{zone.description}</span>
-              <span className={cx(mono, css({ fontSize: '11px', color: STABILITY[zone.id].tone === 'volatile' ? 'warn' : 'faint' }))}>{STABILITY[zone.id].label}</span>
+              <span className={cx(mono, css({ fontSize: '11px', color: zone.stability === 'volatile' ? 'warn' : 'faint' }))}>{STABILITY_LABEL[zone.id]}</span>
               <span className={cx(mono, css({ fontSize: '11px', color: 'muted', width: '52px', textAlign: 'right' }))}>{zoneTokens ? `~${tokens(zoneTokens)}` : ''}</span>
             </header>
             {parts.length === 0 ? (

@@ -26,33 +26,11 @@ export const PARTS: Record<PartKind, PartStyle> = {
 
 export const PART_ORDER: PartKind[] = ['system', 'tools', 'slot', 'observations', 'history', 'stable_injection', 'headline', 'volatile_injection', 'tick'];
 
-export type ZoneId = 'head' | 'slots' | 'observations' | 'history' | 'tail' | 'turn';
-
-/** Cortex's prompt zones, in request order. */
-export const ZONES: Array<{ id: ZoneId; label: string; kinds: PartKind[]; description: string }> = [
-  { id: 'head', label: 'System head', kinds: ['system', 'tools'], description: 'Fixed for the session: base prompt, Cortex rules, tool declarations' },
-  { id: 'slots', label: 'Slots', kinds: ['slot'], description: 'Consumer context in fixed slot order' },
-  { id: 'observations', label: 'Observations', kinds: ['observations'], description: 'Memory standing in for conversation that was swapped out' },
-  { id: 'history', label: 'History', kinds: ['history'], description: 'Earlier turns, verbatim' },
-  { id: 'tail', label: 'Ephemeral tail', kinds: ['stable_injection', 'headline', 'volatile_injection'], description: 'Rebuilt every turn; sits before the current turn' },
-  { id: 'turn', label: 'Current turn', kinds: ['tick'], description: "This turn's messages" },
-];
-
-export function zoneOf(kind: PartKind): ZoneId {
-  return ZONES.find((z) => z.kinds.includes(kind))!.id;
-}
+export { ZONES, zoneOf, partLabel, type ZoneId } from '../../../src/analysis/prompt-zones';
 
 /** CSS background for a part: solid, or a 45° hatch for volatile parts. */
 export function partFill(kind: PartKind): string {
   const style = PARTS[kind];
   if (!style.hatched) return style.color;
   return `repeating-linear-gradient(45deg, ${style.color} 0 3px, ${style.color}55 3px 6px)`;
-}
-
-/** A part's name as people say it: slots and injections carry their own names. */
-export function partLabel(kind: PartKind, name?: string): string {
-  if (kind === 'slot') return name ? `slot · ${name.startsWith('_') ? name.slice(1) : name}` : 'slot';
-  if (kind === 'observations') return 'observations';
-  if ((kind === 'stable_injection' || kind === 'volatile_injection') && name) return name;
-  return PARTS[kind].label;
 }
