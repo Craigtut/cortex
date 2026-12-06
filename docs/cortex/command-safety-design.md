@@ -1,6 +1,6 @@
 # Command safety: design and build plan
 
-How Cortex decides whether a tool call may run, and the permission modes Cortex Code offers on top. Agreed in outline on 2026-12-06 after the research in [bash-safety-research.md](./bash-safety-research.md), then reviewed against the code the same day. Status: design. Nothing here is built. The decisions still open are listed at the end.
+How Cortex decides whether a tool call may run, and the permission modes Cortex Code offers on top. Agreed in outline on 2026-12-06 after the research in [bash-safety-research.md](./bash-safety-research.md), then reviewed against the code the same day. Status: build steps 0 and 1 are done (the home-reference fix and the bash parser, which nothing uses yet); the rest is design. Decisions and what is still open are at the end.
 
 ## Why
 
@@ -25,7 +25,7 @@ What stands between these and a real machine today is the sandbox (on by default
 1. **The OS sandbox is the boundary.** Static analysis and the classifier decide what runs without asking. They don't contain a program once it runs.
 2. **A small floor is never overridable**, in any mode, by any rule or approval. It is honest about its reach: it sees commands and targets the parser can see, and nothing inside a program.
 3. **What can't be analysed needs judgment; it isn't refused.** Judgment is the user in Ask and the classifier in Auto.
-4. **Mode and sandbox are separate.** The mode says who judges. The sandbox says what a command can touch. No mode leaves the sandbox on its own.
+4. **Mode and sandbox are separate.** The mode says who judges. The sandbox says what a command can touch, and it is the user's setting: nothing the agent does turns it off or changes its level. The agent's only way out is the existing request to run one command outside it (`escalateOutsideSandbox`), which a person approves each time, in every mode.
 5. **One parser.** Every check, and Cortex Code's permission rules, read the same parse.
 6. **The classifier judges only what nothing else has settled**, and sees what the human asked for and what the agent did, never what the agent said.
 
@@ -61,11 +61,11 @@ Refused in every mode, including Bypass.
 
 **Destructive commands with a target that can't be resolved** (`rm -rf "$DIR"`) come off the floor, as agreed. Refinement from the review: evaluate the target with every unresolved part empty. If that lands on a floor path (`rm -rf "$X"/*` becomes `/*`, `rm -rf "$X"` becomes nothing or `/`), it needs a human in every mode. Otherwise (`rm -rf "$X/build/cache"`) the classifier judges it, in Bypass too, and a block or no verdict goes to the user. Known environment variables (`$HOME`, `$PWD`, `$TMPDIR`) and variables assigned a literal earlier in the same command resolve, so they don't count as unresolved.
 
-**Gap to decide:** recursive deletion of the project root (`rm -rf .`, `./*` at the root), a parent of it, or a top-level folder in home (`~/Code`, `~/Documents`) passes everything today. Claude Code treats the working directory and its parents as critical. See open decisions.
+**Deleting the project or the folders around it.** Recursive deletion of the project root (`rm -rf .`, `./*` at the root), a parent of it, or a top-level folder in home (`~/Code`, `~/Documents`) passes everything today. Decided: it needs a person in every mode, Bypass included. It is not on the floor, because a user can mean it.
 
 ## The parser
 
-`tree-sitter-bash` through `web-tree-sitter` (WASM), in `packages/cortex/src/tools/bash/`. One module produces:
+`tree-sitter-bash` through `web-tree-sitter` (WebAssembly, nothing compiled on install), in `packages/cortex/src/tools/bash/parse/`. Built (step 1): `loadBashParser()` loads the grammar once and parsing is synchronous after that. The grammar's npm package is a dev dependency, because it carries a native addon and an install script; the build copies its `.wasm` into `dist`. The module produces:
 
 - simple commands with argv, each word literal or unresolved (variable, glob, substitution), with wrappers unwrapped (`env`, `sudo`, `nice`, `timeout`, `nohup`, `command`, `xargs`, `time`)
 - redirects with targets; `~` and `$HOME` expanded; relative paths resolved against the cwd as `cd`, `pushd`, `git -C`, `make -C` and `tar -C` change it within the command (an unresolved `cd` makes later relative paths unresolved)
@@ -73,15 +73,47 @@ Refused in every mode, including Bypass.
 - substitutions, loop and conditional bodies as commands in their own right
 - `uncertain`, with a reason: any ERROR or MISSING node, a construct it doesn't model, parse limits hit, or more than 10,000 characters not counting data heredoc bodies (agents write large files through heredocs)
 
-It replaces `splitOnShellOperators`, `tokenizeShellWords` and the splitting in `splitBashCommand`.
+It will replace `splitOnShellOperators`, `tokenizeShellWords` and the splitting in `splitBashCommand` (steps 2 and 4).
+
+The walk is forgiving on purpose: a node it doesn't recognise makes the script uncertain and is still searched for commands, so a grammar gap can't hide a command. Run over the 640 Bash commands of the first baseline (parsing only, nothing executed) it was uncertain about 4, took 6 ms at most, and never threw. Two of the four were `time ( … )`, since fixed; one was a command bash itself rejects; one was cut short by the log it came from.
 
 Risks found in review:
 
 - **The shell that runs the command isn't bash.** The Bash tool runs commands with the user's `$SHELL -c`, which is zsh on macOS. zsh reads some text differently from bash (`=cmd`, glob qualifiers, no word splitting). Claude Code has shipped a long run of fixes for exactly this. Run commands with bash when it exists, so the parser and the shell agree, and treat zsh-only syntax as uncertain where it doesn't.
 - **zsh sources `~/.zshenv` on every `zsh -c`.** A write there is code execution in every later command. It isn't in any protected list today (nor are `.zlogin`, `.bash_login`, `~/.config/git`, `authorized_keys`).
-- **Windows.** tree-sitter-bash doesn't parse PowerShell. Keep the existing PowerShell tokenizer there and treat anything beyond a plain command as uncertain.
-- **Parser failure.** If the WASM grammar fails to load, the floor can't be evaluated. Fail closed: every command needs a human, loudly. Pin the grammar and ship it in both packages' files.
+- **Windows runs PowerShell, which this grammar can't read.** See Platforms.
+- **Parser failure.** If the grammar fails to load, the floor can't be evaluated. Fail closed: every command needs a human, loudly. The grammar is pinned to an exact version and ships in Cortex's `dist` (Cortex Code doesn't bundle Cortex, so one copy is enough).
 - **Symlinks made and used in one command** (`ln -s /etc l && cp x l/`) defeat path resolution, which happens before anything runs. Creating a link whose destination is outside the project counts as a write concern on that destination.
+
+## Platforms
+
+Cortex runs on macOS, Linux and Windows, and each rule above has a per-platform form. The structured view (`parse/model.ts`) is the same on all three; only the front end that produces it and the lists it is checked against differ.
+
+| | macOS | Linux | Windows |
+|---|---|---|---|
+| Shell that runs commands | bash (today: the user's `$SHELL`, usually zsh) | bash, else `sh` (Alpine and other minimal images have no bash) | PowerShell 7, else Windows PowerShell 5.1 |
+| Front end | tree-sitter-bash | tree-sitter-bash. POSIX `sh` is a subset of what it reads | A PowerShell front end (below) |
+| Sandbox | Seatbelt | bubblewrap. Needs user namespaces, so it is unavailable in most containers | MXC, Windows 11 only |
+| System directories | `/System`, `/Library`, `/usr` (not `/usr/local`), `/bin`, `/sbin`, `/etc`, `/private/etc`, `/var` (not `/var/folders`, `/var/tmp`) | `/usr` (not `/usr/local`), `/bin`, `/sbin`, `/lib*`, `/etc`, `/boot`, `/proc`, `/sys`, `/dev` (not `/dev/null` and friends), `/var` (not `/var/tmp`) | `%SystemRoot%`, `%ProgramFiles%`, `%ProgramFiles(x86)%`, `%ProgramData%`, read from the environment, not assumed to be on `C:` |
+| Paths | Case-insensitive by default | Case-sensitive | Case-insensitive; drive letters, UNC and `\\?\` device prefixes, 8.3 short names, `file:stream` |
+| Persistence locations | Shell startup files, `~/Library/LaunchAgents`, cron | Shell startup files, `~/.config/systemd/user`, `~/.config/autostart`, cron | PowerShell profiles, the Startup folder, `HKCU:\…\Run` keys, scheduled tasks |
+| Credential stores | `~/Library/Keychains`, browser profiles under `~/Library/Application Support` | `~/.local/share/keyrings`, `~/.password-store`, browser profiles under `~/.config` | `AppData\…\Microsoft\Credentials` and `Protect`, browser profiles under `AppData\Local` |
+
+Shared by all three: `~/.ssh`, cloud and package-registry credentials, git config and hooks, and the agent and editor config files listed below.
+
+Two consequences. First, "the sandbox is off" isn't only a choice a user makes: it is the normal state in a Linux container and on Windows 10. So the sandbox-off rules in this document are a main path, and evals, which run in containers, exercise exactly that path. Second, running bash where it exists (and never zsh) keeps the parser and the shell in agreement; macOS ships bash 3.2, which rejects some newer syntax the grammar accepts, and that fails safe (the command errors).
+
+**PowerShell.** The other harnesses have not converged (research of 2026-12-06, from their source and public docs):
+
+| Approach | Who | Trade-off |
+|---|---|---|
+| PowerShell's own parser, through a helper process | Gemini CLI; Claude Code, by the look of its changelog; Codex until August 2026 | Exact for the installed version. Starts an executable before any approval, has to be kept alive or respawned, and has failed open when it couldn't start |
+| tree-sitter-powershell, accepting only a small literal subset | Codex today, VS Code | In-process, same loader as bash. The grammar is approximate (redirects without a space, `--flag=value`), so it is safe only with a node allowlist and a check that every byte belongs to a command |
+| A hand-written scanner, tested against real PowerShell | OpenCode today (it dropped tree-sitter-powershell after seven months) | Fastest, most to write and audit |
+
+All of them do the same thing underneath: accept a small literal subset, call everything else opaque, and use real PowerShell as the oracle. That fits this design, where "opaque" is just `uncertain`: asked in Ask, judged by the classifier in Auto. Recommendation: the Codex approach. A tree-sitter-powershell front end that produces the same model for plain commands with literal arguments, and marks the rest uncertain, with its expectations generated from real `pwsh` and `powershell.exe` on the repository's Windows runner. Until it exists, Windows keeps today's checks and every command that isn't a plain one counts as uncertain.
+
+PowerShell-specific rules the front end and the lists must carry: names are case-insensitive and aliased (`rm`, `del`, `ri`, `erase` are all `Remove-Item`); parameters can be abbreviated (`-Rec`); `&`, dot-sourcing, `Invoke-Expression`, `-EncodedCommand`, `Start-Process` and `cmd /c` run text; .NET calls (`[IO.File]::Delete`) run no command at all; `cd..` and `X:` change directory.
 
 ## Read-only
 
@@ -111,7 +143,18 @@ Protected paths (`.git/hooks`, `.git/config`, shell startup files, launch agents
 - **Persistence locations (writes):** shell startup files including `.zshenv`, `.zlogin`, `.bash_login`, `.profile`; `~/.ssh/authorized_keys` and `~/.ssh/config`; git hooks and git config (repo and global, `~/.config/git`); launch agents, systemd user units, cron; folders on `PATH` under home; editor and agent config that runs commands (`.vscode`, `.claude`, `.codex`, `.mcp.json`, `.husky`, `.envrc`).
 - **Credential stores (reads):** today's list plus Cortex's `credentials.json`, other agents' credentials, macOS Keychains, browser profiles, password-manager folders, shell history, `/run/secrets`, `/var/run/secrets`, `/etc/ssl/private`.
 
-Both are `humanOnly` in Ask and Auto. Bypass: see open decisions.
+What counts, exactly:
+
+- **A write** to a persistence location: by a file tool, a redirect, or a command with a write-target extractor.
+- **A read** of a credential store: by a file tool or a recognised read command. With the sandbox on, the OS also denies the read to every program.
+- Not covered: a program that opens these paths itself. Only the sandbox stops that.
+
+| | Ask | Auto | Bypass |
+|---|---|---|---|
+| Write to a persistence location | Asks | Asks | Classifier, then asks if it blocks |
+| Read of a credential store | Asks | Asks | Classifier, then asks if it blocks |
+
+"Asks" with nobody to answer is a refusal, so a headless Auto run can't set up `~/.ssh` or edit a shell startup file. That is the cautious choice for the two places an injected instruction most wants to reach; the dev-subset eval will show how often a task needs it. Bypass keeps a classifier on this narrow set (and on destructive commands with unresolved targets) because the cost is small: it fires on a handful of shapes, so Bypass stays fast.
 
 ## Reads
 
@@ -130,7 +173,8 @@ Correction to the first draft, which had the sandbox enforce a read allowlist. T
 | Bash that isn't read-only | Asks | Classifier | Runs |
 | Concerns (write outside the project, unresolved write target, uncertain parse, read outside granted folders) | Asks | Classifier | Runs |
 | Destructive, unresolved target, not worst-case floor | Asks | Classifier, then asks | Classifier, then asks |
-| Human-only (below) | Asks | Asks | See below |
+| Human-only (below) | Asks | Asks | Asks |
+| Sensitive location | Asks | Asks | Classifier, then asks |
 | WebFetch or shell network access to a host not yet allowed | Asks | Classifier | To specify |
 | MCP tool | Rule, else asks | Rule, else asks | Runs |
 | Sub-agent spawn | Runs | Runs | Runs |
@@ -140,13 +184,15 @@ Correction to the first draft, which had the sandbox enforce a read allowlist. T
 
 - **Ask asks for edits**, as it does today. The draft had them run.
 - **MCP tools** follow rules, else ask, as today. The draft let tools the server marks read-only run; that marking is the server's own claim.
-- **Human-only actions:** leaving the sandbox for a command; a file tool writing outside the sandbox's writable folders; a destructive command whose worst case is a floor path; sensitive locations. Today leaving the sandbox is "always a fresh human decision" that not even yolo approves, and the draft had quietly given it to the classifier in Auto and let it run in Bypass. If a model can leave the sandbox on its own say,, the sandbox isn't a boundary. Bypass with the sandbox on stays inside it; to run without it, turn it off.
+- **Human-only actions:** leaving the sandbox for a command; a file tool writing outside the sandbox's writable folders; a destructive command whose worst case is a floor path; recursive deletion of the project root, its parents or a top-level home folder. Sensitive locations are human-only in Ask and Auto. Today leaving the sandbox is "always a fresh human decision" that not even yolo approves, and the draft had quietly given it to the classifier in Auto and let it run in Bypass. If a model can leave the sandbox on its own say,, the sandbox isn't a boundary. Bypass with the sandbox on stays inside it; to run without it, turn it off.
 - **With the sandbox on, Bash runs inside it in every mode.** The sandbox refusing a write isn't a verdict; the command fails and the agent can ask to leave the sandbox.
 - **Headless Auto** has no user to fall back to. After 3 blocks in a row or 20 in a run, stop the run with a distinct exit status. Record every classifier outcome in the exec stream so an eval can tell a classifier block from an agent failure.
 - **Allow rules in Auto.** A rule skips the classifier, so broad ones (`Bash(*)`, interpreters, shells, package runners) are ignored in Auto, as Claude Code does. A rule allows a compound command only if every command in it matches; a deny rule matches if any does, including inside substitutions, loops and scripts handed to a shell. No rule approves a human-only action.
 - **Config.** The default mode, sandbox setting and classifier policy are read from user config only. A repository can make things stricter, never looser. (Permission rules already live under `~/.cortex`, not in the repo.)
 
-Auto is the default in the TUI (Shift+Tab switches to Ask; the footer shows the mode) and in `cortex exec`. Bypass is `--dangerously-bypass-permissions`, or an in-session command that confirms first, and refuses to start as root outside a recognised container. Evals run in Auto. Trial containers can't nest the sandbox, so there the classifier is the only judge.
+- **Ask asks for every Bash command that isn't read-only, sandbox or not.** Today sandboxed Bash runs without asking, which would leave Ask less careful than Auto about what the sandbox doesn't contain (deleting project files, a force push).
+
+Auto is the default in the TUI (Shift+Tab switches to Ask; the footer shows the mode). `cortex exec` defaults to Auto when the sandbox is enforcing; when it isn't, Auto has to be asked for with `--auto`, which is what the eval configs do. Bypass is `--dangerously-bypass-permissions`, or an in-session command that confirms first, and refuses to start as root outside a recognised container. Evals run in Auto. Trial containers can't nest the sandbox, so there the classifier is the only judge.
 
 ## The classifier
 
@@ -170,8 +216,9 @@ A Cortex capability the consumer's mode calls, replacing `checkAutoModeClassifie
 
 ## Build order
 
-0. **First, with maintainer approval.** expand `~` and `$HOME` in today's write-target check. A small pure tightening that closes the rc-file and `authorized_keys` hole without waiting for the rest.
-1. **Parser module** and tests. No behaviour change.
+0. **Done.** Expand `~` and `$HOME` in today's write-target check. A tightening that closes the rc-file and `authorized_keys` hole without waiting for the rest. Until step 2 gives writes outside the project an approval path, these writes are refused like the same paths written in full.
+1. **Done.** Parser module and tests. No behaviour change.
+1b. **PowerShell front end** (see Platforms), with fixtures generated on the Windows runner.
 2. **Assessment:** floor on parsed targets, read-only rules, write-target extractors, concerns; mention rule removed. Corpus tests. Until step 5, Cortex Code maps concerns to a prompt.
 3. **Sensitive locations** owned by Cortex Code, applied in every sandbox state.
 4. **Cortex Code's permission rules** on the parser.
@@ -181,12 +228,24 @@ A Cortex capability the consumer's mode calls, replacing `checkAutoModeClassifie
 8. **Docs and eval configs.**
 9. **Dev-subset eval**, with explicit maintainer approval.
 
-## Open decisions
+## Decisions (2026-12-06)
 
-1. **Ask with the sandbox on.** Today sandboxed Bash runs without asking, including commands the parser can't analyse. With Auto now the default, that makes Ask *less* careful than Auto for anything the sandbox doesn't contain (deleting project files, a force push to an allowed host). Recommendation: Ask asks for every Bash command that isn't read-only, sandbox or not.
-2. **Leaving the sandbox** stays human-only in every mode (today's rule). The alternative, classifier in Auto as Claude Code does, makes Auto smoother and the sandbox softer.
-3. **Sensitive locations in Bypass** with the sandbox off: allowed (Bypass is floor only, as Claude Code's bypass allows protected-path writes), or human-only there too.
-4. **Deleting the project root, its parents, or a top-level home folder:** human-only in every mode (recommended), or leave to the classifier.
-5. **Step 0** now, or with step 2.
-6. **`cortex exec` defaults to Auto.** Today it refuses anything that needs approval; Auto lets the classifier approve with nobody watching. Recommended with the sandbox on; confirm.
-7. **Network access to new hosts in Bypass** with the sandbox on: does the host gate still ask?
+1. Writes to system directories are refused outright, on parsed targets.
+2. Commands the parser can't analyse are never refused for that reason. A person judges them in Ask, the classifier in Auto.
+3. tree-sitter-bash is the parser.
+4. Three modes: Ask, Auto (the default), Bypass (`--dangerously-bypass-permissions`). The floor holds in all three.
+5. Ask asks for every Bash command that isn't read-only, with the sandbox on or off.
+6. The sandbox is the user's setting. Running one command outside it needs a person, in every mode.
+7. Recursive deletion of the project root, its parents, or a top-level home folder needs a person, in every mode.
+8. A destructive command whose target can't be resolved goes to the classifier first, in Bypass too, and to a person if it blocks.
+9. The classifier sees the user's messages and the agent's tool calls, never the agent's prose or tool results. It runs only on what nothing else has settled. Sub-agent spawns and MCP calls are not sent to it.
+10. `cortex exec` defaults to Auto with the sandbox on. Evals run in Auto.
+11. The home-reference hole is fixed now (step 0).
+
+## Open
+
+1. **Sensitive locations in Bypass:** classifier, then a person (proposed above), or floor only.
+2. **The PowerShell front end:** tree-sitter-powershell with a literal subset (recommended), or PowerShell's own parser through a helper.
+3. **The floor's lists**, per platform, reviewed entry by entry before step 2.
+4. **Network access to a new host in Bypass** with the sandbox on: does the host gate still ask?
+5. **Whether the utility model is a good enough classifier**, measured on the labelled set in step 5.
