@@ -16,10 +16,12 @@ resolves the packed Cortex, not whatever version npm has published.
 Credentials
 -----------
 Cortex Code never reads provider keys from the environment, and the adapter
-keeps that path intact: it takes the key from ``CORTEX_EVAL_API_KEY`` on the
-host (or ``--ae``) and writes it into ``~/.cortex/credentials.json`` in the
-container, where Cortex Code reads it as it would for a user. The variable is
-ours alone, so a key exported for another tool is never picked up by accident.
+keeps that path intact: it takes the key from ``CORTEX_EVAL_<PROVIDER>_API_KEY``
+on the host (``CORTEX_EVAL_ANTHROPIC_API_KEY`` for ``-m anthropic/...``), falling
+back to ``CORTEX_EVAL_API_KEY``, and writes it into ``~/.cortex/credentials.json``
+in the container, where Cortex Code reads it as it would for a user. The
+variables are ours alone, so a key exported for another tool is never picked up
+by accident.
 Use an API key, not an OAuth login: concurrent trials refreshing one token
 would invalidate each other.
 
@@ -33,6 +35,7 @@ Inspector recording when ``inspector`` is on.
 from __future__ import annotations
 
 import json
+import re
 import shlex
 import time
 import uuid
@@ -49,7 +52,7 @@ from harbor.environments.base import BaseEnvironment
 from harbor.models.agent.context import AgentContext
 
 AGENT_NAME = "animus-cortex-code"
-API_KEY_ENV = "CORTEX_EVAL_API_KEY"
+FALLBACK_KEY_ENV = "CORTEX_EVAL_API_KEY"
 NODE_MAJOR = 24
 INSTALL_DIR = "$HOME/.cortex-eval"
 PACKAGES = ("@animus-labs/cortex", "@animus-labs/cortex-code")
@@ -93,6 +96,12 @@ def split_model(model_name: str | None) -> tuple[str, str]:
     if not provider or not model:
         raise ValueError(f"{AGENT_NAME}: malformed model name {model_name!r}")
     return provider, model
+
+
+def key_env_names(provider: str) -> tuple[str, str]:
+    """Where a provider's key is read from on the host, most specific first."""
+    slug = re.sub(r"[^A-Za-z0-9]+", "_", provider).strip("_").upper()
+    return (f"CORTEX_EVAL_{slug}_API_KEY", FALLBACK_KEY_ENV)
 
 
 def credentials_file(provider: str, model: str, api_key: str, now_ms: int) -> str:
@@ -310,11 +319,12 @@ class CortexCode(BaseInstalledAgent):
     async def configure(self, environment: BaseEnvironment) -> None:
         self._validate()
         provider, model = split_model(self.model_name)
-        api_key = self._get_env(API_KEY_ENV)
+        names = key_env_names(provider)
+        api_key = self._get_env(*names)
         if not api_key:
             raise ValueError(
-                f"{AGENT_NAME} needs {API_KEY_ENV} on the host (or --ae {API_KEY_ENV}=...): "
-                f"an API key for {provider}"
+                f"{AGENT_NAME} needs an API key for {provider}: set {names[0]} "
+                f"(or {names[1]}) on the host, or pass it with --ae"
             )
         await self.exec_as_agent(environment, command='mkdir -p "$HOME/.cortex" && chmod 700 "$HOME/.cortex"')
         home = (await self.exec_as_agent(environment, command='printf %s "$HOME"')).stdout.strip()

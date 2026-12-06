@@ -10,6 +10,7 @@ from harbor_agents.cortex_code import (
     apply_completed,
     credentials_file,
     exec_flags,
+    key_env_names,
     read_events,
     split_model,
 )
@@ -124,3 +125,18 @@ def test_populate_reads_the_synced_stream(tmp_path: Path):
     agent.populate_context_post_run(context)
     assert context.cost_usd == 0.75
     assert context.metadata["mode"] == "duplex"
+
+
+def test_key_env_names_are_per_provider_with_a_fallback():
+    assert key_env_names("anthropic") == ("CORTEX_EVAL_ANTHROPIC_API_KEY", "CORTEX_EVAL_API_KEY")
+    assert key_env_names("openai") == ("CORTEX_EVAL_OPENAI_API_KEY", "CORTEX_EVAL_API_KEY")
+    assert key_env_names("openai-codex")[0] == "CORTEX_EVAL_OPENAI_CODEX_API_KEY"
+
+
+def test_the_provider_key_wins_over_the_fallback(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("CORTEX_EVAL_API_KEY", "generic")
+    monkeypatch.setenv("CORTEX_EVAL_ANTHROPIC_API_KEY", "specific")
+    agent = CortexCode(logs_dir=tmp_path, model_name="anthropic/claude-opus-5-5")
+    assert agent._get_env(*key_env_names("anthropic")) == "specific"
+    monkeypatch.delenv("CORTEX_EVAL_ANTHROPIC_API_KEY")
+    assert agent._get_env(*key_env_names("anthropic")) == "generic"

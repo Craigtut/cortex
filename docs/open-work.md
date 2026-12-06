@@ -23,6 +23,7 @@ Work we've decided to do later, in one place. Each item says what it is, what wo
 ## Evals (after the first run)
 
 - **Tool switches for exec.** Harbor's `disable_web_search` (benchmark integrity: an agent with web access can look up a task's reference solution) needs a way to turn off Cortex Code's WebFetch from `cortex exec` or config. The adapter refuses the option until then.
+- **Subscription auth for evals.** Running trials on a Claude or ChatGPT subscription instead of API keys. Copying the login into containers doesn't work: one container's refresh rotates the token out from under the others and the host. The design: a `cortex auth export --min-valid <dur>` command refreshes on the host under the credential lock and prints an access-token-only credential, which the adapter writes into each container. Verify first that pi uses a credential with no refresh token, and that exported access tokens survive a host refresh. Subscription usage caps also make full runs slow; rate-limit failures must be retried, not scored. Trigger: wanting to bench without API credits.
 - **ATIF trajectories.** Convert the exec stream to Harbor's `trajectory.json` so `harbor view` can show Cortex Code trials like other agents'.
 
 See [evals/README.md](./evals/README.md#later) for each:
