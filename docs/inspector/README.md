@@ -1,6 +1,6 @@
 # Cortex Inspector
 
-> **STATUS: DESIGNED, NOT BUILT.** The design is settled (see [decisions.md](decisions.md)). Implementation follows [build-plan.md](build-plan.md).
+> **STATUS: IN DEVELOPMENT.** The probe, the hub, the web UI (Story, Context and Memory views) and the stdio MCP server work. Still open: the Timeline, Cache and Gates views, retention, the HTTP MCP endpoint, and several designed tools and panels. See [build-plan.md](build-plan.md) and [agents.md](agents.md) to connect a coding agent.
 
 An attachable debugger for any process that embeds Cortex. You start the inspector, it lists every running Cortex app on the machine, you click one, and that app switches on its instrumentation and streams its internals: the exact context of every LLM call, how each request was composed, where the prompt cache broke and why, the full observational memory lifecycle, talker and reasoner traffic, safety and permission decisions, and live state. Coding agents see the same data through MCP, including whatever you have selected in the UI.
 
@@ -38,6 +38,7 @@ Generic LLM tracers (Langfuse, Phoenix, OpenTelemetry GenAI) model calls and spa
 | [architecture.md](architecture.md) | Probe lifecycle, attribution, instrumentation points, recorder and dedupe, transport, hub internals, store, cache analysis, memory reconstruction, MCP, performance budgets |
 | [protocol.md](protocol.md) | Record envelope, every record kind, wire messages, handshake, snapshots, versioning |
 | [security.md](security.md) | Threat model, the shared key, mutual authentication, browser protections, production posture |
+| [agents.md](agents.md) | Connecting coding agents (Claude Code, Codex, Cortex Code) to the MCP server, and its tools |
 | [decisions.md](decisions.md) | The decision record, with rejected alternatives |
 | [build-plan.md](build-plan.md) | Workstreams, ordering, integration milestones, testing strategy |
 

@@ -7,7 +7,7 @@ The whole system is the deliverable. The workstreams below are the order of cons
 | Package | Contents |
 |---|---|
 | `packages/cortex` | `src/inspector/` (probe, recorder, connection, disk sink, snapshots, protocol) and instrumentation at the points in architecture.md. New export `@animus-labs/cortex/inspector`. No new dependencies |
-| `packages/cortex-inspector` | Hub: CLI, server, store, analysis, MCP. Dependencies: `ws`, `@modelcontextprotocol/sdk`, `@animus-labs/cortex` (types only at runtime) |
+| `packages/cortex-inspector` | Hub: CLI, server, store, analysis, MCP. Dependencies: `ws`, `@modelcontextprotocol/server` (MCP SDK v2), `zod`, `@animus-labs/cortex` (types only at runtime) |
 | `packages/cortex-inspector/web` | React app, built by Vite into the hub's `dist/web` |
 
 ## Workstreams
@@ -49,7 +49,7 @@ Check the WeakMap hash cache assumption at step 1: find every site that mutates 
 - `AppSession` ingest, the SQLite store and migrations, recording import.
 - Analysis: call summaries, cache verdicts, memory lifecycle, handoff edges.
 - HTTP API, the `/live` feed, selection.
-- MCP server, stdio and HTTP.
+- MCP server: stdio built ([agents.md](agents.md)); HTTP `/mcp` not built.
 - Retention and pruning.
 
 ### E. Web app

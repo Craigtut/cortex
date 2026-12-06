@@ -146,6 +146,10 @@ refactor(cortex): extract provider registry into separate module
 - **Do not rewrite a commit once anything is on top of it.** A mislabeled commit is a documentation problem; the repair's blast radius is other people's commits. Record the correction instead. If a rewrite is genuinely necessary, it belongs to whoever can pause the branch.
 - **Never compute a parent as `HEAD^` on a shared branch.** Capture the full SHA you inspected and pass it explicitly. An agent doing surgery here read `HEAD^` moments after another commit landed, so the parent was one commit too new and the rewrite dropped an unrelated commit off the branch. The `update-ref` compare-and-swap passed, because the *old value* was current; it was the parent that was stale.
 
+## Debugging with the inspector
+
+The Cortex Inspector (`packages/cortex-inspector`) records what a running Cortex process does: every LLM call's exact context, prompt-cache verdicts and causes, observational memory, tool calls. Its stdio MCP server (`cortex-inspector mcp`, registered for Claude Code in `.mcp.json`) gives agents the same data. When someone pastes a reference like `Cortex Inspector: call c44 in session …`, or asks about what they have selected in the inspector, use the `cortex-inspector` tools: start with `get_selection` or the tool named in the reference, then `get_call` and `diff_calls` to explain a call or a cache break. Setup for Claude Code, Codex and Cortex Code: `docs/inspector/agents.md`. Build first with `npm run build -w packages/cortex-inspector`; restart a hub started before the MCP server existed.
+
 ## Documentation
 
 Detailed documentation lives in `/docs/cortex/`. Use `/doc-explorer <topic>` to explore.
@@ -157,7 +161,7 @@ Detailed documentation lives in `/docs/cortex/`. Use `/doc-explorer <topic>` to 
 - **Context**: `docs/cortex/context-manager.md` (slots, prefix caching, ephemeral context)
 - **Compaction**: `docs/cortex/observational-memory-architecture.md` (observational memory), `docs/cortex/compaction-strategy.md` (the layers: memory, microcompaction, failsafe)
 - **Duplex (planned)**: `docs/cortex/duplex/` (talker/reasoner restructure: design decisions, architecture, migration plan)
-- **Inspector**: `docs/inspector/` (attachable debugger: in-process probe, protocol, hub with web UI and MCP; product design, architecture, security, build plan)
+- **Inspector**: `docs/inspector/` (attachable debugger: in-process probe, protocol, hub with web UI and MCP; product design, architecture, security, build plan), `docs/inspector/agents.md` (connecting coding agents over MCP)
 - **Open work**: `docs/open-work.md` (everything deferred, with triggers and links to its design doc)
 - **Evals**: `docs/evals/README.md` (benchmarking against other harnesses and A/B-testing Cortex changes with Harbor), `docs/cortex/session-stream.md` (the serializable agent record), `docs/cortex-code/exec-mode.md` (`cortex exec`, headless Cortex Code)
 - **Tool Result Persistence**: `docs/cortex/tool-result-persistence.md` (proactive bookend + persist for oversized tool results)

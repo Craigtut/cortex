@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "cortex-inspector": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["${CLAUDE_PROJECT_DIR:-.}/packages/cortex-inspector/dist/cli.js", "mcp"]
+    }
+  }
+}

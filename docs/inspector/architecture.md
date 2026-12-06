@@ -198,7 +198,7 @@ The directory is `0700`. Writes are buffered and append-only, flushed on an inte
 | `cortex-inspector` | Start the hub (creates the key on first run), open the browser. If a hub is already running, open it with a fresh link instead |
 | `cortex-inspector open` | Print and open a fresh UI URL for a running hub (key-file proof, see security.md) |
 | `npm run inspector` (repo root) | Build the hub and web app, then start it. Arguments go after `--`, as in `npm run inspector -- --attach-all` |
-| `cortex-inspector mcp` | stdio MCP server. Talks to the running hub, or reads the store directly when none runs |
+| `cortex-inspector mcp` | stdio MCP server. Talks to the running hub, or reads the store directly when none runs. Setup: [agents.md](agents.md) |
 | `cortex-inspector import <dir>` | Import a disk recording |
 | `cortex-inspector prune` | Apply retention now |
 | `cortex-inspector rotate-key` | Replace the key |
@@ -212,7 +212,7 @@ The directory is `0700`. Writes are buffered and append-only, flushed on an inte
 | `store/` | SQLite through `node:sqlite` (`DatabaseSync`), schema migrations, writers, query functions |
 | `analysis/` | Derived data computed at ingest: cache verdicts, memory lifecycle, call summaries, handoff links |
 | `live/` | UI subscriptions: pushes record summaries and invalidation hints to browser clients |
-| `mcp/` | MCP tool definitions over the query layer, using `@modelcontextprotocol/sdk` |
+| `mcp/` | The stdio MCP server on `@modelcontextprotocol/server` (SDK v2): a source that reads the hub API or the store, the tools, and the copy-for-agent references |
 | `selection/` | The UI's current selection, for `get_selection` |
 
 The `/app` upgrade is handled directly on `node:http`. The UI's `/live` feed is a WebSocket served with the `ws` package (a hub dependency only). Writes are batched into transactions.
@@ -272,23 +272,20 @@ Attach control: `POST /api/sessions/:id/attach` and `/detach`. The hub sends `en
 
 ### MCP tools
 
-| Tool | Returns |
-|---|---|
-| `list_sessions` | live and recorded sessions with app name, state, time range |
-| `get_topology` | agents and loops for a session |
-| `list_calls` | calls filtered by session, loop, purpose, time, model, error, cache verdict |
-| `get_call` | one call. `include`: `manifest`, `messages`, `payload`, `response`, `cache` |
-| `diff_calls` | segment-level and message-level differences between two calls |
-| `get_memory` | memory state for a loop, now or at a time |
-| `list_memory_events` / `get_memory_run` | lifecycle events, and observer or reflector inputs and outputs |
-| `get_duplex_log` | session log entries by range or cause, with handoff edges |
-| `list_decisions` | safety and permission decisions |
-| `get_state` | the latest snapshot for a domain |
-| `search` | full text over messages, responses and tool results |
-| `query` and `get_schema` | read-only SQL over the store |
-| `get_selection` | what the person has selected in the UI right now: the entity, range and active view |
+Built (stdio; usage and setup in [agents.md](agents.md)): `get_selection`, `list_sessions`, `get_session`, `list_exchanges`, `get_exchange`, `list_calls`, `get_call` (`include`: `messages`, `response`, `tools`, `payload`; cache analysis and prompt map always), `diff_calls`, `get_message`, `get_tool`, `get_memory`, `list_memory_events`, `get_memory_event`, `list_alerts`, `get_logs`, `get_blob`. Every tool reads through one source interface, so the hub and store paths answer identically.
 
-Results are sized for agents: `get_call` returns refs and summaries by default and expands content only on request.
+Designed, not built yet:
+
+| Tool | Returns | Needs |
+|---|---|---|
+| `get_topology` | agents and loops for a session | (partly covered by `get_session`) |
+| `get_duplex_log` | session log entries by range or cause, with handoff edges | the handoff edge model |
+| `list_decisions` | safety and permission decisions | a decisions query (per-tool decisions are in `get_tool`) |
+| `get_state` | the latest snapshot for a domain | an API over the snapshots the model already keeps |
+| `search` | full text over messages, responses and tool results | an FTS table in the store |
+| `query` and `get_schema` | read-only SQL over the store | a query surface worth exposing (the store holds raw records) |
+
+Results are sized for agents: summaries and refs first, long text clipped with a note, content on request.
 
 ## Performance budgets
 
