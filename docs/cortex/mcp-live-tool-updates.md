@@ -1,99 +1,93 @@
 # Live MCP tool-list updates
 
-> **STATUS: DESIGN, awaiting review.** Nothing here is built. Decisions marked **Decide** need an answer before implementation.
+> **STATUS: DESIGN, awaiting review.** Rewritten December 6, 2026 after tracing the tool path through Cortex, pi-agent-core and pi-ai, and checking how Anthropic, OpenAI, Claude Code and Codex handle tools that appear mid-session. Nothing here is built. Items marked **Verify** need a check before implementation; **Decide** needs an answer.
 
-## The problem
+## Goal
 
-Today Cortex learns a server's tools only on connect and reconnect. A server that adds or removes tools at runtime (a browser server that exposes page tools once a page is open, a plugin host that installs a plugin, a server that unlocks tools after sign-in) goes unnoticed until the connection drops.
+When an MCP server adds or removes tools mid-session (`notifications/tools/list_changed`), the model can use the new tools right away, and the prompt cache survives wherever the provider allows it. Consumer-initiated changes (`addTool`, `removeTool`, skill-loaded tools) also apply right away.
 
-MCP has a signal for this: a server that advertises `tools.listChanged` sends `notifications/tools/list_changed`, and the client re-reads `tools/list`. On protocol 2026-07-28 that notification only arrives on a `subscriptions/listen` stream the client opens. The v2 SDK's `listChanged` client option handles both eras: it opens the stream when needed, debounces, and re-fetches the list.
+## How tools reach the model today
 
-Receiving the change is easy. The hard part is **when the model should see it**, because a tool-list change can cost a prompt-cache miss.
+- **Cortex** keeps full definitions only in `agent.state.tools`. `ToolRegistry.refresh()` builds that list (`tool-registry.ts:171-223`) and `writeAgentTools` assigns it (`assembly.ts:228-230`). With deferred tools on, deferred tools are held back and only their names go in the `_available_tools` slot, a user message right after the system head (`assembly.ts:356-357`). ToolSearch loads a deferred tool by moving it into `agent.state.tools`; it uses no provider-native search.
+- **pi-agent-core** diffs `agent.state.tools` against what the transcript has declared, before each request, and appends a system message with `toolsAdded` / `toolsRemoved` (`agent-loop.js:224-250`). Only tools in the current list execute; any other name gets a `Tool X not found` error result (`agent-loop.js:488-494`).
+- **pi-ai** renders that system message per provider:
 
-## How a tool change reaches the model today
+| Transport | Rendering | Cached prefix | Models (pi catalog) |
+|-----------|-----------|---------------|---------------------|
+| Anthropic, `inline-tools-2026-09-15` beta | `tool_addition` (by value) / `tool_removal` blocks at the end; top-level `tools` fixed | Kept | Opus 4.8, Opus 5, Opus 5.5, Sonnet 5.5, Haiku 5.5, Fable 5.x |
+| OpenAI Responses "changes" | `additional_tools` items at the end; removals as text (the Codex pattern) | Kept | gpt-5.6, gpt-6.x (OpenAI, Codex, Copilot) |
+| OpenAI Responses "additions" | Synthetic `tool_search_call` / `tool_search_output`; additions only | Kept for additions | Models flagged `supportsToolSearch` |
+| OpenAI Completions "additions" | `{role:"system", tools}` message | Kept for additions | Kimi K3 |
+| Everything else | Collapsed into the head; top-level `tools` changes | **Lost** | Sonnet 4.6, Sonnet 5, Opus 4.5-4.7, Haiku 4.5, GPT-5.0-5.5, Google, Bedrock, OpenRouter |
 
-`ToolRegistry.refresh()` writes the adapted tool list to `agent.state.tools`. Before each request pi compares that list with what the transcript has declared and appends a system message carrying `toolsAdded` / `toolsRemoved`. What the provider sees depends on the transport:
+So on current frontier models, "append the change at the end right away" is already what happens. The work is receiving the change, and handling the models in the last row.
 
-| Transport | How the change is sent | Cached prefix |
-|-----------|------------------------|---------------|
-| Anthropic with `supportsMidConvoSystemMessages` + `supportsMidConvoToolChanges` (inline-tools beta), and at least one tool in the head | `tool_addition` / `tool_removal` blocks at the end of the conversation; the top-level tool list never changes | **Kept** |
-| OpenAI Responses with `supportsMidConvoSystemMessages` + `supportsAdditionalTools` | An `additional_tools` item at the end; removals announced as text | **Kept** |
-| OpenAI Responses with tool search only | Synthetic `tool_search` items; additions only | Kept for additions; removals cannot be expressed |
-| Everything else | pi collapses all system messages into the head, so the top-level tool list changes | **Lost** (one full cache write) |
+## Defects found along the way (fix first, independent of the design)
 
-With deferred tools on, MCP tools are listed by name in the `_available_tools` slot instead. That slot sits in the slot region near the front of the context, so changing it also costs a miss on every transport, before the model has even loaded the tool.
+1. **Mid-run tool changes are dropped when deferred tools are off.** `syncActiveLoopTools` returns early unless deferred tools are on (`tool-registry.ts:158`), so a change during a turn waits for the next `prompt()`. With deferred tools on it is only picked up after a tool call finishes.
+2. **The inline-tools beta can be silently dropped.** An explicit `anthropic-beta` header on the model or request replaces pi's automatic list (`anthropic-messages.js:946-963`), so tool changes quietly fall back to collapsing. Detect and warn, or merge the beta in.
+3. **The `_available_tools` slot costs a near-full cache miss on every model** when its name list changes, because it sits right after the head.
 
-So today a tool change is applied immediately and its cost is either nothing or a full cache miss, depending on the model. That was acceptable when changes happened only on connect. With live updates a chatty server could break the cache every few turns.
+## Proposal: four tiers, chosen per model
 
-## Proposal
+### Receiving changes (all tiers)
 
-### 1. Receive changes (manager, no policy)
+The manager passes `listChanged: { tools: { onChanged } }` to each `Client` (the SDK opens the `subscriptions/listen` stream on 2026-07-28 and debounces). On a change it re-wraps that server's tools with the discovery naming and collision rules, re-fetches with `cacheMode: 'refresh'`, keeps the old list if the refresh fails (Claude Code and Codex both do), and fires tools-changed with the added and removed names. Per-server opt-out: `liveToolUpdates: false`. Consumer changes take the same path and apply immediately.
 
-- Pass `listChanged: { tools: { onChanged } }` to each `Client`. On a change, re-wrap that server's tools with the same naming and collision rules as discovery, replace `connection.tools`, and fire the existing tools-changed listeners with the server name and the added/removed names.
-- Re-fetch with `cacheMode: 'refresh'` so a 2026-era response cache cannot serve a stale list.
-- Per-server opt-out: `liveToolUpdates: false` on the config.
-- Executability updates at once: a tool the server removed is gone from `getTools()` immediately, because calling it would fail on the server anyway.
+### Tier 1: native inline changes (cache kept)
 
-### 2. Decide when the model sees it (loop, cache-aware)
+Models in the first two table rows. Apply immediately through `agent.state.tools`; pi does the rest. Needs defect 1 fixed so a mid-turn change reaches the running turn.
 
-A new `ToolChangeScheduler` in the loop sits between the manager's tools-changed event and `ToolRegistry.refresh()`. It classifies the active model's transport (the table above, from `model.api` and `model.compat`):
+### Tier 2: provider-native deferral (cache kept, pending verification)
 
-- **Cache-preserving transport:** apply immediately. Nothing to optimize.
-- **Collapsing transport:** hold the change and apply it at the next point where the cache is lost anyway:
-  - the cache has expired (`CompactionManager.isCacheCold()`, which already drives microcompaction),
-  - a compaction or observation swap is about to rewrite the history prefix,
-  - the system prompt or a slot is changing anyway (a consumer `setSlot`, an MCP Server Instructions change),
-  - a model switch,
-  - or a hold limit passes (**Decide**: default 10 minutes, or no limit).
+Anthropic's tool search mechanism works on Sonnet 4.5, Haiku 4.5, Opus 4.5 and later, GA with no beta header: tools declared with `defer_loading: true` stay out of the cached prefix, and a tool result can return `tool_reference` blocks that load them. OpenAI's `tool_search` with `defer_loading` works on gpt-5.4 and later and injects loaded tools at the end of the context. This is how Claude Code keeps its tool list byte-stable for late MCP tools (changelog 2.1.267, 2.1.268).
 
-  Held changes are batched, so ten notifications cost at most one miss.
+That would cover the older Claude and GPT-5.4/5.5 models in the last row. Two gaps:
 
-### 3. Removals while held
+- **Verify:** that adding a new `defer_loading` tool to the top-level `tools` array really leaves the cached prefix intact (the docs say deferred tools are excluded from it, which is not quite the same as saying the array may change).
+- **pi does not support it.** pi uses `defer_loading` only for its own placeholder, never for real tools, and the catalog does not flag `supportsToolSearch` on gpt-5.4/5.5 although OpenAI documents tool search for them. Tier 2 needs either an upstream pi change (a per-tool deferred flag rendered natively, and ToolSearch returning `tool_reference`) or a provider hook in Cortex. **Decide:** pursue upstream with pi, or skip Tier 2 for now and let these models use Tier 3.
 
-A removed tool stays declared to the model until the batch applies, but its wrapper answers at once with an error result: `Tool "x__y" is no longer provided by server "x".` The model adapts in one step, no cache is lost, and it never sees a tool vanish mid-thought. On a cache-preserving transport the removal applies immediately, as in step 2.
+### Tier 3: dispatcher fallback (cache kept, weaker schema enforcement)
 
-### 4. Additions while held: telling the model
+For everything else (Google, Bedrock, OpenRouter, older GPT; older Claude until Tier 2 exists). This is the ephemeral-section idea:
 
-A held addition is not callable: pi only executes tools in `agent.state.tools`, and adding it there is exactly the cache miss being avoided. Options:
+- One `CallTool` dispatcher tool, always registered, so its declaration never changes. Arguments: `{ name, arguments }`.
+- New tools are listed with their schemas in the volatile injections after the cache breakpoint: "These tools were added this session; call them through CallTool."
+- `CallTool` runs the real tool through pi's `runToolCall`, which applies argument validation, `beforeToolCall` (permissions) and `afterToolCall`, so the dispatcher does not bypass the permission system. Tool events and the inspector report the real tool name.
+- When the cache is lost anyway (`isCacheCold()`, a compaction swap, a prompt or slot change, a model switch), the pending tools move into `agent.state.tools` and drop out of the notice.
+- Removed tools: the wrapper answers at once with "Tool x__y is no longer provided by server x", and the tool leaves the declared list at the next cache-lost point. No cache cost.
 
-- **A. Silent.** The model gets the tool at the next cold boundary. Cheapest; the model may miss a tool it needed now.
-- **B. Volatile notice.** A short line in the volatile injections after the cache breakpoint (where background task state already goes): `Server "browser" added tools: page_click, page_type. They become callable when the tool list next refreshes; call ToolSearch with a name to load one now.` No cache cost. The model can choose to pay the miss when it actually needs the tool, through ToolSearch, which already loads tools on demand (and already costs a miss on collapsing transports).
-- **C. Apply immediately when the server is the one being worked with.** Heuristic, hard to get right.
+Costs: the provider does not enforce the schema on a dispatched call (Cortex still validates), and models tend to treat a listed set as complete. Pi's own codemode uses this pattern for MCP tools; mitsuhiko's earlier experiment reported the efficiency gains were not worth it, which matters less here because Tier 3 is a short-lived bridge, not the main path.
 
-Recommendation: **B**. It needs ToolSearch to be registered, which today it is only when deferred tools are on. **Decide**: register ToolSearch whenever additions are held, or fall back to A when deferred tools are off.
+### Tier 4: none
 
-### 5. Deferred tools
+`liveToolUpdates: false`, or `policy: 'immediate'` to apply changes at once and accept the cache miss.
 
-With deferred tools on, the `_available_tools` slot is updated by the same scheduler: held with the batch on collapsing transports. On cache-preserving transports the slot change still costs a miss, since it is in the slot region. **Decide**: move newly added deferred names to the volatile notice until the next cold boundary on every transport, so the slot only changes when the cache is lost anyway. This would make deferred tools cheaper for connect-time changes too.
+### Deferred tools
 
-### 6. Observability
-
-- Event-bridge events: `mcp.tools.changed` (server, added, removed, applied or held) and `tools.batch.applied` (reason: cache-cold, compaction, prompt-change, model-switch, hold-limit, tool-search).
-- The inspector already attributes cache breaks; add "tool batch applied" as a cause so a deliberate miss is labeled.
+Route newly discovered deferred names through the same mechanism instead of rewriting `_available_tools`: list them in the volatile notice until the next cache-lost point, then fold them into the slot (defect 3). With Tier 2, the slot could eventually be replaced by native deferral altogether.
 
 ## Consumer surface
 
 ```ts
 interface AgentLoopConfig {
   toolChanges?: {
-    /** 'cache-aware' (default) holds changes on transports that would lose the cache; 'immediate' applies them at once. */
+    /** 'cache-aware' (default) picks a tier per model; 'immediate' always applies at once. */
     policy?: 'cache-aware' | 'immediate';
-    /** Longest a change may be held, ms. */
-    maxHoldMs?: number;
-    /** Tell the model about held additions in a volatile notice. Default true. */
-    announceHeld?: boolean;
   };
 }
+// McpStdioConfig / McpHttpConfig: liveToolUpdates?: boolean (default true)
 ```
 
-The policy applies to every tool-set change, not only MCP: consumer `addTool` / `removeTool` and skill-loaded tools go through the same scheduler. **Decide**: whether consumer-initiated changes should bypass the hold (a consumer adding a tool probably wants it usable now).
+## Build order
 
-## Tests
+1. Defects 1 and 2, with tests.
+2. Receiving `list_changed` in the manager (real-server test: the legacy fixture's `add_tool` already sends it).
+3. Tier 1 end to end on a native model.
+4. Tier 3: `CallTool` on `runToolCall`, the volatile notice, promotion at cache-lost points; deferred-name routing.
+5. Tier 2, if decided, once pi supports it or Cortex has the hook.
+6. Event-bridge and inspector labels: `mcp.tools.changed`, and the reason a pending batch was promoted.
 
-- Manager: a real server that adds a tool and sends `list_changed` (the legacy fixture's `add_tool` already does this) over both eras; tools re-wrapped, listeners told what changed; opt-out honored.
-- Scheduler: transport classification from compat flags; hold, batch and each flush trigger; removed-tool error result; volatile notice text; `immediate` policy.
-- End to end with the inspector's cache attribution: N changes on a collapsing transport produce at most one cache break, labeled with its reason.
+## Sources
 
-## Not in scope
-
-`prompts/list_changed` and `resources/list_changed` (Cortex does not use prompts or resources), and MCP skills (see `docs/open-work.md`).
+Code: `packages/cortex/src/agent-loop/tool-registry.ts`, `assembly.ts`, `pi-hooks.ts`; `@earendil-works/pi-agent-core` `agent-loop.js`; `@earendil-works/pi-ai` `utils/transcript.js`, `api/anthropic-messages.js`, `api/openai-responses-shared.js`, `providers/data/*.json`. Web: platform.claude.com docs on mid-conversation system messages, tool search and prompt caching; developers.openai.com guides on tool search, function calling and prompt caching; Claude Code MCP docs and CHANGELOG; openai/codex `top_level_tools.rs`, `incremental_tools.rs`; pi-mono codemode brief.
