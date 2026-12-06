@@ -173,6 +173,22 @@ Tree-drawing characters show nested tool calls within the sub-agent. The top lin
 
 Collapses to a summary. Expandable for the full tree.
 
+### Notices
+
+Notices (errors, warnings, command output such as `/help` or `/sandbox status`) are drawn by `tui/notice.ts`. The severity glyph sits in the same column as a work block's dot, and text starts in column 3, like a work block's:
+
+```
+⚠  Memory model failing · The memory model did not answer within 60000 ms. Recent messages
+   stay in context until it recovers; if the context fills first, a Memory gap notice says
+   what was dropped.
+✕  anthropic login expired · run /login to reconnect
+```
+
+- A one-line message joins the title as detail, followed by an accented call to action when there is one. Wrapped lines hang at the text column, never under the glyph.
+- A multi-line message is a body under the title at the same column. Its shared indent is removed and its own layout kept.
+- A notice has no padding rows. There is one blank line before it, except that one-line notices stack with no gap. A notice with a body gets a blank line after it too.
+- The glyph's color is the severity: `✕` error, `⚠` warning, `•` info, `✓` success. The title takes the same color, and the rest is muted. When a caller doesn't pass a severity, it is guessed from the title, plus the message when the message is one line. A report body ("Denied reads: 16 paths") never makes a notice look like a failure.
+
 ## Permission Prompts
 
 Rendered in the prompt region directly above the editor. Uses a top-border box with clear visual hierarchy: the tool name is a header, the specific action is visually distinct below it.

@@ -104,6 +104,12 @@ vi.mock('../../src/tui/renderers/work-block.js', () => ({
   },
 }));
 
+vi.mock('../../src/tui/notice.js', () => ({
+  Notice: class MockNotice {
+    constructor(public content: Record<string, unknown>) {}
+  },
+}));
+
 vi.mock('../../src/tui/theme.js', () => ({
   colors: {
     primary: (text: string) => text,
@@ -242,17 +248,11 @@ describe('TranscriptManager', () => {
     expect(markdownTexts).toEqual([leakedToolText]);
   });
 
-  it('renders routine single-line notifications compactly', () => {
-    const chat = new Container();
-    const tui = { requestRender: requestRenderSpy };
-    const transcript = new TranscriptManager(chat as never, tui as never);
+  type NoticeChild = { content: { severity: string; title: string; detail?: string; action?: string; body?: string } };
+  const isNotice = (child: unknown): child is NoticeChild => typeof (child as NoticeChild).content === 'object';
+  const isSpacer = (child: unknown) => (child as object).constructor.name === 'MockSpacer';
 
-    transcript.addNotification('Model', 'Switched to gpt-5.5.');
-
-    expect(chat.children).toHaveLength(1);
-  });
-
-  it('renders a single-line error as one compact alert with a glyph and action', () => {
+  it('turns a single-line message into one notice row with the message as detail', () => {
     const chat = new Container();
     const tui = { requestRender: requestRenderSpy };
     const transcript = new TranscriptManager(chat as never, tui as never);
@@ -261,34 +261,41 @@ describe('TranscriptManager', () => {
       severity: 'error',
       action: 'run /login to reconnect',
     });
+    transcript.addNotification('MCP', 'Already up to date.');
 
-    expect(chat.children).toHaveLength(1);
-    const text = (chat.children[0] as { text: string }).text;
-    expect(text).toContain('✕');
-    expect(text).toContain('Authentication expired');
-    expect(text).toContain('run /login to reconnect');
-    // No heavyweight box rule.
-    expect(text).not.toContain('───');
+    // One-line notices stack with no blank line between them.
+    expect(chat.children.map((child) => isNotice(child) ? child.content : 'spacer')).toEqual([
+      { severity: 'error', title: 'Authentication expired', detail: '', action: 'run /login to reconnect' },
+      { severity: 'info', title: 'MCP', detail: 'Already up to date.', action: undefined },
+    ]);
   });
 
-  it('renders a multi-line notification as a light glyph header over its body', () => {
+  it('does not read a report body as a failure', () => {
     const chat = new Container();
     const tui = { requestRender: requestRenderSpy };
     const transcript = new TranscriptManager(chat as never, tui as never);
 
-    transcript.addNotification(
-      'Available Commands',
-      '  /help  Show help\n  /model  Switch model',
-    );
+    transcript.addNotification('Sandbox', 'Rung: workspace\nDenied reads: 16 paths');
+    transcript.addNotification('Login Error', 'invalid_grant');
 
-    // Glyph header + raw body + trailing spacer, and no full-width rule.
-    expect(chat.children).toHaveLength(3);
-    const header = (chat.children[0] as { text: string }).text;
-    expect(header).toContain('Available Commands');
-    expect(header).not.toContain('───');
-    const body = (chat.children[1] as { text: string }).text;
-    expect(body).toContain('/help');
-    expect(body).toContain('/model');
+    const notices = chat.children.filter(isNotice).map((child) => child.content.severity);
+    expect(notices).toEqual(['info', 'error']);
+  });
+
+  it('gives a multi-line message a body, with one blank line around the block', () => {
+    const chat = new Container();
+    const tui = { requestRender: requestRenderSpy };
+    const transcript = new TranscriptManager(chat as never, tui as never);
+
+    transcript.addNotification('MCP', 'Already up to date.');
+    transcript.addNotification('Available Commands', '  /help  Show help\n  /model  Switch model');
+    transcript.addNotification('MCP', 'Already up to date.');
+
+    expect(chat.children.map((child) => (isSpacer(child) ? 'spacer' : (child as NoticeChild).content.title))).toEqual([
+      'MCP', 'spacer', 'Available Commands', 'spacer', 'MCP',
+    ]);
+    // The body keeps its first-line indent so the notice can dedent it evenly.
+    expect((chat.children[2] as NoticeChild).content.body).toBe('  /help  Show help\n  /model  Switch model');
   });
 
   it('shows a single in-place retry status line and updates it in place', () => {

@@ -4,6 +4,7 @@ import { stripWorkingTags } from '@animus-labs/cortex';
 import { colors, markdownTheme } from './theme.js';
 import { addSplitFlapBoard } from './split-flap.js';
 import { WorkBlock } from './renderers/work-block.js';
+import { Notice, type NoticeContent, type NoticeSeverity } from './notice.js';
 // Import renderers to trigger their self-registration with the registry
 import './renderers/read-renderer.js';
 import './renderers/edit-renderer.js';
@@ -33,22 +34,8 @@ interface ExpandableTranscriptItem {
   dispose(): void;
 }
 
-/**
- * Visual severity of a notification. It drives the leading glyph and its color;
- * everything else in the line stays muted so severity is what the eye catches.
- */
-export type NotificationSeverity = 'error' | 'warning' | 'info' | 'success';
-
-/** Leading glyph + tint for each severity. Single-width glyphs only. */
-const SEVERITY_STYLE: Record<
-  NotificationSeverity,
-  { glyph: string; tint: (s: string) => string }
-> = {
-  error: { glyph: '✕', tint: colors.error }, // ✕ cinnabar
-  warning: { glyph: '⚠', tint: colors.accent }, // ⚠ amber
-  info: { glyph: '•', tint: colors.primaryMuted }, // • olive
-  success: { glyph: '✓', tint: colors.success }, // ✓ green
-};
+/** Visual severity of a notification; see {@link Notice}. */
+export type NotificationSeverity = NoticeSeverity;
 
 /** View model for the compact background-retry status line. */
 export interface RetryStatusView {
@@ -354,11 +341,11 @@ export class TranscriptManager {
   /**
    * Add a system notification (error, compaction, MCP notice, etc.).
    *
-   * A single-line message renders as a compact one-line alert
-   * ("\u2715 Title \u00b7 detail \u00b7 action") so a routine failure costs one row, not a
-   * boxed block. Pass `action` for the accented call-to-action (e.g. a
-   * "/login" suggestion). A multi-line message keeps a light glyph header over
-   * its raw body, for content that is genuinely a block (command lists, tables).
+   * A single-line message joins the title as detail ("⚠  Title · detail ·
+   * action"), so a routine notice costs one row. Pass `action` for the
+   * accented call to action (e.g. a "/login" suggestion). A multi-line message
+   * becomes a body under the title, for content that is genuinely a block
+   * (command lists, status reports). See {@link Notice}.
    */
   addNotification(
     title: string,
@@ -366,12 +353,15 @@ export class TranscriptManager {
     options?: { severity?: NotificationSeverity; action?: string },
   ): void {
     this.closeWorkBlock();
-    const severity = options?.severity ?? this.inferSeverity(title, message);
-    const body = message.trim();
+    // Drop blank lines at the ends only: a body's first-line indent is part of its layout.
+    const body = message.replace(/^(?:[ \t]*\n)+/, '').trimEnd();
+    // A report's body (a sandbox status listing "Denied reads") says nothing
+    // about how the notice went, so only a one-line message informs the guess.
+    const severity = options?.severity ?? this.inferSeverity(title, body.includes('\n') ? '' : body);
     if (body.includes('\n')) {
-      this.addNotificationBlock(severity, title, body);
+      this.addNotice({ severity, title, body, action: options?.action }, 'other');
     } else {
-      this.addAlertLine(severity, title, body, options?.action);
+      this.addNotice({ severity, title, detail: body.trim(), action: options?.action }, 'routine-notification');
     }
     this.diagnostics?.recordTranscriptMutation('notification');
     this.immediateRender();
@@ -587,48 +577,16 @@ export class TranscriptManager {
   }
 
   /**
-   * Compact one-line alert: "✕ Title · detail · action". The severity glyph
-   * carries the color; consecutive alerts pack together with no blank line
-   * between them so a burst of notices reads as a short stack, not a wall.
+   * One blank line before a notice, except under another one-line notice:
+   * a burst of them reads as a short stack, not a wall. A notice with a body
+   * is a block, so whatever follows it gets a blank line too.
    */
-  private addAlertLine(
-    severity: NotificationSeverity,
-    title: string,
-    detail: string,
-    action?: string,
-  ): void {
-    if (
-      this.lastAddedItemCategory !== null &&
-      this.lastAddedItemCategory !== 'spacer' &&
-      this.lastAddedItemCategory !== 'routine-notification'
-    ) {
-      this.chatContainer.addChild(new Spacer(1));
-    }
-
-    const { glyph, tint } = SEVERITY_STYLE[severity];
-    const segments = [`${tint(glyph)} ${tint(title)}`];
-    if (detail) segments.push(colors.muted(detail));
-    if (action) segments.push(colors.accent(action));
-    this.chatContainer.addChild(new Text(`  ${segments.join(colors.muted(' · '))}`));
-    this.lastAddedItemCategory = 'routine-notification';
-    this.diagnostics?.recordTranscriptMutation('notification_routine');
-  }
-
-  /**
-   * Multi-line notification: a light glyph header over the raw body. No full
-   * width rule; the body keeps its own formatting (command lists, summaries).
-   */
-  private addNotificationBlock(
-    severity: NotificationSeverity,
-    title: string,
-    body: string,
-  ): void {
-    this.maybeAddSpacer(false);
-    const { glyph, tint } = SEVERITY_STYLE[severity];
-    this.chatContainer.addChild(new Text(`  ${tint(glyph)} ${tint(title)}`));
-    this.chatContainer.addChild(new Text(colors.muted(body)));
-    this.chatContainer.addChild(new Spacer(1));
-    this.lastAddedItemCategory = 'spacer';
+  private addNotice(content: NoticeContent, category: 'routine-notification' | 'other'): void {
+    const packs = category === 'routine-notification' && this.lastAddedItemCategory === 'routine-notification';
+    if (!packs) this.maybeAddSpacer(false);
+    this.chatContainer.addChild(new Notice(content));
+    this.lastAddedItemCategory = category;
+    if (category === 'routine-notification') this.diagnostics?.recordTranscriptMutation('notification_routine');
   }
 
   private inferSeverity(title: string, message: string): NotificationSeverity {
