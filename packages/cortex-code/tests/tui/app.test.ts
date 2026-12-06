@@ -15,16 +15,20 @@ vi.mock('../../src/logger.js', () => ({
   log: { debug: logDebugSpy, info: vi.fn(), error: logErrorSpy, warn: logWarnSpy },
 }));
 
-import { App, type AppOptions } from '../../src/tui/app.js';
+import { App, type AppCallbacks, type AppOptions } from '../../src/tui/app.js';
 import { DEFAULT_DISPLAY_SETTINGS, type DisplaySettings } from '../../src/config/display-settings.js';
 import { FakeTerminal } from '../helpers/fake-terminal.js';
 
 const apps: App[] = [];
 
-function newApp(display: Partial<DisplaySettings> = {}, extra: Partial<AppOptions> = {}): { app: App; terminal: FakeTerminal } {
+function newApp(
+  display: Partial<DisplaySettings> = {},
+  extra: Partial<AppOptions> = {},
+  callbacks: Partial<AppCallbacks> = {},
+): { app: App; terminal: FakeTerminal } {
   const terminal = new FakeTerminal(100, 30);
   const app = new App(
-    { onSubmit: () => {}, onAbort: () => {}, onExit: () => {} },
+    { onSubmit: () => {}, onAbort: () => {}, onExit: () => {}, ...callbacks },
     '/tmp/project',
     { display: { ...DEFAULT_DISPLAY_SETTINGS, ...display }, terminal, ...extra },
   );
@@ -83,6 +87,35 @@ describe('App status spinner', () => {
 });
 
 describe('App lifecycle', () => {
+  it.each(['inline', 'fullscreen'] as const)('shows shutdown immediately and blocks input in %s mode', (mode) => {
+    const onSubmit = vi.fn();
+    const onAbort = vi.fn();
+    const onExit = vi.fn(() => app.beginShutdown());
+    const { app, terminal } = newApp({ mode }, {}, { onSubmit, onAbort, onExit });
+    app.start();
+    app.showStatusSpinner('Thinking…');
+    terminal.type('\x03');
+    const before = terminal.writes.length;
+    terminal.type('\x03');
+
+    const shutdownFrame = terminal.plainOutput(before);
+    expect(shutdownFrame).toContain('Shutting down…');
+    expect(shutdownFrame).not.toContain('Press Ctrl+C again to exit');
+    expect(app.statusContainer.children).toHaveLength(0);
+
+    app.showStatusSpinner('Working…');
+    app.focusEditor();
+    terminal.type('hello');
+    terminal.type('\r');
+    terminal.type('\x03');
+    expect(app.editor.getText()).toBe('');
+    expect(app.statusContainer.children).toHaveLength(0);
+    expect(app.statusBar.render(100).join('')).toContain('Shutting down…');
+    expect(onAbort).toHaveBeenCalledTimes(1);
+    expect(onExit).toHaveBeenCalledTimes(1);
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
   it('starts and stops freeze diagnostics with the app', () => {
     const diagnostics = fakeDiagnostics();
     const { app } = newApp({}, { diagnostics: diagnostics as never });

@@ -128,6 +128,36 @@ describe('duplex: the TUI must not report idle while the reasoner works', () => 
 });
 
 describe('passthrough: the mode cortex-code actually ships is unchanged', () => {
+  it('keeps the session in shutdown while the agent is being destroyed', async () => {
+    const { session, internals, app, agent } = await createPassthroughSession(cwd);
+    const destroy = agent.destroy.bind(agent);
+    const pending = Promise.withResolvers<void>();
+    const destroySpy = vi.spyOn(agent, 'destroy').mockImplementationOnce(async () => {
+      await pending.promise;
+      await destroy();
+    });
+    const exit = vi.spyOn(process, 'exit').mockImplementation(() => undefined as never);
+
+    const shutdown = session.shutdown();
+    try {
+      expect(app.calls.at(-1)).toBe('beginShutdown');
+      expect(session.shutdown()).toBe(shutdown);
+      await waitUntil(() => destroySpy.mock.calls.length > 0, 2000, 'agent destroy called');
+      await internals.handleInput('ignored during shutdown');
+      await session.abort();
+      expect(app.calls).not.toContain('focusEditor');
+      expect(app.calls).not.toContain('stop');
+      expect(exit).not.toHaveBeenCalled();
+    } finally {
+      pending.resolve();
+      await shutdown;
+    }
+
+    expect(destroySpy).toHaveBeenCalledTimes(1);
+    expect(app.calls.at(-1)).toBe('stop');
+    expect(exit).toHaveBeenCalledWith(0);
+  });
+
   it('shows the spinner for a turn and clears it when the turn ends', async () => {
     const { internals, app, reasonerPi } = await createPassthroughSession(cwd);
 

@@ -133,7 +133,7 @@ export class Session {
   private get transcriptWriter() { return this.files.transcriptWriter; }
   private get checkpoints() { return this.files.checkpoints; }
   private resumePending: Promise<void> | null = null;
-  private shuttingDown = false;
+  private shutdownPromise: Promise<void> | null = null;
   private activeInputs = 0;
   private sessionAttached: boolean;
   /** True when this session was launched to resume a saved one. */
@@ -351,7 +351,7 @@ export class Session {
   /** Handle user input: a slash command, or a turn for the agent. */
   private async handleInput(text: string): Promise<void> {
     if (this.resumePending) await this.resumePending;
-    if (this.shuttingDown || !this.sessionAttached) return;
+    if (this.shutdownPromise || !this.sessionAttached) return;
     this.activeInputs++;
     try {
       await this.dispatchInput(text);
@@ -372,7 +372,7 @@ export class Session {
           try {
             await cmd.handler(this, parts.slice(1).filter((p) => p.length > 0));
           } finally {
-            void this.activity.recordAwaitingInput();
+            if (!this.shutdownPromise) void this.activity.recordAwaitingInput();
           }
           return;
         }
@@ -389,6 +389,7 @@ export class Session {
    */
   private applyWorkSettledUi(): void {
     this.app?.transcript.closeWorkBlock();
+    if (this.shutdownPromise) return;
     this.app?.hideStatusSpinner();
     this.app?.focusEditor();
     void this.activity.recordAwaitingInput();
@@ -450,7 +451,7 @@ export class Session {
    * turn fails loudly instead of splicing history out from under it.
    */
   async resume(sessionId: string): Promise<void> {
-    if (!this.agent || this.shuttingDown || this.resumePending) return;
+    if (!this.agent || this.shutdownPromise || this.resumePending) return;
     this.resumePending = this.switchSession(sessionId).catch((error: unknown) => {
       this.app?.transcript.addNotification('Resume Failed', error instanceof Error ? error.message : String(error));
     });
@@ -543,11 +544,13 @@ export class Session {
    * loop's completion.
    */
   async abort(): Promise<void> {
+    if (this.shutdownPromise) return;
     this.freezeDiagnostics.recordAbortRequested('session.abort');
     this.commands.cancel(new Error('cancelled'));
     const tearingDown = this.agent?.state === 'destroying' || this.agent?.state === 'destroyed';
     if (this.agent && this.work.isRunning && !tearingDown) {
       await this.agent.abort();
+      if (this.shutdownPromise) return;
       void this.activity.recordError({
         category: 'cancelled',
         severity: 'recoverable',
@@ -561,27 +564,32 @@ export class Session {
   }
 
   /** Graceful shutdown: save, destroy agent, stop TUI. */
-  async shutdown(): Promise<void> {
-    this.shuttingDown = true;
-    await this.resumePending?.catch(() => {});
-    // Stop the retry countdown timer so it cannot fire after teardown.
+  shutdown(): Promise<void> {
+    return this.shutdownPromise ??= this.finishShutdown();
+  }
+
+  private async finishShutdown(): Promise<void> {
+    const startedAt = performance.now();
+    this.app?.beginShutdown();
     this.retry.stopTicker();
+    await this.resumePending?.catch(() => {});
 
     // Tear down MCP config watcher first so a late filesystem event cannot
     // schedule work against the agent we're about to destroy.
     await this.mcpReload.stop();
+    const saveStartedAt = performance.now();
 
-    // Flush pending saves
+    // Flush pending saves and write one last checkpoint before destroying the agent.
     await this.checkpoints.flush();
-    // Drain any queued transcript appends (best-effort; never throws).
     await this.transcriptWriter.flush();
+    if (this.agent) await this.checkpoints.saveFinal(this.agent);
+    const destroyStartedAt = performance.now();
 
-    // Immediate final save
     if (this.agent) {
-      await this.checkpoints.saveFinal(this.agent);
       await this.agent.destroy();
       this.agent = null;
     }
+    const finishStartedAt = performance.now();
 
     // Reset the terminal title before tearing down the TUI.
     this.titleManager?.dispose();
@@ -590,6 +598,12 @@ export class Session {
     await this.activity.recordDone({ code: 0, signal: null, reason: 'normal_shutdown' });
     await this.activity.flush();
     this.app?.stop();
+    log.debug('Session shutdown timings', {
+      prepareMs: Math.round(saveStartedAt - startedAt),
+      saveMs: Math.round(destroyStartedAt - saveStartedAt),
+      destroyAgentMs: Math.round(finishStartedAt - destroyStartedAt),
+      finishMs: Math.round(performance.now() - finishStartedAt),
+    });
     process.exit(0);
   }
 

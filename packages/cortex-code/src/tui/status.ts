@@ -189,6 +189,7 @@ export class StatusBar implements Component, HoverOwner {
 
   private hintText: string | null = null;
   private hintTimer: ReturnType<typeof setTimeout> | null = null;
+  private shuttingDown = false;
 
   // Pulse animation state
   private tui: TUI | null = null;
@@ -196,6 +197,7 @@ export class StatusBar implements Component, HoverOwner {
   private pulseStartTime = 0;
 
   setState(state: Partial<StatusBarState>): void {
+    if (this.shuttingDown) return;
     const wasProcessing = this.state.observerActive || this.state.reflectorActive;
     Object.assign(this.state, state);
     const isProcessing = this.state.observerActive || this.state.reflectorActive;
@@ -252,6 +254,12 @@ export class StatusBar implements Component, HoverOwner {
     }, durationMs);
   }
 
+  showShutdown(): void {
+    this.shuttingDown = true;
+    this.onCommand = null;
+    this.destroy();
+  }
+
   invalidate(): void {
     // No cache to clear
   }
@@ -266,6 +274,7 @@ export class StatusBar implements Component, HoverOwner {
   }
 
   render(width: number): string[] {
+    if (this.shuttingDown) return [truncateToWidth('Shutting down…', width)];
     const s = this.state;
 
     // Build segments. Mode + YOLO render as bold colored text with a leading

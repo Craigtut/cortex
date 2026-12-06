@@ -84,6 +84,7 @@ export function createFakeApp(): FakeApp {
     traceNextRender: record('traceNextRender'),
     refreshCommands: record('refreshCommands'),
     start: record('start'),
+    beginShutdown: record('beginShutdown'),
     stop: record('stop'),
     clearTranscript: record('clearTranscript'),
     terminal: { setTitle: vi.fn() },

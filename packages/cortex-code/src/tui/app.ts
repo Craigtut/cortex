@@ -59,6 +59,7 @@ export class App {
   private readonly host: TuiHost;
   private statusIndicator: StatusSpinner | null = null;
   private statusSpacer: Spacer | null = null;
+  private shuttingDown = false;
   private stopped = false;
   private readonly diagnostics: FreezeDiagnostics | undefined;
   private readonly cwd: string;
@@ -126,6 +127,17 @@ export class App {
     this.host.start();
   }
 
+  /** Freeze interactive input and show the exit state while resources close. */
+  beginShutdown(): void {
+    if (this.shuttingDown || this.stopped) return;
+    this.shuttingDown = true;
+    this.tui.addInputListener(() => ({ consume: true }));
+    this.tui.setFocus(null);
+    this.hideStatusSpinner();
+    this.statusBar.showShutdown();
+    this.tui.renderNow();
+  }
+
   /**
    * Stop the TUI and clean up. Idempotent: safe to call from a signal handler,
    * an uncaughtException/unhandledRejection handler, and the normal shutdown
@@ -173,6 +185,7 @@ export class App {
 
   /** Show a loading spinner in the status area (during agent execution). */
   showStatusSpinner(message: string): void {
+    if (this.shuttingDown || this.stopped) return;
     this.hideStatusSpinner();
     // Breathing room above the spinner
     this.statusSpacer = new Spacer(1);
@@ -259,6 +272,7 @@ export class App {
 
   /** Re-focus the editor (e.g., after abort or permission prompt). */
   focusEditor(): void {
+    if (this.shuttingDown || this.stopped) return;
     this.tui.setFocus(this.editor);
   }
 

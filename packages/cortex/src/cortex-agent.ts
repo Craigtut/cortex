@@ -391,7 +391,11 @@ export class CortexAgent extends LoopSurface {
       } finally {
         await this.session.closeOwnedResources();
         try {
-          await this.ownedSandbox?.dispose();
+          if (this.ownedSandbox) {
+            const startedAt = performance.now();
+            await this.ownedSandbox.dispose();
+            this.logger.debug('Sandbox disposal completed', { durationMs: Math.round(performance.now() - startedAt) });
+          }
         } finally {
           this.session.finishDestroy();
           this.recorder.destroy();
