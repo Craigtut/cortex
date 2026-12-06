@@ -51,6 +51,10 @@ export class ScrollableViewer implements Component, Focusable {
     this.wrapped = undefined;
   }
 
+  dismissOverlay(): void {
+    this.onClose();
+  }
+
   private get renderedLines(): string[] {
     return this.wrapped?.lines ?? this.lines;
   }
@@ -60,7 +64,7 @@ export class ScrollableViewer implements Component, Focusable {
 
     // Close
     if (matchesKey(data, 'escape') || data === 'q') {
-      this.onClose();
+      this.dismissOverlay();
       return;
     }
 

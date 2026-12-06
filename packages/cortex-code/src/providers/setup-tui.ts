@@ -718,16 +718,6 @@ export async function runSetupInOverlay(
 ): Promise<SetupResult | null> {
   const flow = await createFlow(providerManager);
 
-  const innerContent = new Container();
-
-  const overlayBox = new OverlayBox(innerContent, 'Add a provider');
-
-  const handle = tui.showOverlay(overlayBox, {
-    anchor: 'center',
-    width: '70%',
-    maxHeight: '80%',
-  });
-
   return new Promise<SetupResult | null>((resolve) => {
     let settled = false;
     let removeCtrlCListener: (() => void) | undefined;
@@ -735,7 +725,6 @@ export async function runSetupInOverlay(
     const cleanup = () => {
       removeCtrlCListener?.();
       handle.hide();
-      tui.hideOverlay(); // Ensure overlay stack is cleared
     };
     const complete = (result: SetupResult) => {
       if (settled) return;
@@ -749,6 +738,14 @@ export async function runSetupInOverlay(
       cleanup();
       resolve(null);
     };
+
+    const innerContent = new Container();
+    const overlayBox = new OverlayBox(innerContent, 'Add a provider', cancel);
+    const handle = tui.showOverlay(overlayBox, {
+      anchor: 'center',
+      width: '70%',
+      maxHeight: '80%',
+    });
 
     // Escape hatch: while the overlay is up, Ctrl+C dismisses it and returns to
     // the editor. Registered as a TUI input listener so it runs ahead of (and

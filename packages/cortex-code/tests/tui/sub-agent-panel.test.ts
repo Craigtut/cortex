@@ -71,7 +71,8 @@ describe('running subagents', () => {
     const completed = screen().join('\n');
     expect(completed).toContain('Completed');
     expect(completed).toContain('Forwarding traced.');
-    terminal.type('\x1b');
+    terminal.type('\x1b[<0;1;1M');
+    terminal.type('\x1b[<0;1;1m');
     expect(app.tui.hasOverlay()).toBe(false);
     const back = screen().join('\n');
     expect(back).toContain('2 subagents running');

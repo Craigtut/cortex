@@ -25,7 +25,7 @@ export class OverlayBox implements Component, Focusable {
   private activeChild: Component | null = null;
   focused = false;
 
-  constructor(innerComponent: Component, title: string = '') {
+  constructor(innerComponent: Component, title: string = '', private readonly onDismiss?: () => void) {
     this.innerComponent = innerComponent;
     this.title = title;
   }
@@ -52,6 +52,12 @@ export class OverlayBox implements Component, Focusable {
     // so absent an active child, input is dropped.
     const target = this.activeChild ?? this.innerComponent;
     target.handleInput?.(data);
+  }
+
+  /** Dismiss through the menu's cancel path so any caller awaiting it settles. */
+  dismissOverlay(): void {
+    if (this.onDismiss) this.onDismiss();
+    else this.handleInput('\x1b');
   }
 
   /**

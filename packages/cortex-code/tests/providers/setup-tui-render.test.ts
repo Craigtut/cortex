@@ -16,6 +16,7 @@
  * container ends up holding a SelectList would pass on the frozen build.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import type { OverlayBox } from '../../src/tui/overlay-box.js';
 
 interface FakeSelectList {
   items: Array<{ value: string; label: string }>;
@@ -163,6 +164,19 @@ async function settle(): Promise<void> {
 }
 
 describe('provider setup overlay repaints', () => {
+  it('cancels setup from a later step when the overlay is dismissed', async () => {
+    const tui = new TUI({} as never);
+    const showOverlay = vi.spyOn(tui, 'showOverlay');
+    const credentialStore = { setDefaults: vi.fn() };
+    const done = runSetupInOverlay(tui as never, {} as never, credentialStore as never);
+    await settle();
+    choose(selectLists[0]!, 'oauth');
+
+    (showOverlay.mock.calls[0]![0] as OverlayBox).dismissOverlay();
+    await expect(done).resolves.toBeNull();
+    expect(credentialStore.setDefaults).not.toHaveBeenCalled();
+  });
+
   it('paints the model list once OAuth resolves and the loader stops', async () => {
     const tui = new TUI({} as never);
     let finishOAuth!: (value: { credentials: string; meta: unknown }) => void;

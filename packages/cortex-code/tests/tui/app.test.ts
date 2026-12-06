@@ -3,7 +3,7 @@
  * spinner, lifecycle, render recovery, inline prompts, and display settings.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Component } from '@earendil-works/pi-tui';
+import { SelectList, stripTerminalSequences, visibleWidth, type Component, type TuiAltScreen } from '@earendil-works/pi-tui';
 
 const { logDebugSpy, logErrorSpy, logWarnSpy } = vi.hoisted(() => ({
   logDebugSpy: vi.fn(),
@@ -16,7 +16,11 @@ vi.mock('../../src/logger.js', () => ({
 }));
 
 import { App, type AppCallbacks, type AppOptions } from '../../src/tui/app.js';
+import { contextWindowCommand } from '../../src/commands/context-window.js';
+import { settingsCommand } from '../../src/commands/settings.js';
 import { DEFAULT_DISPLAY_SETTINGS, type DisplaySettings } from '../../src/config/display-settings.js';
+import { OverlayBox } from '../../src/tui/overlay-box.js';
+import { selectListTheme } from '../../src/tui/theme.js';
 import { FakeTerminal } from '../helpers/fake-terminal.js';
 
 const apps: App[] = [];
@@ -246,5 +250,101 @@ describe('App display settings', () => {
     expect(app.displayMode).toBe('inline');
     expect(app.tui.mode).toBe('regular');
     expect((app.tui as unknown as { getFocusedComponent(): unknown }).getFocusedComponent()).toBe(app.editor);
+  });
+});
+
+describe('fullscreen overlay dismissal', () => {
+  function click(app: App, terminal: FakeTerminal, label: string): void {
+    app.tui.renderNow();
+    const lines = (app.tui as TuiAltScreen).getScreenLines().map(stripTerminalSequences);
+    const row = lines.findIndex((line) => line.includes(label));
+    expect(row, label).toBeGreaterThanOrEqual(0);
+    const line = lines[row]!;
+    const column = visibleWidth(line.slice(0, line.indexOf(label)));
+    terminal.type(`\x1b[<0;${column + 1};${row + 1}M`);
+    terminal.type(`\x1b[<0;${column + 1};${row + 1}m`);
+  }
+
+  it('closes Settings without activating the footer beneath the click', async () => {
+    const onSubmit = vi.fn();
+    const { app, terminal } = newApp({ mode: 'fullscreen' }, {}, { onSubmit });
+    app.start();
+    app.editor.setText('unfinished draft');
+    app.updateStatus({ effortLevel: 'high' });
+    const update = vi.fn();
+    await settingsCommand.handler({
+      getApp: () => app,
+      getDisplayPreferences: () => ({ get: () => DEFAULT_DISPLAY_SETTINGS, update }),
+      getGeneralPreferences: () => ({
+        get: () => ({ terminalTitle: 'dynamic', updateCheck: true, agentMode: 'passthrough' }),
+        agentModeInForce: () => 'passthrough',
+      }),
+      getAgent: () => null,
+      getProvider: () => 'anthropic',
+      getModelId: () => 'test',
+      getEffectiveEffort: () => 'high',
+    } as never, []);
+
+    click(app, terminal, 'Settings');
+    expect(app.tui.hasOverlay()).toBe(true);
+    terminal.type('\x1b[<0;1;1M');
+    terminal.type('\x1b[<32;3;1M');
+    terminal.type('\x1b[<0;3;1m');
+    expect(app.tui.hasOverlay()).toBe(true);
+
+    click(app, terminal, 'E:High');
+    expect(app.tui.hasOverlay()).toBe(false);
+    expect((app.tui as TuiAltScreen).getFocusedComponent()).toBe(app.editor);
+    expect(app.editor.getText()).toBe('unfinished draft');
+    expect(update).not.toHaveBeenCalled();
+    expect(onSubmit).not.toHaveBeenCalled();
+    click(app, terminal, 'E:High');
+    expect(onSubmit.mock.calls).toEqual([['/effort']]);
+  });
+
+  it('cancels only the topmost picker, even when the click lands on a picker behind it', async () => {
+    const { app, terminal } = newApp({ mode: 'fullscreen' });
+    app.start();
+    const agent = {
+      modelContextWindow: 200_000,
+      effectiveContextWindow: 200_000,
+      contextWindowLimit: null,
+      setContextWindowLimit: vi.fn(),
+    };
+    const session = { getApp: () => app, getAgent: () => agent };
+    await contextWindowCommand.handler(session as never, []);
+    const firstPicker = (app.tui as TuiAltScreen).getFocusedComponent();
+    const list = new SelectList([{ value: 'item', label: 'Item' }], 1, selectListTheme);
+    const top = app.tui.showOverlay(new OverlayBox(list, 'Another picker'), { anchor: 'top-left', width: 24 });
+    const cancelled = new Promise<void>((resolve) => {
+      list.onCancel = () => {
+        top.hide();
+        resolve();
+      };
+    });
+
+    click(app, terminal, '20k  (10%)');
+    expect(top.getBounds()).toBeUndefined();
+    await cancelled;
+    expect(app.tui.hasOverlay()).toBe(true);
+    expect((app.tui as TuiAltScreen).getFocusedComponent()).toBe(firstPicker);
+    expect(agent.setContextWindowLimit).not.toHaveBeenCalled();
+
+    click(app, terminal, '20k  (10%)');
+    expect(agent.setContextWindowLimit.mock.calls).toEqual([[20_000]]);
+    expect(app.tui.hasOverlay()).toBe(false);
+  });
+
+  it('dismisses a visible picker after the editor regains keyboard focus', async () => {
+    const { app, terminal } = newApp({ mode: 'fullscreen' });
+    app.start();
+    const agent = { modelContextWindow: 200_000, contextWindowLimit: null, setContextWindowLimit: vi.fn() };
+    await contextWindowCommand.handler({ getApp: () => app, getAgent: () => agent } as never, []);
+    app.focusEditor();
+    app.tui.renderNow();
+    terminal.type('\x1b[<0;1;1M');
+    terminal.type('\x1b[<0;1;1m');
+    expect(app.tui.hasOverlay()).toBe(false);
+    expect(agent.setContextWindowLimit).not.toHaveBeenCalled();
   });
 });

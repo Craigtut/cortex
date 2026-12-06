@@ -514,6 +514,7 @@ Muted warning. The session continues without those tools. The agent is informed 
 | Shift+Enter | Editor | New line |
 | Escape | Editor | Cancel input / close overlay |
 | Escape | Overlay | Close overlay |
+| Click outside | Fullscreen | Dismiss the frontmost menu or viewer |
 | Up/Down | Overlay | Navigate options |
 | Enter | Overlay | Select option |
 | Up | Empty editor | Recall previous message |
