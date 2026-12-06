@@ -26,6 +26,9 @@ import {
 } from '../shared/path-guard.js';
 import { findCatastrophicCommand } from './catastrophic.js';
 import { checkInteractive } from './interactive.js';
+import { analyzeQuoteState, maskQuotedOperators, type QuoteContext } from './shell-quotes.js';
+
+export { analyzeQuoteState, type QuoteContext } from './shell-quotes.js';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -824,132 +827,6 @@ const PS_OBFUSCATION_PATTERNS: ObfuscationPattern[] = [
 ];
 
 /**
- * Strip the content of single-quoted and double-quoted strings from a command,
- * preserving the quotes themselves. This lets obfuscation patterns check only
- * the unquoted portions of a command so that legitimate regex syntax inside
- * quotes (e.g., grep "foo\|bar") is not flagged as shell obfuscation.
- */
-function stripQuotedContent(command: string): string {
-  return command.replace(/"[^"]*"|'[^']*'/g, (match) => {
-    // Preserve the quote characters but empty the content
-    const quote = match[0];
-    return `${quote}${quote}`;
-  });
-}
-
-// ---------------------------------------------------------------------------
-// Quote State Machine (shared utility for quote-aware validators)
-// ---------------------------------------------------------------------------
-
-/**
- * Per-character quote context. Describes the quoting state at a given position.
- */
-export type QuoteContext = 'none' | 'single' | 'double' | 'backtick' | 'escaped';
-
-/**
- * Analyze the quoting context of each character in a shell command.
- * Returns an array of QuoteContext values, one per character, indicating
- * whether that position is inside single quotes, double quotes, backticks,
- * escaped, or unquoted. Handles nested escapes correctly (e.g., `\"` inside
- * double quotes keeps the next character as "double", not "escaped").
- */
-export function analyzeQuoteState(command: string): QuoteContext[] {
-  const states: QuoteContext[] = new Array(command.length);
-  let context: 'none' | 'single' | 'double' | 'backtick' = 'none';
-  // Track the context to return to when a backtick closes (for backtick-in-double-quote)
-  let returnContext: 'none' | 'double' = 'none';
-
-  for (let i = 0; i < command.length; i++) {
-    const ch = command[i]!;
-
-    if (context === 'single') {
-      // Inside single quotes, only a closing single quote ends the context.
-      // No escape processing at all inside single quotes.
-      if (ch === "'") {
-        states[i] = 'none';
-        context = 'none';
-      } else {
-        states[i] = 'single';
-      }
-      continue;
-    }
-
-    if (context === 'double') {
-      // Inside double quotes, backslash only escapes: $, `, ", \, and newline.
-      if (ch === '\\' && i + 1 < command.length) {
-        const next = command[i + 1]!;
-        if ('$`"\\'.includes(next) || next === '\n') {
-          states[i] = 'escaped';
-          states[i + 1] = 'escaped';
-          i++; // skip the escaped character
-          continue;
-        }
-      }
-      if (ch === '"') {
-        states[i] = 'none';
-        context = 'none';
-      } else if (ch === '`') {
-        // Backticks nest inside double quotes. Track return context so we
-        // resume double-quote context when the backtick closes.
-        states[i] = 'backtick';
-        returnContext = 'double';
-        context = 'backtick';
-      } else {
-        states[i] = 'double';
-      }
-      continue;
-    }
-
-    if (context === 'backtick') {
-      if (ch === '\\' && i + 1 < command.length) {
-        states[i] = 'escaped';
-        states[i + 1] = 'escaped';
-        i++;
-        continue;
-      }
-      if (ch === '`') {
-        states[i] = returnContext === 'double' ? 'double' : 'none';
-        context = returnContext;
-        returnContext = 'none';
-      } else {
-        states[i] = 'backtick';
-      }
-      continue;
-    }
-
-    // context === 'none' (unquoted)
-    if (ch === '\\' && i + 1 < command.length) {
-      states[i] = 'escaped';
-      states[i + 1] = 'escaped';
-      i++;
-      continue;
-    }
-
-    if (ch === "'") {
-      states[i] = 'single'; // the quote character itself is "in" single-quote context
-      context = 'single';
-      continue;
-    }
-
-    if (ch === '"') {
-      states[i] = 'double';
-      context = 'double';
-      continue;
-    }
-
-    if (ch === '`') {
-      states[i] = 'backtick';
-      context = 'backtick';
-      continue;
-    }
-
-    states[i] = 'none';
-  }
-
-  return states;
-}
-
-/**
  * Extract the unquoted portions of a command using the quote state machine.
  * Returns a string where quoted characters are replaced with spaces (preserving
  * positions) so that regex matches on the result correspond to unquoted regions.
@@ -1321,7 +1198,8 @@ export function checkObfuscation(command: string): SafetyCheckResult {
 
   // Quote-stripped version for patterns where matches inside quoted strings
   // are benign (e.g., backslash-escaped operators in grep regex patterns).
-  const unquotedCommand = stripQuotedContent(command);
+  const quoteStates = analyzeQuoteState(command);
+  const unquotedCommand = maskQuotedOperators(command, quoteStates);
 
   for (const { pattern, description, quoteAware } of patterns) {
     // Quote-aware patterns only match against unquoted portions of the command.
@@ -1337,8 +1215,6 @@ export function checkObfuscation(command: string): SafetyCheckResult {
   }
 
   // --- Enhanced validators (quote-state-machine-powered) ---
-
-  const quoteStates = analyzeQuoteState(command);
 
   // Validator 2: Enhanced IFS injection (quote-aware)
   const ifsResult = checkIfsInjection(command, quoteStates);
