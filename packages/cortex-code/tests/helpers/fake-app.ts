@@ -62,6 +62,8 @@ export function createFakeApp(): FakeApp {
       startSubAgentCall: record('transcript.startSubAgentCall'),
       completeSubAgentCall: record('transcript.completeSubAgentCall'),
       failSubAgentCall: record('transcript.failSubAgentCall'),
+      updateSubAgentToolCall: record('transcript.updateSubAgentToolCall'),
+      noteSubAgentResponse: record('transcript.noteSubAgentResponse'),
       setRetryStatus: record('transcript.setRetryStatus'),
       clearRetryStatus: record('transcript.clearRetryStatus'),
       addBanner: record('transcript.addBanner'),

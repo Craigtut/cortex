@@ -50,6 +50,12 @@ Both modes mount the same component instances; only their placement differs. No 
 
 On a short terminal the dock regions above the editor give up rows first.
 
+### Running subagents
+
+The activity row shows how many subagents are running. In fullscreen, click the count to expand the list, then click a task to open its details. In either display mode, press Ctrl+G to browse the list, use Up and Down to select a task, and press Enter to open it.
+
+Each row shows the task's assignment, shortened task ID, and current tool or tool count. The detail view shows the full assignment, tool activity, and the latest message the subagent has produced. If the task finishes while the view is open, the result appears there and the task leaves the running list. Esc closes the view and returns to the main conversation. Completed results stay in their transcript work blocks.
+
 ## Header (Startup Banner)
 
 Rendered once on session start. Uses Unicode block characters with neon teal (`#00E5CC`) coloring for the "CORTEX" wordmark, with "code" in muted teal to the right or below. Below the banner:
@@ -514,6 +520,7 @@ Cortex Code uses a JSON theme system (implemented at the application level, not 
     "tokenCritical": "#FF6B6B",
     "spinnerColor": "#00E5CC",
     "codeBackground": "#1a1a2e"
+| Ctrl+G | Editor | Browse running subagents (Up/Down to select, Enter to open, Esc to close) |
   }
 }
 ```

@@ -46,6 +46,21 @@ export function buildToolDisplayArgs(
   }
 }
 
+/** The target of a child tool call in the live sub-agent view. */
+export function summarizeChildToolArgs(toolName: string, args: Record<string, unknown>): string {
+  switch (toolName) {
+    case 'Bash': return truncatePreview(String(args['command'] ?? ''), 160);
+    case 'Read':
+    case 'Write':
+    case 'Edit': return String(args['file_path'] ?? args['path'] ?? '');
+    case 'Glob':
+    case 'Grep': return String(args['pattern'] ?? '');
+    case 'WebFetch': return String(args['url'] ?? '');
+    case 'SubAgent': return truncatePreview(String(args['instructions'] ?? ''));
+    default: return '';
+  }
+}
+
 export function summarizeToolStartArgs(
   toolName: string,
   toolCallId: string,

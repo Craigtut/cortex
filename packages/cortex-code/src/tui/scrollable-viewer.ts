@@ -5,6 +5,7 @@ import {
   type TuiMouseEventResult,
   visibleWidth,
   truncateToWidth,
+  wrapTextWithAnsi,
   matchesKey,
 } from '@earendil-works/pi-tui';
 import chalk from 'chalk';
@@ -18,6 +19,11 @@ const SCROLL_BAR = chalk.hex(palette.accent);
 const HINT = chalk.hex(palette.muted);
 const CONTENT = chalk.hex(palette.contentFg);
 
+interface ViewerOptions {
+  wrap?: boolean;
+  terminalRows?: () => number;
+}
+
 /**
  * A read-only scrollable text viewer rendered inside an overlay.
  *
@@ -28,15 +34,25 @@ const CONTENT = chalk.hex(palette.contentFg);
 export class ScrollableViewer implements Component, Focusable {
   focused = false;
 
-  private lines: string[];
+  private lines: string[] = [];
+  private wrapped: { width: number; lines: string[] } | undefined;
   private scrollOffset = 0;
   private readonly title: string;
   private readonly onClose: () => void;
 
-  constructor(title: string, content: string, onClose: () => void) {
+  constructor(title: string, content: string, onClose: () => void, private readonly options: ViewerOptions = {}) {
     this.title = title;
     this.onClose = onClose;
+    this.setContent(content);
+  }
+
+  setContent(content: string): void {
     this.lines = content.split('\n');
+    this.wrapped = undefined;
+  }
+
+  private get renderedLines(): string[] {
+    return this.wrapped?.lines ?? this.lines;
   }
 
   handleInput(data: string): void {
@@ -78,9 +94,21 @@ export class ScrollableViewer implements Component, Focusable {
 
   render(width: number): string[] {
     const viewportHeight = this.getViewportHeight();
-    const innerWidth = width - 2; // border chars only
+    if (width < 8) return [truncateToWidth(this.title, width)];
+    const innerWidth = width - 2;
 
-    const totalLines = this.lines.length;
+    // Reserve enough gutter for the wrapped line numbers up front, so wrapping
+    // never changes the space available to the text itself.
+    const lineNumWidth = this.options.wrap
+      ? String(this.lines.reduce((count, line) => count + Math.max(1, line.length), 0)).length
+      : String(this.lines.length).length;
+    const contentWidth = Math.max(1, innerWidth - 4 - lineNumWidth);
+    if (this.options.wrap && this.wrapped?.width !== contentWidth) {
+      this.wrapped = { width: contentWidth, lines: this.lines.flatMap((line) => wrapTextWithAnsi(line, contentWidth)) };
+    }
+
+    const lines = this.renderedLines;
+    const totalLines = lines.length;
 
     // Clamp scroll
     if (this.scrollOffset > this.maxScroll(viewportHeight)) this.scrollOffset = this.maxScroll(viewportHeight);
@@ -89,7 +117,7 @@ export class ScrollableViewer implements Component, Focusable {
     const output: string[] = [];
 
     // Top border with title
-    const titleText = ` ${this.title} `;
+    const titleText = truncateToWidth(` ${this.title} `, innerWidth - 1);
     const titleLen = visibleWidth(titleText);
     const dashAfter = Math.max(0, innerWidth - 1 - titleLen);
     output.push(
@@ -98,8 +126,8 @@ export class ScrollableViewer implements Component, Focusable {
 
     // Scroll position info line
     const endLine = Math.min(this.scrollOffset + viewportHeight, totalLines);
-    const posInfo = `Lines ${this.scrollOffset + 1}-${endLine} of ${totalLines}`;
-    const posInfoLen = posInfo.length;
+    const posInfo = truncateToWidth(`Lines ${this.scrollOffset + 1}-${endLine} of ${totalLines}`, innerWidth - 1);
+    const posInfoLen = visibleWidth(posInfo);
     const posPad = Math.max(0, innerWidth - 1 - posInfoLen);
     output.push(
       BORDER('\u2502') + BG(' ' + HINT(posInfo) + ' '.repeat(posPad)) + BORDER('\u2502'),
@@ -111,20 +139,18 @@ export class ScrollableViewer implements Component, Focusable {
     );
 
     // Content lines with line numbers
-    const lineNumWidth = String(totalLines).length;
     const numPrefixWidth = lineNumWidth + 3; // "NNN | "
 
     for (let i = 0; i < viewportHeight; i++) {
       const lineIdx = this.scrollOffset + i;
       if (lineIdx < totalLines) {
         const num = LINE_NUM(String(lineIdx + 1).padStart(lineNumWidth, ' ') + ' \u2502 ');
-        const maxContentWidth = Math.max(1, innerWidth - 1 - numPrefixWidth);
-        const line = this.lines[lineIdx] ?? '';
-        const truncated = truncateToWidth(line, maxContentWidth);
+        const line = lines[lineIdx] ?? '';
+        const truncated = truncateToWidth(line, contentWidth);
         const lineLen = visibleWidth(truncated);
         const pad = Math.max(0, innerWidth - 1 - numPrefixWidth - lineLen);
         output.push(
-          BORDER('\u2502') + BG(' ' + num + CONTENT(truncated) + ' '.repeat(pad)) + BORDER('\u2502'),
+          BORDER('\u2502') + BG(truncateToWidth(' ' + num + CONTENT(truncated) + ' '.repeat(pad), innerWidth)) + BORDER('\u2502'),
         );
       } else {
         output.push(
@@ -164,13 +190,13 @@ export class ScrollableViewer implements Component, Focusable {
   }
 
   private getViewportHeight(): number {
-    const termRows = process.stdout.rows || 40;
+    const termRows = (this.options.terminalRows?.() ?? process.stdout.rows) || 40;
     // chrome: top border (1) + info line (1) + separator (1) + bottom border (1) + hint (1) = 5
     // margin: overlay offset from edges = 2 (top + bottom)
-    return Math.max(5, termRows - 5 - 2);
+    return Math.max(1, termRows - 5 - 2);
   }
 
   private maxScroll(viewportHeight: number): number {
-    return Math.max(0, this.lines.length - viewportHeight);
+    return Math.max(0, this.renderedLines.length - viewportHeight);
   }
 }

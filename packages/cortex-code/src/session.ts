@@ -66,7 +66,6 @@ import type { SessionSandbox } from './session/sandbox-state.js';
 import { createSessionServices } from './session/session-services.js';
 import { wireSessionRecords } from './session/session-records.js';
 import { readGitBranch, type SessionStatusView } from './session/status-view.js';
-import { SubAgentActivity } from './session/sub-agent-activity.js';
 import type { ProjectTrustGates } from './session/trust-gates.js';
 import type { TurnRunner } from './session/turn-runner.js';
 import type { WorkTracker } from './session/work-tracker.js';
@@ -154,7 +153,6 @@ export class Session {
   private readonly turns: TurnRunner;
   private readonly updatePrompt: UpdatePrompt;
   private readonly retry: RetryStatusLine;
-  private readonly subAgents = new SubAgentActivity(() => this.app);
   private readonly stream = new AssistantStream(() => this.app);
   private readonly display: DisplayPreferences;
   private readonly general: GeneralPreferences;
@@ -414,7 +412,6 @@ export class Session {
     wireAgentEvents(this.agent, this.app, {
       routing: this.routing,
       stream: this.stream,
-      subAgents: this.subAgents,
       retry: this.retry,
       work: this.work,
       status: this.status,

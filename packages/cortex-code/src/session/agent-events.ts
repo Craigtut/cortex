@@ -32,7 +32,6 @@ import type { LoopRouting } from './loop-routing.js';
 import type { RetryStatusLine } from './retry-status.js';
 import type { CredentialHealth } from './credential-health.js';
 import type { SessionStatusView } from './status-view.js';
-import type { SubAgentActivity } from './sub-agent-activity.js';
 import { wireToolRows, type ToolRowApp, type ToolRowPorts } from './tool-events.js';
 import type { TurnRunner } from './turn-runner.js';
 import type { WorkTracker } from './work-tracker.js';
@@ -40,14 +39,13 @@ import type { WorkTracker } from './work-tracker.js';
 export type AgentEventApp = ToolRowApp & Pick<App, 'showStatusSpinner'> & {
   transcript: Pick<
     TranscriptManager,
-    'addNotification' | 'startSubAgentCall' | 'completeSubAgentCall' | 'failSubAgentCall'
+    'addNotification' | 'startSubAgentCall' | 'completeSubAgentCall' | 'failSubAgentCall' | 'noteSubAgentResponse'
   >;
 };
 
 export interface AgentEventPorts extends ToolRowPorts {
   routing: Pick<LoopRouting, 'isConversationEvent' | 'isConversationLoop' | 'isTalkerEvent' | 'isWorkLoop'>;
   stream: Pick<AssistantStream, 'begin' | 'chunk' | 'finish' | 'discardPartialResponse'>;
-  subAgents: Pick<SubAgentActivity, 'open' | 'close' | 'toolStarted' | 'toolEnded'>;
   retry: Pick<RetryStatusLine, 'noteProgress' | 'fail' | 'start' | 'clearFor'>;
   work: Pick<WorkTracker, 'watchForSettled' | 'begin'>;
   status: Pick<SessionStatusView, 'refreshContextUsage' | 'refreshObservationalMemory'>;
@@ -240,7 +238,6 @@ export function wireAgentEvents(agent: CortexAgent, app: AgentEventApp, ports: A
 
   // Sub-agent events: rendered as tool calls via the SubAgent renderer
   agent.onSubAgentSpawned((taskId, instructions, background) => {
-    ports.subAgents.open(taskId);
     app.transcript.startSubAgentCall(taskId, {
       instructions,
       background,
@@ -250,12 +247,10 @@ export function wireAgentEvents(agent: CortexAgent, app: AgentEventApp, ports: A
 
   agent.onSubAgentCompleted((taskId, result, status, usage) => {
     app.transcript.completeSubAgentCall(taskId, result, status, usage);
-    ports.subAgents.close(taskId);
   });
 
   agent.onSubAgentFailed((taskId, error) => {
     app.transcript.failSubAgentCall(taskId, error);
-    ports.subAgents.close(taskId);
   });
 
   // Background sub-agent result delivery: Cortex restarts the agentic loop
@@ -268,7 +263,10 @@ export function wireAgentEvents(agent: CortexAgent, app: AgentEventApp, ports: A
 
   // Update tokens on turn_end (fires after each LLM turn, including
   // mid-loop turns between tool calls).
-  bridge.on('turn_end', () => {
+  bridge.on('turn_end', (event: CortexEvent) => {
+    if (event.childTaskId && event.textOutput?.userFacing) {
+      app.transcript.noteSubAgentResponse(event.childTaskId, event.textOutput.userFacing);
+    }
     ports.status.refreshContextUsage();
     ports.status.refreshObservationalMemory();
   });

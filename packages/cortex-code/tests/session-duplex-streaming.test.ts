@@ -11,6 +11,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { AgentLoop } from '@animus-labs/cortex';
+import type { ManagedLoopParams } from '../../cortex/src/agent-loop/pi-agent.js';
 
 function currentHome(): string {
   const g = globalThis as { __sessionDuplexHome?: string };
@@ -30,6 +32,7 @@ import {
   destroyHarnessAgents,
   fireRetryScheduled,
   fireRetrySucceeded,
+  installScriptedLoops,
   retryScheduledInfo,
   seedObservedExchange,
   startHeldReasonerWork,
@@ -129,6 +132,44 @@ describe('duplex: the talker\'s control tools stay out of the transcript', () =>
       2000,
       'the reasoner tool row rendered',
     );
+  });
+
+  it('routes a subagent’s tools and messages to its own activity', async () => {
+    const { app, harness } = await createDuplexSession(cwd);
+    installScriptedLoops((_loopPath, _loop, pi) => {
+      pi.script = [
+        { text: 'Checking project files.', calls: [{ id: 'glob-1', name: 'Glob', args: { pattern: '*.md' } }] },
+        { text: 'Project files checked.' },
+      ];
+    });
+    // Children construct their managed loop directly. Keep the real spawn
+    // lifecycle and event forwarding, and substitute the model as for the
+    // resident loops above.
+    const loopFactory = AgentLoop as unknown as { createManagedAgent(params: ManagedLoopParams): Promise<AgentLoop> };
+    vi.spyOn(loopFactory, 'createManagedAgent').mockImplementation((params) => AgentLoop.create({
+      ...params.cortexConfig,
+      ...params.constructorOptions,
+      ...(params.tools ? { tools: params.tools } : {}),
+      initialBasePrompt: params.initialBasePrompt ?? params.initialSystemPrompt ?? 'Test child prompt',
+    }));
+
+    const { taskId } = await harness.agent.spawnBackgroundSubAgent({ instructions: 'List Markdown files' });
+    await waitUntil(
+      () => app.calls.includes('transcript.completeSubAgentCall') || app.calls.includes('transcript.failSubAgentCall'),
+      2000,
+      'the subagent finished',
+    );
+    expect(app.transcript['failSubAgentCall']).not.toHaveBeenCalled();
+
+    expect(app.transcript['startSubAgentCall']).toHaveBeenCalledWith(
+      taskId, expect.objectContaining({ instructions: 'List Markdown files', background: true }),
+    );
+    const toolActivity = app.transcript['updateSubAgentToolCall']!;
+    expect(toolActivity).toHaveBeenNthCalledWith(1, taskId, 'glob-1', { name: 'Glob', status: 'pending', summary: '*.md' });
+    expect(toolActivity).toHaveBeenNthCalledWith(2, taskId, 'glob-1', { name: 'Glob', status: 'success' });
+    expect(app.transcript['noteSubAgentResponse']).toHaveBeenCalledWith(taskId, 'Checking project files.');
+    expect(app.transcript['startToolCall']).not.toHaveBeenCalledWith('glob-1', expect.anything(), expect.anything());
+    expect(app.finalized).not.toContain('Checking project files.');
   });
 });
 

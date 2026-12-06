@@ -110,7 +110,8 @@ vi.mock('../../src/tui/notice.js', () => ({
   },
 }));
 
-vi.mock('../../src/tui/theme.js', () => ({
+vi.mock('../../src/tui/theme.js', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../src/tui/theme.js')>(),
   colors: {
     primary: (text: string) => text,
     primaryMuted: (text: string) => text,
@@ -121,11 +122,6 @@ vi.mock('../../src/tui/theme.js', () => ({
     userMessageBg: (text: string) => text,
   },
   markdownTheme: {},
-  palette: {
-    accentBright: '#B8E23E',
-    accentMid: '#81A52E',
-    accentDeep: '#4A691F',
-  },
 }));
 
 import { Container } from '@earendil-works/pi-tui';
@@ -160,6 +156,21 @@ describe('TranscriptManager', () => {
 
     // Background sub-agents go inline in the chat, same as foreground
     expect(chat.children).toHaveLength(1);
+  });
+
+  it('preserves the streaming assistant bubble when a background subagent finishes', () => {
+    const chat = new Container();
+    const tui = { requestRender: requestRenderSpy };
+    const transcript = new TranscriptManager(chat as never, tui as never);
+    transcript.startSubAgentCall('task', { instructions: 'Inspect config', background: true });
+    transcript.startAssistantMessage();
+    transcript.appendAssistantChunk('I am still ');
+    const bubble = chat.children.at(-1);
+
+    transcript.completeSubAgentCall('task', 'Config inspected.', 'completed', {});
+    transcript.appendAssistantChunk('working.');
+    expect(chat.children.at(-1)).toBe(bubble);
+    expect(bubble).toMatchObject({ text: 'I am still working.' });
   });
 
   type Block = { starts: Array<[string, string]>; completeArgs: unknown[][]; closed: boolean };

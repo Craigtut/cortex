@@ -95,6 +95,7 @@ export class App {
       onToggleExpand: () => this.transcript.toggleExpand(),
       onToggleExpandAll: () => this.transcript.toggleExpandAll(),
       onInputActivity: (kind) => this.diagnostics?.recordKeypress(kind),
+      onSubAgentInput: (data) => this.transcript.subAgents.handleInput(data),
     };
     this.editor = new CustomEditor(this.tui, editorTheme, editorCallbacks, cwd);
 
@@ -117,6 +118,7 @@ export class App {
       this.activityContainer,
       this.diagnostics,
     );
+      () => !this.editor.activePermissionPrompt && !this.tui.hasOverlay(),
     this.transcript.setHoverTracker(hover);
     this.transcript.onRunCommand = (command) => callbacks.onSubmit(command);
   }
@@ -132,6 +134,7 @@ export class App {
     if (this.shuttingDown || this.stopped) return;
     this.shuttingDown = true;
     this.tui.addInputListener(() => ({ consume: true }));
+    this.transcript.subAgents.closeDetails();
     this.tui.setFocus(null);
     this.hideStatusSpinner();
     this.statusBar.showShutdown();
@@ -150,6 +153,7 @@ export class App {
     if (this.stopped) return;
     this.stopped = true;
     this.hideStatusSpinner();
+    this.transcript.subAgents.closeDetails();
     this.statusBar.destroy();
     this.diagnostics?.stop();
     this.host.stop();
@@ -272,7 +276,7 @@ export class App {
 
   /** Re-focus the editor (e.g., after abort or permission prompt). */
   focusEditor(): void {
-    if (this.shuttingDown || this.stopped) return;
+    if (this.shuttingDown || this.stopped || this.transcript.subAgents.inspecting) return;
     this.tui.setFocus(this.editor);
   }
 
@@ -327,3 +331,4 @@ export class App {
     this.tui.requestRender();
   }
 }
+    this.transcript.subAgents.closeDetails();

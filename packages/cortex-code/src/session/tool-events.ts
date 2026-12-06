@@ -14,23 +14,23 @@ import type { FileSessionActivityReporter } from '../activity/session-activity.j
 import type { FreezeDiagnostics } from '../diagnostics/freeze.js';
 import { extractToolResultText, type TranscriptWriter } from '../persistence/transcript-writer.js';
 import type { App } from '../tui/app.js';
-import { buildToolDisplayArgs, summarizeToolStartArgs } from '../tui/tool-display-args.js';
+import { buildToolDisplayArgs, summarizeChildToolArgs, summarizeToolStartArgs } from '../tui/tool-display-args.js';
 import type { TranscriptManager } from '../tui/transcript.js';
 import { log } from '../logger.js';
 import type { LoopRouting } from './loop-routing.js';
 import type { RetryStatusLine } from './retry-status.js';
-import type { SubAgentActivity } from './sub-agent-activity.js';
 
 export type EventBridge = ReturnType<CortexAgent['getEventBridge']>;
 
 export type ToolRowApp = Pick<App, 'traceNextRender'> & {
-  transcript: Pick<TranscriptManager, 'startToolCall' | 'updateToolCall' | 'failToolCall' | 'completeToolCall'>;
+  transcript: Pick<TranscriptManager,
+    'startToolCall' | 'updateToolCall' | 'failToolCall' | 'completeToolCall' | 'updateSubAgentToolCall'
+  >;
 };
 
 export interface ToolRowPorts {
   routing: Pick<LoopRouting, 'isTalkerEvent'>;
   retry: Pick<RetryStatusLine, 'noteProgress'>;
-  subAgents: Pick<SubAgentActivity, 'toolStarted' | 'toolEnded'>;
   freezeDiagnostics: Pick<FreezeDiagnostics, 'isEnabled'>;
 }
 
@@ -93,7 +93,12 @@ export function wireToolRows(bridge: EventBridge, app: ToolRowApp, ports: ToolRo
     // Child agent tool events update the parent sub-agent row instead of
     // creating separate transcript rows.
     if (event.childTaskId) {
-      ports.subAgents.toolStarted(event);
+      const { toolName, toolCallId, args } = readToolStart(event);
+      app.transcript.updateSubAgentToolCall(event.childTaskId, toolCallId, {
+        name: toolName,
+        status: 'pending',
+        summary: summarizeChildToolArgs(toolName, args ?? {}),
+      });
       return;
     }
     // The talker's control tools are routing plumbing, not work. See
@@ -151,7 +156,11 @@ export function wireToolRows(bridge: EventBridge, app: ToolRowApp, ports: ToolRo
     // Child agent tool events update the parent sub-agent row instead of
     // creating separate transcript rows.
     if (event.childTaskId) {
-      ports.subAgents.toolEnded(event);
+      const { toolName, toolCallId, isError } = readToolEnd(event);
+      app.transcript.updateSubAgentToolCall(event.childTaskId, toolCallId, {
+        name: toolName,
+        status: isError ? 'error' : 'success',
+      });
       return;
     }
     if (ports.routing.isTalkerEvent(event)) return;

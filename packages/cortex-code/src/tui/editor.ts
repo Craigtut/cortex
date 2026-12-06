@@ -9,6 +9,7 @@ export interface CustomEditorCallbacks {
   onExitHint: () => void;
   onToggleExpand: () => void;
   onToggleExpandAll: () => void;
+  onSubAgentInput?: (data: string) => boolean;
   onInputActivity?: (kind: string) => void;
 }
 
@@ -62,6 +63,8 @@ export class CustomEditor extends Editor {
       this.activePermissionPrompt.handleInput(data);
       return;
     }
+
+    if (this.callbacks.onSubAgentInput?.(data)) return;
 
     // Ctrl+C: clear editor or exit
     if (matchesKey(data, Key.ctrl('c'))) {

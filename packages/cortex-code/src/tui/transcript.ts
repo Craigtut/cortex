@@ -7,6 +7,7 @@ import { addSplitFlapBoard } from './split-flap.js';
 import { WorkBlock } from './renderers/work-block.js';
 import { Notice, type NoticeContent, type NoticeSeverity } from './notice.js';
 import { NO_HOVER, type HoverTracker } from './pointer-hover.js';
+import { SubAgentPanel, type SubAgentToolActivity } from './sub-agent-panel.js';
 // Import renderers to trigger their self-registration with the registry
 import './renderers/read-renderer.js';
 import './renderers/edit-renderer.js';
@@ -91,9 +92,7 @@ export class TranscriptManager {
   /** Runs a slash command, as if typed: a notice's action ("run /login") is clickable. */
   onRunCommand: ((command: string) => void) | null = null;
   private hover: HoverTracker = NO_HOVER;
-  /** Track running sub-agent IDs for the activity indicator. */
-  private runningSubAgents = new Set<string>();
-  private activityIndicator: Text | null = null;
+  readonly subAgents: SubAgentPanel;
   /** Compact, in-place line for background retry status (countdown/attempts). */
   private retryStatusLine: Text | null = null;
   /** Tracks the category of the last item added to chatContainer for spacing decisions. */
@@ -108,11 +107,15 @@ export class TranscriptManager {
     private tui: TUI,
     private activityContainer?: Container,
     private diagnostics?: FreezeDiagnostics,
-  ) {}
+    canInspectSubAgents: () => boolean = () => true,
+  ) {
+    this.subAgents = new SubAgentPanel(tui, activityContainer, canInspectSubAgents);
+  }
 
   /** The hover fullscreen's clickable rows share (work blocks, notices with a command). */
   setHoverTracker(hover: HoverTracker): void {
     this.hover = hover;
+    this.subAgents.setHoverTracker(hover);
   }
 
   /**
@@ -317,8 +320,17 @@ export class TranscriptManager {
   /** Start a sub-agent call (foreground or background) inline in the chat. */
   startSubAgentCall(toolCallId: string, args: Record<string, unknown>): void {
     this.startToolCall(toolCallId, 'SubAgent', args);
-    this.runningSubAgents.add(toolCallId);
-    this.updateActivityIndicator();
+    this.subAgents.start(toolCallId, String(args['instructions'] ?? ''), Boolean(args['background']));
+    this.diagnostics?.recordTranscriptMutation('activity_indicator_updated');
+  }
+
+  updateSubAgentToolCall(path: string, callId: string, activity: SubAgentToolActivity): void {
+    const update = this.subAgents.setTool(path, callId, activity);
+    if (update) this.updateToolCall(update.taskId, { toolCalls: update.toolCalls });
+  }
+
+  noteSubAgentResponse(path: string, text: string): void {
+    if (this.subAgents.noteResponse(path, text)) this.throttledRender();
   }
 
   /** Update a tool call with streaming partial result. */
@@ -343,7 +355,7 @@ export class TranscriptManager {
   /** Complete a sub-agent call. */
   completeSubAgentCall(
     toolCallId: string,
-    result: unknown,
+    result: string,
     status: string,
     usage: unknown,
   ): void {
@@ -359,9 +371,12 @@ export class TranscriptManager {
       toolCalls: u['toolCalls'],
     };
     const durationMs = Number(u['durationMs'] ?? 0);
-    this.completeToolCall(toolCallId, result, details, durationMs);
-    this.runningSubAgents.delete(toolCallId);
-    this.updateActivityIndicator();
+    // A background child can settle mid-stream. Its row does not own the
+    // parent assistant bubble.
+    this.toolCalls.get(toolCallId)?.completeToolCall(toolCallId, result, details, durationMs);
+    this.subAgents.finish(toolCallId, status, result);
+    this.diagnostics?.recordTranscriptMutation('tool_complete');
+    this.throttledRender();
   }
 
   /** Fail a tool call with an error. */
@@ -375,9 +390,10 @@ export class TranscriptManager {
 
   /** Fail a sub-agent call. */
   failSubAgentCall(toolCallId: string, error: string): void {
-    this.failToolCall(toolCallId, error, 0);
-    this.runningSubAgents.delete(toolCallId);
-    this.updateActivityIndicator();
+    this.toolCalls.get(toolCallId)?.failToolCall(toolCallId, error, 0);
+    this.subAgents.finish(toolCallId, error === 'Cancelled' ? 'cancelled' : 'failed', error);
+    this.diagnostics?.recordTranscriptMutation('tool_failed');
+    this.throttledRender();
   }
 
   /**
@@ -459,42 +475,9 @@ export class TranscriptManager {
     this.workBlocks = [];
     this.activeBlock = null;
     this.lastExpandable = null;
-    this.runningSubAgents.clear();
+    this.subAgents.clear();
     this.lastAddedItemCategory = null;
     this.diagnostics?.recordTranscriptMutation('clear');
-    this.updateActivityIndicator();
-  }
-
-  /**
-   * Update the activity indicator in the activity container.
-   * Shows a single compact line when sub-agents are running.
-   */
-  private updateActivityIndicator(): void {
-    if (!this.activityContainer) return;
-
-    const count = this.runningSubAgents.size;
-
-    if (count === 0) {
-      // No running sub-agents: remove indicator
-      if (this.activityIndicator) {
-        this.activityContainer.removeChild(this.activityIndicator);
-        this.activityIndicator = null;
-        this.diagnostics?.recordTranscriptMutation('activity_indicator_removed');
-      }
-      return;
-    }
-
-    // Build compact summary: "⋯ 2 subagents running"
-    const label = count === 1 ? '1 subagent running' : `${count} subagents running`;
-    const displayText = colors.muted(`\u22EF ${label}`);
-
-    if (this.activityIndicator) {
-      this.activityIndicator.setText(displayText);
-    } else {
-      this.activityIndicator = new Text(displayText, 0, 0);
-      this.activityContainer.addChild(this.activityIndicator);
-    }
-    this.diagnostics?.recordTranscriptMutation('activity_indicator_updated');
   }
 
   /**
