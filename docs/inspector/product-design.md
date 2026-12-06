@@ -36,7 +36,7 @@ Five levels, from glance to raw. Each level has a compact form that appears insi
 
 | Level | Unit | Answers | Compact form used one level up |
 |---|---|---|---|
-| 1. Session | The whole process | Is it healthy? What's it doing? What has it cost? | Session row in the rail, with live dot and cost |
+| 1. Session | The whole process | Is it healthy? What's it doing? What has it cost? | Session row on the landing page, with live dot and cost |
 | 2. Exchange | One user message and everything it caused, until work settles | What happened when I said this? | Exchange card in the Story |
 | 3. Run | One loop's agentic run: its calls and tool calls | How did this loop get to its answer? | Run block in the exchange strip and on the timeline |
 | 4. Call | One LLM request and its response | What did the model see, what changed, what came back? | Call glyph: a micro context bar with cache shading |
@@ -102,24 +102,24 @@ History and the current turn are neutral because they dominate most requests. St
 
 ```
 ┌───────────────────────────────────────────────────────────────────────────────────────┐
-│ ● fixture-duplex  pid 95897  live   $0.31  ·  ⟳ cache 84%  ·  ctx 52%  ·  ⚠ 2    ⌘K  │ header
-├──────────┬────────────────────────────────────────────────────────────────────────────┤
-│SESSIONS  │ ▁▂▃▄▅▆▅▃▄▅▆▇▆  talker   ┊ context size per call, colored by part,         │ overview
-│● fixture │ ▂▃▅▆▇█▅▆▇█▆▇█  reasoner ┊ with cache line and markers. Brush = time range │ strip
-│○ recorded├────────────────────────────────────────────────────────────┬───────────────┤
-│          │ Story  Timeline  Context  Memory  Cache  Gates             │ INSPECTOR     │
-│LOOPS     │                                                            │               │
-│ ◉ talker │                     active view                            │ selected      │
-│ ◉ reason.│                                                            │ entity        │
-│   └ t-7  │                                                            │               │
-├──────────┴────────────────────────────────────────────────────────────┴───────────────┤
+│ ● fixture-duplex  pid 95897  live  [main · model]   $0.31 · cache 84% · ctx 52% · ⚠ 2 │ header
+├───────────────────────────────────────────────────────────────────────────────────────┤
+│ talker    ▁▂▃▄▅▆▅▃▄▅▆▇▆   context size per call, colored by part,                      │ overview
+│ reasoner  ▂▃▅▆▇█▅▆▇█▆▇█   with cache line and markers. Brush = time range             │ strip
+├────────────────────────────────────────────────────────────────────┬──────────────────┤
+│ Story  Context  Memory  ·  Timeline Cache Gates   [all|talker|reas.]│ INSPECTOR        │
+│ one-line intro to the view                                         │                  │
+│                     active view                                    │ selected entity  │
+├────────────────────────────────────────────────────────────────────┴──────────────────┤
 │ ▸ Console  ·  reasoner: Tool Read finished in 52 ms                    info 93  warn 1 │ drawer
 └───────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
+The loop chip appears only for single-loop sessions; the loop filter only for multi-loop ones. Views not built yet show as dimmed tabs marked "soon".
+
 - **Header.** App name, process, live state, then four health numbers: cost so far, cache read share, the fullest loop's context use, and an alert count. Each number opens the view that explains it. The command palette sits at the right.
-- **Rail.** Sessions (live, connected but not attached, recorded), then the loop tree of the selected session. Each loop row carries a live dot, its micro context bar, and its memory state. Selecting a loop filters every view to it and opens the loop inspector. A connected but unattached session shows an Attach button, and attaching is when instrumentation turns on.
-- **Overview strip.** Always visible above the views: a thin chart per loop of context size per call, colored by part, with the cache line and markers for swaps, reflections, breaks and errors. It's the minimap of the session. Brushing it sets the shared time range, and the views follow.
+- **Loops.** There is no loop rail. A single-loop session (passthrough, the common case) shows one loop chip in the header that opens the loop inspector, and no other loop chrome. A multi-loop session adds a segmented filter at the right of the view tabs (all loops, talker, reasoner, sub-agents in a menu). Filtering and inspecting are separate actions: the filter narrows every view, and a loop's name in the overview strip opens its inspector. Sessions are listed on the landing page. A connected but unattached session shows an Attach button in the header; detaching asks once inline, because it stops recording.
+- **Overview strip.** Always visible above the views: a thin chart per loop of context size per call, colored by part, with the cache line and markers for swaps, reflections, breaks and errors. It scales to the loop's peak context, not the model window, so a small session is still readable. It's the minimap of the session. Brushing it sets the shared time range, and the views follow.
 - **Views.** Six lenses on the same session, ordered by how often each question comes up: Story, Timeline, Context, Memory, Cache, Gates. All share the loop filter, the time range and the selection.
 - **Inspector.** A right-hand panel that opens any entity in place without leaving the view. It can be widened or popped out to a full page. Each entity has a route: `/s/:session/call/:callId`, `/s/:session/exchange/:id`, `/s/:session/loop/:path`.
 - **Console drawer.** Collapsed to one line (the latest log line and level counts). Opens from any view, like a browser devtools console drawer.
@@ -205,8 +205,8 @@ The core panel.
 
 - **Header**: loop, purpose, model, timing (queued, first token, done), input and output tokens, cost, stop reason, cache verdict, and the sentence. Previous and next call in the loop with arrow keys.
 - **Context bar** at full size with hover labels.
-- **Changes**: the previous call's bar above this one, aligned, with bands joining unchanged parts and the changed region highlighted. The first divergence is labeled with its cause ("observation swap removed 14 messages", "slot `memory` changed"). Below, the list of added, removed and edited messages. This is how a cache break becomes obvious.
-- **Context**: messages grouped under their parts, each group collapsed to a summary line ("History · 14 messages · ~9.3k"). Groups expand to a virtualized list with per-message estimates, new-since-previous badges, and ghost rows for messages compaction removed in this request.
+- **Changes**: the previous call's bar above this one, aligned, with the shared prefix bracketed and the divergence drawn as a rule. The first divergence is labeled with its cause and, when the position held a different part before, what it held ("was ephemeral, now history"). When the cache expired (idle past retention, nothing read) the sentence leads with that. Below, the message diff: messages compare by content, not by recording (pi re-stamps a timestamp), every row names its part, and a removed and an added message in the same part read as one edit with a line diff. This is how a cache break becomes obvious.
+- **Prompt map**: the request in Cortex's prompt order, grouped into zones: system head (system prompt, tool declarations), slots, observations, history, ephemeral tail, current turn. Each zone says whether it is fixed, stable, or rebuilt each turn, and the cache breakpoints are drawn where the fixed and stable prefixes end. Each part opens to its messages; the tools row lists every declaration with an estimated size, largest first. The context bar fits to content when the request uses under a quarter of the window, with a toggle to the full window.
 - **Response**: text, thinking, tool calls (each opening its tool call), usage.
 - **Raw**: the provider payload as sent, as a collapsible JSON tree.
 
@@ -216,7 +216,7 @@ Each opens with its sentence and its key numbers, then the steps or content bene
 
 ### Loop
 
-Opened from the rail: model, state, the context bar of the latest call, memory gauges, slots and their sizes, loaded skills, budget, and recent calls.
+Opened from the header loop chip or a loop name in the overview strip: model, state, the context bar of the latest call, memory gauges, slots and their sizes, loaded skills, budget, and recent calls.
 
 ### Session
 

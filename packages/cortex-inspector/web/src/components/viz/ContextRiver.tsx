@@ -23,6 +23,8 @@ export interface RiverProps {
   selectedCallId?: string | null;
   onSelect?(callId: string): void;
   compact?: boolean;
+  /** Scale to the largest observed context instead of the model window. */
+  fit?: boolean;
 }
 
 interface Column {
@@ -34,7 +36,7 @@ interface Column {
   reflectBefore: boolean;
 }
 
-export function ContextRiver({ calls, memoryEvents = [], capacity, activationAt, height, selectedCallId, onSelect, compact }: RiverProps) {
+export function ContextRiver({ calls, memoryEvents = [], capacity, activationAt, height, selectedCallId, onSelect, compact, fit }: RiverProps) {
   const [hover, setHover] = useState<number | null>(null);
   const columns = useMemo<Column[]>(() => {
     const turns = calls.filter((c) => c.purpose === 'turn');
@@ -56,10 +58,11 @@ export function ContextRiver({ calls, memoryEvents = [], capacity, activationAt,
   }, [calls, memoryEvents]);
 
   if (columns.length === 0) {
-    return <div className={css({ height: `${height}px`, display: 'flex', alignItems: 'center', fontFamily: 'mono', fontSize: '11px', color: 'ghost' })}>no agentic calls yet</div>;
+    return <div className={css({ height: `${height}px`, display: 'flex', alignItems: 'center', fontFamily: 'mono', fontSize: '11px', color: 'faint' })}>no agentic calls yet</div>;
   }
 
-  const max = Math.max(capacity ?? 0, ...columns.map((c) => c.total), 1);
+  const observed = Math.max(...columns.map((c) => c.total), 1);
+  const max = fit ? observed * 1.12 : Math.max(capacity ?? 0, observed);
   const top = compact ? 4 : 10;
   const plot = height - top;
   const n = columns.length;
@@ -71,8 +74,8 @@ export function ContextRiver({ calls, memoryEvents = [], capacity, activationAt,
   return (
     <div className={css({ position: 'relative', width: '100%' })} onMouseLeave={() => setHover(null)}>
       <svg width="100%" height={height} viewBox={`0 0 100 ${height}`} preserveAspectRatio="none" className={css({ display: 'block', overflow: 'visible' })}>
-        {capacity ? <line x1={0} x2={100} y1={y(capacity)} y2={y(capacity)} stroke="rgba(242,235,214,0.18)" strokeWidth={1} vectorEffect="non-scaling-stroke" strokeDasharray="2 3" /> : null}
-        {activationAt ? <line x1={0} x2={100} y1={y(activationAt)} y2={y(activationAt)} stroke="#9887ef" strokeOpacity={0.55} strokeWidth={1} vectorEffect="non-scaling-stroke" strokeDasharray="4 3" /> : null}
+        {capacity && capacity <= max ? <line x1={0} x2={100} y1={y(capacity)} y2={y(capacity)} stroke="rgba(242,235,214,0.18)" strokeWidth={1} vectorEffect="non-scaling-stroke" strokeDasharray="2 3" /> : null}
+        {activationAt && activationAt <= max ? <line x1={0} x2={100} y1={y(activationAt)} y2={y(activationAt)} stroke="#9887ef" strokeOpacity={0.55} strokeWidth={1} vectorEffect="non-scaling-stroke" strokeDasharray="4 3" /> : null}
         {columns.map((col, i) => {
           const x = i * colW + (colW - barW) / 2;
           let acc = 0;
@@ -86,7 +89,24 @@ export function ContextRiver({ calls, memoryEvents = [], capacity, activationAt,
                 return <rect key={s.kind} x={x} y={y0} width={barW} height={Math.max(h - (compact ? 0 : 0.6), 0)} fill={PARTS[s.kind].color} fillOpacity={PARTS[s.kind].hatched ? 0.6 : 1} />;
               })}
               {selected && <rect x={x - colW * 0.08} y={top - 2} width={barW + colW * 0.16} height={plot + 2} fill="none" stroke="#F2EBD6" strokeWidth={1} vectorEffect="non-scaling-stroke" />}
-              <rect x={i * colW} y={0} width={colW} height={height} fill="transparent" onMouseEnter={() => setHover(i)} onClick={() => onSelect?.(col.call.callId)} style={{ cursor: onSelect ? 'pointer' : 'default' }} />
+              <rect
+                x={i * colW}
+                y={0}
+                width={colW}
+                height={height}
+                fill="transparent"
+                onMouseEnter={() => setHover(i)}
+                onFocus={() => setHover(i)}
+                onClick={() => onSelect?.(col.call.callId)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    onSelect?.(col.call.callId);
+                  }
+                }}
+                {...(onSelect ? { role: 'button', tabIndex: 0, 'aria-label': `${col.call.callId}, ${fmt(col.total)} tokens, cache ${col.call.verdict}` } : {})}
+                style={{ cursor: onSelect ? 'pointer' : 'default', outline: 'none' }}
+              />
             </g>
           );
         })}
@@ -128,7 +148,7 @@ export function ContextRiver({ calls, memoryEvents = [], capacity, activationAt,
         </div>
       )}
       {hovered && compact && (
-        <div className={css({ position: 'absolute', right: 0, top: '-16px', fontFamily: 'mono', fontSize: '10.5px', color: 'muted', pointerEvents: 'none', whiteSpace: 'nowrap' })}>
+        <div className={css({ position: 'absolute', right: 0, top: '-16px', fontFamily: 'mono', fontSize: '11px', color: 'muted', pointerEvents: 'none', whiteSpace: 'nowrap' })}>
           {hovered.call.callId} · ~{fmt(hovered.total)} · {hovered.call.verdict} · read {fmt(hovered.cached)}
         </div>
       )}

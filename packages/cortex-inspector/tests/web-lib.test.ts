@@ -3,6 +3,9 @@ import { duration, pct, tokens, usd } from '../web/src/lib/format';
 import { textOf } from '../web/src/api/client';
 import { parseRef, refString } from '../web/src/state/selection';
 import { PART_ORDER, PARTS, partFill, partLabel } from '../web/src/theme/parts';
+import { diffLines, foldDiff, plainText } from '../web/src/lib/text';
+import { groupAlerts } from '../web/src/lib/alerts';
+import type { Alert } from '../src/api/types';
 
 describe('web formatting', () => {
   it('formats token counts as readouts', () => {
@@ -58,10 +61,51 @@ describe('part palette', () => {
     expect(partFill('stable_injection')).toBe(PARTS.stable_injection.color);
   });
 
-  it('labels slots and injections by name, dropping the reserved underscore', () => {
-    expect(partLabel('slot', '_observations')).toBe('observations');
-    expect(partLabel('slot', 'memory')).toBe('memory');
+  it('labels slots as slots, by name, dropping the reserved underscore', () => {
+    expect(partLabel('slot', '_observations')).toBe('slot · observations');
+    expect(partLabel('slot', 'memory')).toBe('slot · memory');
+    expect(partLabel('stable_injection', 'environment')).toBe('environment');
     expect(partLabel('volatile_injection', 'background-tasks')).toBe('background-tasks');
     expect(partLabel('history')).toBe('history');
+  });
+});
+
+describe('web text helpers', () => {
+  it('strips markdown for previews but keeps the words', () => {
+    expect(plainText('## Plan\n\n**Read** the `config.ts` file, see [docs](http://x).')).toBe('Plan\n\nRead the config.ts file, see docs.');
+    expect(plainText('- one\n- two')).toBe('· one\n· two');
+  });
+
+  it('diffs lines by longest common subsequence', () => {
+    const d = diffLines('a\nb\nc', 'a\nx\nc');
+    expect(d).toEqual([
+      { op: 'same', text: 'a' },
+      { op: 'del', text: 'b' },
+      { op: 'add', text: 'x' },
+      { op: 'same', text: 'c' },
+    ]);
+  });
+
+  it('folds long unchanged runs but keeps context around changes', () => {
+    const before = ['h', '1', '2', '3', '4', '5', '6', 'old'].join('\n');
+    const after = ['h', '1', '2', '3', '4', '5', '6', 'new'].join('\n');
+    const folded = foldDiff(diffLines(before, after), 2);
+    expect(folded[0]).toEqual({ op: 'fold', count: 5 });
+    expect(folded.slice(1).map((l) => ('text' in l ? l.text : '#'))).toEqual(['5', '6', 'old', 'new']);
+  });
+});
+
+describe('alert grouping', () => {
+  const alert = (id: string, severity: Alert['severity'], message: string, ts: number): Alert => ({ id, severity, kind: 'cache_break', message, ts, loopPath: 'main', target: { type: 'call', id } });
+
+  it('folds repeats that differ only in numbers and puts the worst first', () => {
+    const groups = groupAlerts([
+      alert('c3', 'warning', 'Cache break: 12.4k tokens written again', 1),
+      alert('c9', 'warning', 'Cache break: 88k tokens written again', 3),
+      alert('c5', 'critical', 'Provider error', 2),
+    ]);
+    expect(groups.map((g) => g.severity)).toEqual(['critical', 'warning']);
+    expect(groups[1]!.all).toHaveLength(2);
+    expect(groups[1]!.latest.id).toBe('c9');
   });
 });

@@ -21,15 +21,18 @@ export function ExchangeGantt({ exchange, now }: { exchange: Exchange; now: numb
   const height = lanes.length * LANE + (lanes.length - 1) * GAP;
   const top = (loop: string | null) => (laneIndex.get(loop ?? '') ?? 0) * (LANE + GAP);
 
+  const single = lanes.length <= 1;
   return (
-    <div className={css({ display: 'grid', gridTemplateColumns: '64px 1fr', columnGap: '2', alignItems: 'center' })}>
-      <div className={css({ display: 'flex', flexDirection: 'column', fontFamily: 'mono', fontSize: '9.5px', color: 'faint', lineHeight: `${LANE}px` })} style={{ gap: GAP }}>
-        {lanes.map((l) => (
-          <span key={l} className={css({ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' })}>
-            {shortLoop(l)}
-          </span>
-        ))}
-      </div>
+    <div className={css({ display: 'grid', columnGap: '2', alignItems: 'center' })} style={{ gridTemplateColumns: single ? '1fr' : '64px 1fr' }} aria-hidden>
+      {!single && (
+        <div className={css({ display: 'flex', flexDirection: 'column', fontFamily: 'mono', fontSize: '11px', color: 'faint', lineHeight: `${LANE}px` })} style={{ gap: GAP }}>
+          {lanes.map((l) => (
+            <span key={l} className={css({ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' })}>
+              {shortLoop(l)}
+            </span>
+          ))}
+        </div>
+      )}
       <div className={css({ position: 'relative' })} style={{ height }}>
         {lanes.map((l, i) => (
           <div key={l} className={css({ position: 'absolute', left: 0, right: 0, height: '1px', background: 'line' })} style={{ top: i * (LANE + GAP) + LANE / 2 }} />

@@ -25,6 +25,12 @@ export function AuthGate({ children }: { children: ReactNode }) {
       setState(who.authenticated ? 'ok' : 'denied');
     };
     void run();
+    // A fresh link pasted into an open tab only changes the hash.
+    const onHash = () => {
+      if (new URLSearchParams(location.hash.slice(1)).get('token')) void run();
+    };
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
   }, []);
 
   if (state === 'ok') return <>{children}</>;
@@ -37,7 +43,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
         ) : (
           <>
             <span>This page needs a login link from the hub. Each link works once.</span>
-            <span className={css({ color: 'faint' })}>Run `cortex-inspector open` for a fresh one.</span>
+            <span>Run <code className={css({ color: 'fg' })}>cortex-inspector open</code> for a fresh one.</span>
             {message && <span className={css({ color: 'danger' })}>{message}</span>}
           </>
         )}

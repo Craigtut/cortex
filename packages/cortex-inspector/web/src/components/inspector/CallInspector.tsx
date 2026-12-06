@@ -3,17 +3,18 @@
  * header and sentence, the full context bar, then Changes, Context, Response
  * and Raw. Arrow keys step through the loop's calls.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { CaretLeft, CaretRight, Diamond } from '@phosphor-icons/react';
+import { useEffect, useState } from 'react';
 import { css, cx } from 'styled-system/css';
-import type { CallDetail, CallPart, MessageRow } from '../../../../src/api/types';
+import type { CallDetail } from '../../../../src/api/types';
 import { useCall, useBlob } from '../../api/client';
 import { duration, tokens, usd } from '../../lib/format';
-import { partFill, partLabel } from '../../theme/parts';
 import { useSelection } from '../../state/selection';
 import { Chip, Empty, Readout, SectionLabel, Tabs, mono } from '../common/primitives';
 import { ContextBar, PartLegend } from '../viz/ContextBar';
-import { VerdictGlyph } from '../viz/VerdictGlyph';
-import { BlobTree, Collapsible, MessageBlob, MessageContent } from './content';
+import { ChangesTab } from './ChangesTab';
+import { BlobTree, MessageContent } from './content';
+import { PromptMap } from './PromptMap';
 
 type Tab = 'changes' | 'context' | 'response' | 'raw';
 
@@ -23,6 +24,7 @@ export function CallInspector({ sessionId, callId }: { sessionId: string; callId
   const [tab, setTab] = useState<Tab>('changes');
   const [highlight, setHighlight] = useState<number | null>(null);
   const [openPart, setOpenPart] = useState<number | null>(null);
+  const [scaleMode, setScaleMode] = useState<'auto' | 'fit' | 'window'>('auto');
 
   useEffect(() => {
     const d = call.data;
@@ -40,6 +42,13 @@ export function CallInspector({ sessionId, callId }: { sessionId: string; callId
   if (!call.data) return <Empty title="call not found" />;
   const d = call.data;
   const thresholds = d.activationTokens ? [{ at: d.activationTokens, label: 'memory activation' }] : [];
+  // A small request in a 1M window is a sliver; fit to content unless asked.
+  const smallShare = d.contextWindow ? d.totalTokens / d.contextWindow < 0.25 : false;
+  const fit = scaleMode === 'fit' || (scaleMode === 'auto' && smallShare);
+  const openInMap = (i: number) => {
+    setTab('context');
+    setOpenPart(i);
+  };
 
   return (
     <div className={css({ display: 'flex', flexDirection: 'column', minHeight: 0 })}>
@@ -50,8 +59,8 @@ export function CallInspector({ sessionId, callId }: { sessionId: string; callId
             {d.loopPath ?? 'no loop'} · {d.purpose} · {d.modelId}
           </span>
           <span className={css({ flex: 1 })} />
-          <NavButton label="←" title="previous call in this stream" target={d.previousCallId} />
-          <NavButton label="→" title="next call in this stream" target={d.nextCallId} />
+          <NavButton dir="previous" target={d.previousCallId} />
+          <NavButton dir="next" target={d.nextCallId} />
         </div>
         <p className={css({ color: 'muted', fontSize: '13px' })}>{d.sentence}</p>
         <div className={css({ display: 'grid', gridTemplateColumns: 'repeat(5, minmax(0,1fr))', gap: '3' })}>
@@ -61,8 +70,28 @@ export function CallInspector({ sessionId, callId }: { sessionId: string; callId
           <Readout label="output" value={tokens(d.usage?.output)} />
           <Readout label="cost" value={usd(d.usage?.costUsd)} />
         </div>
-        <ContextBar parts={d.callParts} capacity={d.contextWindow} cached={d.usage?.cacheRead ?? null} thresholds={thresholds} size="full" highlight={highlight} onPartClick={(i) => { setTab('context'); setOpenPart(i); }} />
-        <PartLegend parts={d.callParts} onHover={setHighlight} onClick={(i) => { setTab('context'); setOpenPart(i); }} />
+        <div className={css({ display: 'flex', flexDirection: 'column', gap: '1.5' })}>
+          <div className={cx(mono, css({ display: 'flex', alignItems: 'center', gap: '2', fontSize: '11px', color: 'muted' }))}>
+            <span>context</span>
+            <span className={css({ flex: 1 })} />
+            {d.contextWindow && (
+              <span role="group" aria-label="Bar scale" className={css({ display: 'inline-flex', border: '1px solid', borderColor: 'line', borderRadius: '4px', overflow: 'hidden' })}>
+                {(['fit', 'window'] as const).map((m) => (
+                  <button
+                    key={m}
+                    aria-pressed={(m === 'fit') === fit}
+                    onClick={() => setScaleMode(m)}
+                    className={cx(css({ paddingX: '2', lineHeight: '18px', fontSize: '11px', fontFamily: 'mono', background: 'transparent', color: 'faint', _hover: { color: 'fg' } }), (m === 'fit') === fit && css({ background: 'raised', color: 'fg' }))}
+                  >
+                    {m === 'fit' ? 'fit content' : 'full window'}
+                  </button>
+                ))}
+              </span>
+            )}
+          </div>
+          <ContextBar parts={d.callParts} capacity={fit ? null : d.contextWindow} cached={d.usage?.cacheRead ?? null} thresholds={fit ? [] : thresholds} size="full" highlight={highlight} onPartClick={openInMap} />
+        </div>
+        <PartLegend parts={d.callParts} onHover={setHighlight} onClick={openInMap} />
         {(d.error || (d.stopReason && d.stopReason !== 'stop' && d.stopReason !== 'toolUse')) && (
           <div className={cx(mono, css({ fontSize: '11.5px', color: d.error ? 'danger' : 'warn' }))}>
             {d.error ? `error · ${d.error}` : `stop · ${d.stopReason}`}
@@ -74,14 +103,14 @@ export function CallInspector({ sessionId, callId }: { sessionId: string; callId
         onChange={setTab}
         tabs={[
           { id: 'changes', label: 'changes' },
-          { id: 'context', label: 'context', count: d.messages.length },
+          { id: 'context', label: 'prompt map', count: d.messages.length },
           { id: 'response', label: 'response' },
           { id: 'raw', label: 'raw' },
         ]}
       />
       <div className={css({ padding: '4', overflow: 'auto', flex: 1 })}>
         {tab === 'changes' && <ChangesTab sessionId={sessionId} call={d} />}
-        {tab === 'context' && <ContextTab call={d} openPart={openPart} />}
+        {tab === 'context' && <PromptMap call={d} openPart={openPart} />}
         {tab === 'response' && <ResponseTab call={d} />}
         {tab === 'raw' && (
           <div className={css({ display: 'flex', flexDirection: 'column', gap: '4' })}>
@@ -96,213 +125,19 @@ export function CallInspector({ sessionId, callId }: { sessionId: string; callId
   );
 }
 
-function NavButton({ label, title, target }: { label: string; title: string; target: string | null }) {
+function NavButton({ dir, target }: { dir: 'previous' | 'next'; target: string | null }) {
   const { select } = useSelection();
+  const Icon = dir === 'previous' ? CaretLeft : CaretRight;
   return (
     <button
       disabled={!target}
-      title={title}
+      title={`${dir} call in this stream (${dir === 'previous' ? '←' : '→'})`}
+      aria-label={`${dir} call`}
       onClick={() => target && select({ type: 'call', id: target })}
-      className={css({ fontFamily: 'mono', width: '24px', height: '22px', borderRadius: '4px', border: '1px solid', borderColor: 'line', background: 'transparent', color: 'muted', _disabled: { opacity: 0.3, cursor: 'default' }, _hover: { borderColor: 'lineStrong', color: 'fg' } })}
+      className={css({ display: 'inline-grid', placeItems: 'center', width: '26px', height: '24px', borderRadius: '4px', border: '1px solid', borderColor: 'line', background: 'transparent', color: 'muted', _disabled: { opacity: 0.35, cursor: 'default' }, _hover: { borderColor: 'lineStrong', color: 'fg' } })}
     >
-      {label}
+      <Icon size={12} weight="bold" aria-hidden />
     </button>
-  );
-}
-
-/**
- * Changes: the previous call's bar above this one on one scale, the shared
- * prefix bracketed, the divergence drawn as a rule through both, then the
- * cache sentence and the message diff.
- */
-function ChangesTab({ sessionId, call }: { sessionId: string; call: CallDetail }) {
-  const previous = useCall(sessionId, call.previousCallId);
-  const prev = previous.data ?? null;
-  const cache = call.cache;
-  const { select } = useSelection();
-
-  if (!call.previousCallId) {
-    return (
-      <div className={css({ display: 'flex', flexDirection: 'column', gap: '2' })}>
-        <CacheLine call={call} />
-        <p className={css({ color: 'faint', fontSize: '12.5px' })}>First call of this stream, so there is nothing to compare against.</p>
-      </div>
-    );
-  }
-  const scale = Math.max(call.totalTokens, prev?.totalTokens ?? 0, 1);
-  const prefixTokens = sumTokens(call.messages, cache.commonPrefix);
-  const removed = prev ? prev.messages.filter((m) => !call.messages.some((c) => c.ref === m.ref)) : [];
-  const added = call.messages.filter((m) => m.isNew);
-  const divergenceAt = cache.divergence ? sumTokens(call.messages, cache.divergence.index) : null;
-
-  return (
-    <div className={css({ display: 'flex', flexDirection: 'column', gap: '4' })}>
-      <CacheLine call={call} />
-      <div className={css({ position: 'relative', display: 'grid', gridTemplateColumns: '52px 1fr', rowGap: '2', columnGap: '3', alignItems: 'center' })}>
-        <button onClick={() => select({ type: 'call', id: call.previousCallId! })} className={cx(mono, css({ fontSize: '11px', color: 'faint', background: 'transparent', textAlign: 'left', _hover: { color: 'fg' } }))}>
-          {call.previousCallId}
-        </button>
-        <div className={css({ position: 'relative' })}>
-          {prev ? <ContextBar parts={prev.callParts} cached={prev.usage?.cacheRead ?? null} scaleTo={scale} size="small" /> : <div className={css({ height: '12px' })} />}
-        </div>
-        <span className={cx(mono, css({ fontSize: '11px', color: 'fg' }))}>{call.callId}</span>
-        <div className={css({ position: 'relative' })}>
-          <ContextBar parts={call.callParts} cached={call.usage?.cacheRead ?? null} scaleTo={scale} size="small" />
-        </div>
-        {/* Shared prefix bracket and divergence rule, drawn across both bars. */}
-        <div className={css({ gridColumn: '2', position: 'relative', height: '16px' })}>
-          {prefixTokens > 0 && (
-            <div className={css({ position: 'absolute', top: '2px', left: 0, height: '6px', borderLeft: '1px solid', borderRight: '1px solid', borderBottom: '1px solid', borderColor: 'live', opacity: 0.7 })} style={{ width: `${(prefixTokens / scale) * 100}%` }} />
-          )}
-          <span className={cx(mono, css({ position: 'absolute', top: '6px', left: 0, fontSize: '10px', color: 'live', opacity: 0.85, whiteSpace: 'nowrap' }))} style={{ paddingTop: 4 }}>
-            shared prefix · {cache.commonPrefix} messages · ~{tokens(prefixTokens)}
-          </span>
-        </div>
-        {divergenceAt !== null && (
-          <div className={css({ position: 'absolute', top: '-4px', bottom: '14px', width: '0', borderLeft: '1px dashed', borderColor: cache.verdict === 'break' ? 'danger' : 'warn', pointerEvents: 'none' })} style={{ left: `calc(52px + 12px + (100% - 64px) * ${divergenceAt / scale})` }} />
-        )}
-      </div>
-      {cache.divergence && (
-        <div className={css({ borderLeft: '2px solid', paddingLeft: '3', display: 'flex', flexDirection: 'column', gap: '1' })} style={{ borderColor: cache.verdict === 'break' ? 'var(--colors-danger)' : 'var(--colors-warn)' }}>
-          <span className={cx(mono, css({ fontSize: '10.5px', color: 'faint' }))}>
-            first difference · message {cache.divergence.index}
-            {cache.divergence.partKind ? ` · in ${partLabel(cache.divergence.partKind, cache.divergence.partName)}` : ''}
-          </span>
-          <span className={css({ color: 'fg', fontSize: '13px' })}>{cache.divergence.cause}</span>
-        </div>
-      )}
-      {cache.hints.length > 0 && (
-        <ul className={css({ display: 'flex', flexDirection: 'column', gap: '1', color: 'warn', fontSize: '12px' })}>
-          {cache.hints.map((h) => (
-            <li key={h}>{h}</li>
-          ))}
-        </ul>
-      )}
-      <div className={css({ display: 'flex', flexDirection: 'column', gap: '3' })}>
-        <SectionLabel>
-          {added.length} added · {removed.length} removed
-          {call.removed.microcompacted ? ` · ${call.removed.microcompacted} trimmed by microcompaction` : ''}
-          {call.removed.failsafeHidden ? ` · ${call.removed.failsafeHidden} hidden by failsafe` : ''}
-        </SectionLabel>
-        {removed.length > 0 && (
-          <Collapsible label={`removed · ${removed.length} messages · ~${tokens(sumAll(removed))}`} open={removed.length <= 6}>
-            <MessageList rows={removed} parts={prev?.callParts ?? []} mark="removed" />
-          </Collapsible>
-        )}
-        {added.length > 0 && (
-          <Collapsible label={`added · ${added.length} messages · ~${tokens(sumAll(added))}`} open={added.length <= 6}>
-            <MessageList rows={added} parts={call.callParts} mark="added" />
-          </Collapsible>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function CacheLine({ call }: { call: CallDetail }) {
-  const c = call.cache;
-  const input = c.read + c.written + c.uncached;
-  return (
-    <div className={css({ display: 'flex', flexDirection: 'column', gap: '2' })}>
-      <div className={css({ display: 'flex', alignItems: 'center', gap: '3' })}>
-        <VerdictGlyph verdict={c.verdict} label />
-        <span className={css({ color: 'muted', fontSize: '12.5px' })}>{c.sentence}</span>
-      </div>
-      {input > 0 && (
-        <div className={css({ display: 'flex', flexDirection: 'column', gap: '1' })}>
-          <div className={css({ display: 'flex', height: '6px', gap: '2px' })}>
-            <span title={`read ${c.read}`} className={css({ background: 'live', borderRadius: '2px' })} style={{ width: `${(c.read / input) * 100}%` }} />
-            <span title={`written ${c.written}`} className={css({ background: 'warn', borderRadius: '2px' })} style={{ width: `${(c.written / input) * 100}%` }} />
-            <span title={`uncached ${c.uncached}`} className={css({ background: 'ghost', borderRadius: '2px' })} style={{ width: `${(c.uncached / input) * 100}%` }} />
-          </div>
-          <span className={cx(mono, css({ fontSize: '10.5px', color: 'faint' }))}>
-            <span className={css({ color: 'live' })}>read {tokens(c.read)}</span> · <span className={css({ color: 'warn' })}>written {tokens(c.written)}</span> · uncached {tokens(c.uncached)}
-            {c.lostTokens > 0 ? ` · ${tokens(c.lostTokens)} cached before and written again` : ''}
-          </span>
-        </div>
-      )}
-    </div>
-  );
-}
-
-/** Context: messages grouped under their parts, each group a summary line until opened. */
-function ContextTab({ call, openPart }: { call: CallDetail; openPart: number | null }) {
-  const groups = useMemo(() => {
-    return call.callParts
-      .map((part, i) => ({ part, index: i, rows: call.messages.filter((m) => m.partIndex === i) }))
-      .filter((g) => g.part.kind !== 'tools');
-  }, [call]);
-  return (
-    <div className={css({ display: 'flex', flexDirection: 'column', gap: '2' })}>
-      {groups.map((g) => (
-        <PartGroup key={`${g.index}-${openPart === g.index}`} part={g.part} rows={g.rows} parts={call.callParts} open={openPart === g.index} toolsTokens={g.part.kind === 'system' ? call.callParts.find((p) => p.kind === 'tools')?.tokens ?? 0 : 0} />
-      ))}
-    </div>
-  );
-}
-
-function PartGroup({ part, rows, parts, open, toolsTokens }: { part: CallPart; rows: MessageRow[]; parts: CallPart[]; open: boolean; toolsTokens: number }) {
-  const fresh = rows.filter((r) => r.isNew).length;
-  return (
-    <div className={css({ border: '1px solid', borderColor: 'line', borderRadius: '6px', padding: '2.5' })}>
-      <Collapsible
-        open={open}
-        label={
-          <span className={css({ display: 'inline-flex', alignItems: 'center', gap: '2' })}>
-            <span className={css({ width: '9px', height: '9px', borderRadius: '2px' })} style={{ background: partFill(part.kind) }} />
-            <span className={css({ color: 'fg' })}>{partLabel(part.kind, part.name)}</span>
-            <span>
-              {rows.length} {rows.length === 1 ? 'message' : 'messages'} · ~{tokens(part.tokens + toolsTokens)}
-              {toolsTokens ? ` (tools ~${tokens(toolsTokens)})` : ''}
-            </span>
-            {part.changed && <Chip tone="warn">changed</Chip>}
-            {fresh > 0 && fresh < rows.length && <Chip>{fresh} new</Chip>}
-          </span>
-        }
-      >
-        <MessageList rows={rows} parts={parts} />
-      </Collapsible>
-    </div>
-  );
-}
-
-function MessageList({ rows, parts, mark }: { rows: MessageRow[]; parts: CallPart[]; mark?: 'added' | 'removed' }) {
-  const max = Math.max(...rows.map((r) => r.tokens), 1);
-  return (
-    <div className={css({ display: 'flex', flexDirection: 'column' })}>
-      {rows.map((row) => (
-        <MessageLine key={`${row.index}-${row.ref}`} row={row} max={max} part={parts[row.partIndex]} {...(mark ? { mark } : {})} />
-      ))}
-    </div>
-  );
-}
-
-function MessageLine({ row, max, part, mark }: { row: MessageRow; max: number; part: CallPart | undefined; mark?: 'added' | 'removed' }) {
-  const [open, setOpen] = useState(false);
-  const { select } = useSelection();
-  return (
-    <div className={css({ borderTop: '1px solid', borderColor: 'line', _first: { borderTop: 'none' } })}>
-      <button onClick={() => setOpen((o) => !o)} className={css({ display: 'grid', gridTemplateColumns: '28px 88px 1fr 54px 44px', gap: '2', alignItems: 'center', width: '100%', paddingY: '1.5', background: 'transparent', textAlign: 'left', _hover: { background: 'hover' } })}>
-        <span className={cx(mono, css({ fontSize: '10.5px', color: 'ghost' }))}>{row.index}</span>
-        <span className={cx(mono, css({ fontSize: '10.5px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: mark === 'removed' ? 'danger' : mark === 'added' ? 'live' : 'faint' }))}>
-          {mark === 'removed' ? '− ' : mark === 'added' ? '+ ' : ''}
-          {row.role}
-        </span>
-        <span className={css({ fontSize: '12px', color: mark === 'removed' ? 'faint' : 'muted', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', textDecoration: mark === 'removed' ? 'line-through' : 'none', textDecorationColor: 'rgba(242,235,214,0.25)' })}>
-          {row.trimmed && <span className={css({ color: 'warn' })}>trimmed −{tokens(row.trimmed.savedTokens)} · </span>}
-          {row.preview}
-        </span>
-        <span className={css({ height: '4px', borderRadius: '1px', justifySelf: 'end' })} style={{ width: `${Math.max(4, (row.tokens / max) * 54)}px`, background: part ? partFill(part.kind) : 'var(--colors-ghost)' }} />
-        <span className={cx(mono, css({ fontSize: '10.5px', color: 'faint', textAlign: 'right' }))}>
-          {row.isNew && !mark ? <span className={css({ color: 'live' })}>new </span> : null}~{tokens(row.tokens)}
-        </span>
-      </button>
-      {open && (
-        <div className={css({ paddingLeft: '9', paddingBottom: '2', paddingRight: '2' })}>
-          <MessageBlob blobRef={row.ref} onToolCall={(id) => select({ type: 'tool', id })} />
-        </div>
-      )}
-    </div>
   );
 }
 
@@ -312,14 +147,15 @@ function ResponseTab({ call }: { call: CallDetail }) {
   return (
     <div className={css({ display: 'flex', flexDirection: 'column', gap: '4' })}>
       {call.inFlight && <span className={cx(mono, css({ color: 'live', fontSize: '11.5px' }))}>streaming · the response lands when the call completes</span>}
-      {response.data ? <MessageContent message={response.data} onToolCall={(id) => select({ type: 'tool', id })} /> : !call.inFlight && <span className={cx(mono, css({ color: 'ghost', fontSize: '11px' }))}>no response recorded</span>}
+      {response.data ? <MessageContent message={response.data} onToolCall={(id) => select({ type: 'tool', id })} /> : !call.inFlight && <span className={cx(mono, css({ color: 'faint', fontSize: '11px' }))}>no response recorded</span>}
       {call.tools.length > 0 && (
         <div>
           <SectionLabel>tool calls</SectionLabel>
           <div className={css({ display: 'flex', flexWrap: 'wrap', gap: '1.5' })}>
             {call.tools.map((t) => (
               <Chip key={t.toolCallId} tone={t.isError ? 'danger' : undefined} onClick={() => select({ type: 'tool', id: t.toolCallId })}>
-                {t.toolName} · {duration(t.durationMs)}
+                {t.toolName}
+                {t.durationMs ? ` · ${duration(t.durationMs)}` : ''}
               </Chip>
             ))}
           </div>
@@ -337,8 +173,8 @@ function ResponseTab({ call }: { call: CallDetail }) {
         <div>
           <SectionLabel>memory since the previous call</SectionLabel>
           {call.memoryBefore.map((m) => (
-            <button key={m.id} onClick={() => select({ type: 'memory', id: m.id })} className={css({ display: 'block', textAlign: 'left', background: 'transparent', color: 'memory', fontSize: '12px', paddingY: '0.5', _hover: { textDecoration: 'underline' } })}>
-              ◆ {m.sentence}
+            <button key={m.id} onClick={() => select({ type: 'memory', id: m.id })} className={css({ display: 'flex', alignItems: 'center', gap: '1.5', textAlign: 'left', background: 'transparent', color: 'memory', fontSize: '12px', paddingY: '0.5', _hover: { textDecoration: 'underline' } })}>
+              <Diamond size={10} weight="fill" aria-hidden /> {m.sentence}
             </button>
           ))}
         </div>
@@ -347,10 +183,3 @@ function ResponseTab({ call }: { call: CallDetail }) {
   );
 }
 
-function sumTokens(rows: readonly MessageRow[], before: number): number {
-  return rows.filter((r) => r.index < before).reduce((n, r) => n + r.tokens, 0);
-}
-
-function sumAll(rows: readonly MessageRow[]): number {
-  return rows.reduce((n, r) => n + r.tokens, 0);
-}

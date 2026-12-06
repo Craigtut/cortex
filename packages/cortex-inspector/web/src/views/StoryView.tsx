@@ -8,11 +8,13 @@ import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { css, cx } from 'styled-system/css';
 import type { Exchange } from '../../../src/api/types';
+import { Diamond, Warning } from '@phosphor-icons/react';
 import { useBlobText, useExchanges } from '../api/client';
-import { Empty, LiveDot, mono } from '../components/common/primitives';
+import { Chevron, Empty, LiveDot, Prose, ViewIntro, mono } from '../components/common/primitives';
 import { ExchangeGantt } from '../components/story/ExchangeGantt';
 import { ExchangeSequence } from '../components/story/ExchangeSequence';
 import { duration, pct, usd } from '../lib/format';
+import { plainText } from '../lib/text';
 import { useSelection } from '../state/selection';
 import { useUi } from '../state/ui';
 
@@ -51,8 +53,10 @@ export function StoryView() {
   if ((exchanges.data ?? []).length === 0) return <Empty title="no exchanges yet">The story starts when a user message reaches the agent.</Empty>;
 
   return (
+    <>
+    <ViewIntro>Each card is one exchange: a user message and everything the agent did to answer it. Open a card for its model calls and tools; click any call or tool to inspect it.</ViewIntro>
     <div className={css({ display: 'flex', flexDirection: 'column', gap: '3', padding: '4', maxWidth: '1100px' })}>
-      <div className={cx(mono, css({ display: 'flex', alignItems: 'center', gap: '4', fontSize: '11.5px', color: 'faint' }))}>
+      <div className={cx(mono, css({ display: 'flex', alignItems: 'center', gap: '4', fontSize: '12px', color: 'muted' }))}>
         <span>
           {list.length} exchanges{list.length !== exchanges.data!.length ? ` of ${exchanges.data!.length}` : ''}
         </span>
@@ -68,7 +72,8 @@ export function StoryView() {
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder="filter text or tool"
-          className={css({ marginLeft: 'auto', width: '220px', fontFamily: 'mono', fontSize: '11.5px', background: 'panel', border: '1px solid', borderColor: 'line', borderRadius: '4px', paddingX: '2', paddingY: '1', color: 'fg', _focus: { outline: 'none', borderColor: 'lineStrong' } })}
+          aria-label="Filter exchanges by text or tool"
+          className={css({ marginLeft: 'auto', width: '220px', fontFamily: 'mono', fontSize: '12px', background: 'panel', border: '1px solid', borderColor: 'line', borderRadius: '4px', paddingX: '2', paddingY: '1', color: 'fg', _placeholder: { color: 'faint' }, _focusVisible: { borderColor: 'acid', outlineOffset: '0' } })}
         />
       </div>
       <AnimatePresence initial={false}>
@@ -80,6 +85,7 @@ export function StoryView() {
       </AnimatePresence>
       <div ref={bottom} />
     </div>
+    </>
   );
 }
 
@@ -98,18 +104,25 @@ function ExchangeCard({ exchange: e, now }: { exchange: Exchange; now: number })
         e.inFlight && css({ borderColor: 'rgba(184,226,62,0.3)' }),
       )}
     >
-      <button onClick={() => toggle(e.id)} className={css({ display: 'grid', gridTemplateColumns: '28px minmax(0,1fr) 168px', gap: '3', width: '100%', textAlign: 'left', paddingY: '3', paddingX: '4', background: 'transparent', _hover: { background: 'hover' } })}>
-        <span className={cx(mono, css({ fontSize: '11px', color: 'ghost', paddingTop: '2px' }))}>{e.index}</span>
+      <button
+        onClick={() => toggle(e.id)}
+        aria-expanded={expanded}
+        className={css({ display: 'grid', gridTemplateColumns: '40px minmax(0,1fr) 168px', gap: '3', width: '100%', textAlign: 'left', paddingY: '3', paddingX: '4', background: 'transparent', _hover: { background: 'hover' } })}
+      >
+        <span className={cx(mono, css({ display: 'inline-flex', alignItems: 'center', gap: '1.5', alignSelf: 'start', fontSize: '11px', color: 'faint', paddingTop: '3px' }))}>
+          <Chevron open={expanded} />
+          {e.index}
+        </span>
         <div className={css({ display: 'flex', flexDirection: 'column', gap: '2', minWidth: 0 })}>
           <div className={css({ display: 'flex', gap: '2.5', alignItems: 'baseline', minWidth: 0 })}>
-            <span className={cx(mono, css({ fontSize: '10.5px', color: 'faint', flexShrink: 0, width: '34px' }))}>you</span>
-            <span className={css({ color: 'fg', fontSize: '13.5px', fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: expanded ? 'pre-wrap' : 'nowrap' })}>{e.userText ?? '(no user message)'}</span>
+            <span className={cx(mono, css({ fontSize: '11px', color: 'faint', flexShrink: 0, width: '34px' }))}>you</span>
+            <span className={css({ color: 'fg', fontSize: '13.5px', fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' })}>{e.userText ? plainText(e.userText) : '(no user message)'}</span>
           </div>
-          {replyText && (
+          {replyText && !expanded && (
             <div className={css({ display: 'flex', gap: '2.5', alignItems: 'baseline', minWidth: 0 })}>
-              <span className={cx(mono, css({ fontSize: '10.5px', color: 'faint', flexShrink: 0, width: '34px' }))}>agent</span>
-              <span className={css({ color: 'muted', fontSize: '13px', overflow: 'hidden' })} style={expanded ? { whiteSpace: 'pre-wrap' } : { display: '-webkit-box', WebkitBoxOrient: 'vertical', WebkitLineClamp: 2 }}>
-                {replyText}
+              <span className={cx(mono, css({ fontSize: '11px', color: 'faint', flexShrink: 0, width: '34px' }))}>agent</span>
+              <span className={css({ color: 'muted', fontSize: '13px', overflow: 'hidden' })} style={{ display: '-webkit-box', WebkitBoxOrient: 'vertical', WebkitLineClamp: 2 }}>
+                {plainText(replyText)}
               </span>
             </div>
           )}
@@ -136,8 +149,16 @@ function ExchangeCard({ exchange: e, now }: { exchange: Exchange; now: number })
           </span>
           {(memory.length > 0 || e.stats.alerts > 0) && (
             <span className={css({ display: 'flex', gap: '2' })}>
-              {memory.length > 0 && <span className={css({ color: 'memory' })}>◆ {memory.length} memory</span>}
-              {e.stats.alerts > 0 && <span className={css({ color: 'warn' })}>▲ {e.stats.alerts}</span>}
+              {memory.length > 0 && (
+                <span className={css({ display: 'inline-flex', alignItems: 'center', gap: '1', color: 'memory' })}>
+                  <Diamond size={11} weight="fill" aria-hidden /> {memory.length} memory
+                </span>
+              )}
+              {e.stats.alerts > 0 && (
+                <span className={css({ display: 'inline-flex', alignItems: 'center', gap: '1', color: 'warn' })}>
+                  <Warning size={11} weight="fill" aria-hidden /> {e.stats.alerts} {e.stats.alerts === 1 ? 'alert' : 'alerts'}
+                </span>
+              )}
             </span>
           )}
         </div>
@@ -145,13 +166,26 @@ function ExchangeCard({ exchange: e, now }: { exchange: Exchange; now: number })
       <AnimatePresence initial={false}>
         {expanded && (
           <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.2, ease: [0.2, 0, 0, 1] }} className={css({ overflow: 'hidden' })}>
-            <div className={css({ borderTop: '1px solid', borderColor: 'line', paddingTop: '3', paddingRight: '4', paddingBottom: '4', paddingLeft: '48px' })}>
-              <p className={css({ color: 'faint', fontSize: '12px', marginBottom: '3' })}>{e.sentence}</p>
-              <ExchangeSequence exchange={e} />
+            <div className={css({ borderTop: '1px solid', borderColor: 'line', paddingTop: '3', paddingRight: '4', paddingBottom: '4', paddingLeft: '60px', display: 'flex', flexDirection: 'column', gap: '4' })}>
+              {e.userText && e.userText.length > 120 && <Turn who="you" text={e.userText} />}
+              <div className={css({ display: 'flex', flexDirection: 'column', gap: '2' })}>
+                <p className={css({ color: 'muted', fontSize: '12.5px' })}>{e.sentence}</p>
+                <ExchangeSequence exchange={e} replyText={replyText} />
+              </div>
+              {replyText && <Turn who="agent" text={replyText} />}
             </div>
           </motion.div>
         )}
       </AnimatePresence>
     </article>
+  );
+}
+
+function Turn({ who, text }: { who: string; text: string }) {
+  return (
+    <div className={css({ display: 'grid', gridTemplateColumns: '44px minmax(0,1fr)', gap: '2', maxWidth: '760px' })}>
+      <span className={cx(mono, css({ fontSize: '11px', color: 'faint', paddingTop: '2px' }))}>{who}</span>
+      <Prose text={text} clamp={10} />
+    </div>
   );
 }

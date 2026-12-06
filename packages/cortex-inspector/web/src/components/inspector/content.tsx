@@ -4,8 +4,8 @@
  */
 import { useState, type ReactNode } from 'react';
 import { css, cx } from 'styled-system/css';
-import { useBlob } from '../../api/client';
-import { mono } from '../common/primitives';
+import { textOf, useBlob } from '../../api/client';
+import { Disclosure, EntityLink, Prose, mono } from '../common/primitives';
 
 interface ContentPart {
   type?: string;
@@ -18,7 +18,7 @@ interface ContentPart {
   mimeType?: string;
 }
 
-interface PiMessage {
+export interface PiMessage {
   role?: string;
   content?: string | ContentPart[];
   toolName?: string;
@@ -26,75 +26,57 @@ interface PiMessage {
   isError?: boolean;
 }
 
+const quiet = cx(mono, css({ color: 'faint', fontSize: '11px' }));
+
 /** One message's content, loaded by blob ref. */
-export function MessageBlob({ blobRef, onToolCall }: { blobRef: string; onToolCall?(id: string): void }) {
+export function MessageBlob({ blobRef, onToolCall, clamp }: { blobRef: string; onToolCall?(id: string): void; clamp?: number }) {
   const blob = useBlob<PiMessage>(blobRef);
-  if (blob.isLoading) return <span className={cx(mono, css({ color: 'ghost', fontSize: '11px' }))}>loading</span>;
-  if (!blob.data) return <span className={cx(mono, css({ color: 'danger', fontSize: '11px' }))}>blob unavailable</span>;
-  return <MessageContent message={blob.data} {...(onToolCall ? { onToolCall } : {})} />;
+  if (blob.isLoading) return <span className={quiet}>loading</span>;
+  if (!blob.data) return <span className={cx(mono, css({ color: 'danger', fontSize: '11px' }))}>content unavailable</span>;
+  return <MessageContent message={blob.data} {...(onToolCall ? { onToolCall } : {})} {...(clamp ? { clamp } : {})} />;
 }
 
-export function MessageContent({ message, onToolCall }: { message: PiMessage; onToolCall?(id: string): void }) {
+export function MessageContent({ message, onToolCall, clamp = 12 }: { message: PiMessage; onToolCall?(id: string): void; clamp?: number }) {
   const parts: ContentPart[] = typeof message.content === 'string' ? [{ type: 'text', text: message.content }] : (message.content ?? []);
   return (
     <div className={css({ display: 'flex', flexDirection: 'column', gap: '2' })}>
       {message.role === 'toolResult' && (
-        <span className={cx(mono, css({ fontSize: '10.5px' }), message.isError ? css({ color: 'danger' }) : css({ color: 'faint' }))}>
+        <span className={cx(mono, css({ fontSize: '11px' }), message.isError ? css({ color: 'danger' }) : css({ color: 'faint' }))}>
           result of {message.toolName ?? 'tool'}
           {message.isError ? ' · error' : ''}
         </span>
       )}
       {parts.map((part, i) => (
-        <Part key={i} part={part} {...(onToolCall ? { onToolCall } : {})} />
+        <Part key={i} part={part} clamp={clamp} {...(onToolCall ? { onToolCall } : {})} />
       ))}
     </div>
   );
 }
 
-function Part({ part, onToolCall }: { part: ContentPart; onToolCall?(id: string): void }) {
+function Part({ part, onToolCall, clamp }: { part: ContentPart; onToolCall?(id: string): void; clamp: number }) {
   if (part.type === 'thinking') {
     return (
-      <Collapsible label={`thinking · ${(part.thinking ?? '').length} chars`}>
-        <pre className={pre}>{part.thinking}</pre>
-      </Collapsible>
+      <Disclosure dense summary={<span className={quiet}>thinking</span>} count={`${(part.thinking ?? '').length.toLocaleString()} chars`}>
+        <Prose text={part.thinking ?? ''} clamp={20} />
+      </Disclosure>
     );
   }
   if (part.type === 'toolCall') {
     return (
-      <div className={css({ border: '1px solid', borderColor: 'line', borderRadius: '6px', padding: '2' })}>
-        <div className={cx(mono, css({ display: 'flex', justifyContent: 'space-between', fontSize: '11.5px', marginBottom: '1' }))}>
-          <span className={css({ color: 'fg' })}>→ {part.name}</span>
-          {part.id && onToolCall && (
-            <button onClick={() => onToolCall(part.id!)} className={css({ background: 'transparent', color: 'faint', _hover: { color: 'fg' } })}>
-              open tool call
-            </button>
-          )}
+      <div className={css({ border: '1px solid', borderColor: 'line', borderRadius: '6px', padding: '2.5', display: 'flex', flexDirection: 'column', gap: '1.5' })}>
+        <div className={css({ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '2' })}>
+          <span className={cx(mono, css({ fontSize: '12px', color: 'fg' }))}>calls {part.name}</span>
+          {part.id && onToolCall && <EntityLink onClick={() => onToolCall(part.id!)}>open tool call</EntityLink>}
         </div>
         <JsonTree value={part.arguments} depth={1} />
       </div>
     );
   }
-  if (part.type === 'image') return <span className={cx(mono, css({ color: 'faint', fontSize: '11px' }))}>image · {part.mimeType}</span>;
-  return <pre className={cx(pre, css({ color: 'fg' }))}>{part.text ?? JSON.stringify(part)}</pre>;
+  if (part.type === 'image') return <span className={quiet}>image · {part.mimeType}</span>;
+  return <Prose text={part.text ?? JSON.stringify(part)} clamp={clamp} />;
 }
 
-const pre = css({ fontFamily: 'mono', fontSize: '11.5px', lineHeight: '1.55', whiteSpace: 'pre-wrap', wordBreak: 'break-word', color: 'muted', margin: 0 });
-
-export function Collapsible({ label, children, open: initial = false, right }: { label: ReactNode; children: ReactNode; open?: boolean; right?: ReactNode }) {
-  const [open, setOpen] = useState(initial);
-  return (
-    <div>
-      <button onClick={() => setOpen((o) => !o)} className={cx(mono, css({ display: 'flex', width: '100%', gap: '2', alignItems: 'baseline', fontSize: '11px', color: 'faint', background: 'transparent', textAlign: 'left', _hover: { color: 'muted' } }))}>
-        <span>{open ? '▾' : '▸'}</span>
-        <span className={css({ flex: 1 })}>{label}</span>
-        {right}
-      </button>
-      {open && <div className={css({ paddingTop: '1.5', paddingLeft: '3.5' })}>{children}</div>}
-    </div>
-  );
-}
-
-/** A collapsible JSON tree; long strings clamp until clicked. */
+/** A collapsible JSON tree; long strings show an explicit expand control. */
 export function JsonTree({ value, depth = 2, name }: { value: unknown; depth?: number; name?: string }) {
   return (
     <div className={cx(mono, css({ fontSize: '11.5px', lineHeight: '1.6' }))}>
@@ -118,10 +100,10 @@ function Node({ value, depth, name }: { value: unknown; depth: number; name?: st
   const brackets = Array.isArray(value) ? ['[', ']'] : ['{', '}'];
   return (
     <div>
-      <button onClick={() => setOpen((o) => !o)} className={css({ background: 'transparent', color: 'muted', textAlign: 'left', fontFamily: 'mono', fontSize: 'inherit', _hover: { color: 'fg' } })}>
+      <button onClick={() => setOpen((o) => !o)} aria-expanded={open} className={css({ background: 'transparent', color: 'muted', textAlign: 'left', fontFamily: 'mono', fontSize: 'inherit', borderRadius: '3px', _hover: { color: 'fg', background: 'hover' } })}>
         {key}
         {brackets[0]}
-        {!open && <span className={css({ color: 'ghost' })}> {entries.length} {Array.isArray(value) ? 'items' : 'keys'} </span>}
+        {!open && <span className={css({ color: 'faint' })}> {entries.length} {Array.isArray(value) ? 'items' : 'keys'} </span>}
         {!open && brackets[1]}
       </button>
       {open && (
@@ -143,20 +125,35 @@ function Leaf({ value }: { value: unknown }) {
   if (typeof value === 'string') {
     const long = value.length > 240;
     return (
-      <span onClick={long ? () => setFull((f) => !f) : undefined} className={css({ color: 'bone', whiteSpace: 'pre-wrap', cursor: long ? 'pointer' : 'text' })} style={{ opacity: 0.85 }}>
-        "{long && !full ? `${value.slice(0, 240)}… (${value.length} chars)` : value}"
+      <span className={css({ color: 'fg', whiteSpace: 'pre-wrap', opacity: 0.88 })}>
+        "{long && !full ? `${value.slice(0, 240)}…` : value}"
+        {long && (
+          <button onClick={() => setFull((f) => !f)} className={css({ marginLeft: '1.5', background: 'transparent', color: 'muted', fontSize: '11px', textDecoration: 'underline', textDecorationColor: 'rgba(242,235,214,0.3)', _hover: { color: 'fg' } })}>
+            {full ? 'show less' : `show all ${value.length.toLocaleString()} chars`}
+          </button>
+        )}
       </span>
     );
   }
   if (typeof value === 'number') return <span className={css({ color: 'part.headline' })}>{value}</span>;
   if (typeof value === 'boolean') return <span className={css({ color: 'part.slot' })}>{String(value)}</span>;
-  return <span className={css({ color: 'ghost' })}>null</span>;
+  return <span className={css({ color: 'faint' })}>null</span>;
 }
 
 /** A blob shown as a JSON tree. */
 export function BlobTree({ blobRef, depth = 1 }: { blobRef: string | null; depth?: number }) {
   const blob = useBlob<unknown>(blobRef);
-  if (!blobRef) return <span className={cx(mono, css({ color: 'ghost', fontSize: '11px' }))}>not recorded</span>;
-  if (blob.isLoading) return <span className={cx(mono, css({ color: 'ghost', fontSize: '11px' }))}>loading</span>;
+  if (!blobRef) return <span className={quiet}>not recorded</span>;
+  if (blob.isLoading) return <span className={quiet}>loading</span>;
   return <JsonTree value={blob.data} depth={depth} />;
+}
+
+/** A blob shown as readable text when it holds text, else as a tree. */
+export function BlobText({ blobRef, clamp = 14, empty }: { blobRef: string | null | undefined; clamp?: number; empty?: ReactNode }) {
+  const blob = useBlob<unknown>(blobRef);
+  if (!blobRef) return <span className={quiet}>{empty ?? 'not recorded'}</span>;
+  if (blob.isLoading) return <span className={quiet}>loading</span>;
+  const text = textOf(blob.data);
+  if (text !== null) return text.trim() ? <Prose text={text} clamp={clamp} /> : <span className={quiet}>{empty ?? 'empty'}</span>;
+  return <JsonTree value={blob.data} depth={1} />;
 }

@@ -5,7 +5,7 @@
 import { useParams } from '@tanstack/react-router';
 import { css, cx } from 'styled-system/css';
 import { useCalls, useMemoryEvents, useSession } from '../api/client';
-import { Empty, SectionLabel, mono } from '../components/common/primitives';
+import { Empty, SectionLabel, ViewIntro, mono } from '../components/common/primitives';
 import { ContextRiver } from '../components/viz/ContextRiver';
 import { PART_ORDER, PARTS, partFill } from '../theme/parts';
 import { tokens, pct } from '../lib/format';
@@ -20,6 +20,8 @@ export function ContextView() {
   const loops = (session.data?.loops ?? []).filter((l) => l.calls > 0 && (loop === null || l.loopPath === loop));
   if (loops.length === 0) return <Empty title="no agentic calls yet" />;
   return (
+    <>
+    <ViewIntro>One bar per turn call, stacked in the order Cortex sends the prompt (system at the bottom, the current turn on top). The green line is what was read from cache. Click a bar to open that call's prompt map.</ViewIntro>
     <div className={css({ padding: '4', display: 'flex', flexDirection: 'column', gap: '8', maxWidth: '1200px' })}>
       <Legend />
       {loops.map((l) => {
@@ -27,7 +29,7 @@ export function ContextView() {
         const turns = loopCalls.filter((c) => c.purpose === 'turn').length;
         return (
           <section key={l.loopPath}>
-            <SectionLabel right={<span className={cx(mono, css({ fontSize: '10.5px', color: 'faint' }))}>{turns} turn calls · window {tokens(l.contextWindow)} · latest {tokens(l.lastContextTokens)} · cache {pct(l.cacheReadShare)}</span>}>
+            <SectionLabel right={<span className={cx(mono, css({ fontSize: '11px', color: 'muted' }))}>{turns} turn calls · latest {tokens(l.lastContextTokens)} of {tokens(l.contextWindow)} window · cache {pct(l.cacheReadShare)}</span>}>
               {l.label}
             </SectionLabel>
             <ContextRiver
@@ -35,6 +37,7 @@ export function ContextView() {
               calls={loopCalls}
               memoryEvents={(events.data ?? []).filter((e) => e.loopPath === l.loopPath)}
               capacity={l.contextWindow}
+              fit={fitView(l.lastContextTokens, l.contextWindow)}
               activationAt={l.contextWindow && l.memory ? l.contextWindow * l.memory.thresholds.activation : null}
               selectedCallId={selected?.type === 'call' ? selected.id : null}
               onSelect={(callId) => select({ type: 'call', id: callId })}
@@ -43,7 +46,13 @@ export function ContextView() {
         );
       })}
     </div>
+    </>
   );
+}
+
+/** Below a quarter of the window, scale to what was used so the bars are readable. */
+function fitView(latest: number | null, window: number | null): boolean {
+  return !!latest && !!window && latest / window < 0.25;
 }
 
 function Legend() {

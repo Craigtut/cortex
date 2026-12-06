@@ -46,8 +46,10 @@ export default defineConfig({
           line: { value: 'rgba(242,235,214,0.08)' },
           lineStrong: { value: 'rgba(242,235,214,0.16)' },
           fg: { value: '#F2EBD6' },
-          muted: { value: 'rgba(242,235,214,0.64)' },
-          faint: { value: 'rgba(242,235,214,0.42)' },
+          muted: { value: 'rgba(242,235,214,0.74)' },
+          // Text floor: 0.54 is at least 5.1:1 on canvas, panel and raised.
+          faint: { value: 'rgba(242,235,214,0.54)' },
+          // Non-text only (rules, inactive marks): 1.8:1, never for words or numbers.
           ghost: { value: 'rgba(242,235,214,0.22)' },
           live: { value: '#B8E23E' },
           warn: { value: '#E5AC51' },
@@ -65,5 +67,10 @@ export default defineConfig({
     '*::-webkit-scrollbar-thumb': { background: 'rgba(242,235,214,0.10)', borderRadius: '10px', border: '2px solid transparent', backgroundClip: 'content-box' },
     '*::-webkit-scrollbar-track': { background: 'transparent' },
     'button': { cursor: 'pointer' },
+    'button:disabled': { cursor: 'default' },
+    ':focus-visible': { outline: '1.5px solid #B8E23E', outlineOffset: '2px', borderRadius: '3px' },
+    ':focus:not(:focus-visible)': { outline: 'none' },
+    'input, textarea': { caretColor: '#B8E23E' },
+    'a': { textUnderlineOffset: '3px' },
   },
 });

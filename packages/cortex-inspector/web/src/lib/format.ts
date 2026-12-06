@@ -41,3 +41,9 @@ export function relative(from: number, ts: number): string {
 function trim(n: number): string {
   return Math.abs(n) >= 100 ? String(Math.round(n)) : n.toFixed(1).replace(/\.0$/, '');
 }
+
+/** A character count (persisted sizes are characters, not tokens). */
+export function chars(n: number | null | undefined): string {
+  if (n === null || n === undefined) return '·';
+  return `${tokens(n)} chars`;
+}

@@ -54,7 +54,7 @@ Check the WeakMap hash cache assumption at step 1: find every site that mutates 
 
 ### E. Web app
 
-Scaffold (Vite, Panda, TanStack Router and Query, Zustand), API client and live feed, the shell (rail, header, tabs, drawer, palette), then the design pass (D14), then the views. Overview, timeline and call inspector come first, then memory, context, cache, safety, duplex, state and console.
+Scaffold (Vite, Panda, TanStack Router and Query, Zustand), API client and live feed, the shell (header, tabs, drawer, palette), then the design pass (D14), then the views. Overview, timeline and call inspector come first, then memory, context, cache, safety, duplex, state and console.
 
 ### F. Consumer integration
 
