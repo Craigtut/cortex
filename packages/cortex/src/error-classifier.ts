@@ -55,6 +55,9 @@ const REFUSAL_PATTERNS: RegExp[] = [
   // Anthropic's explanation for its usage-policy safeguards ("Cyber
   // safeguards flagged this message. If this is legitimate security work...").
   /\bsafeguards flagged this\b/i,
+  // The footer Anthropic appends to every refusal explanation. Some refusals
+  // (a biology one, seen on Terminal-Bench) carry only this footer.
+  /\breduce refusals for your users\b/i,
   // pi-ai's mapping of Anthropic's `sensitive` stop reason.
   /provider stopped with: sensitive/i,
   // pi-ai's mapping of a `content_filter` finish reason (OpenAI-compatible APIs).

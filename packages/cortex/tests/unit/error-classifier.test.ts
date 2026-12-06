@@ -201,8 +201,13 @@ describe('classifyError', () => {
     // Terminal-Bench trial: pi-ai makes it the failed response's message.
     const CYBER_SAFEGUARDS = 'Cyber safeguards flagged this message. If this is legitimate security work, you can apply for the Cyber Verification Program: https://support.claude.com/en/articles/14604842-cyber-verification-program. API integrators: you can reduce refusals for your users by configuring a fallback model — see https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback';
 
+    // A refusal whose explanation is only Anthropic's footer, verbatim from a
+    // Terminal-Bench biology task.
+    const FOOTER_ONLY = 'API integrators: you can reduce refusals for your users by configuring a fallback model — see https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback';
+
     it.each([
       CYBER_SAFEGUARDS,
+      FOOTER_ONLY,
       // pi-ai's fallback when the refusal carries no explanation.
       'The model refused to complete the request',
       // pi-ai's mappings of Anthropic's `sensitive` stop and a content_filter finish.

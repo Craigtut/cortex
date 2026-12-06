@@ -38,6 +38,7 @@ Checked in priority order (first match wins): cancelled, refusal, billing, usage
 ```
 /the model refused to complete the request/i   pi-ai's fallback for Anthropic's `refusal` stop with no explanation
 /\bsafeguards flagged this\b/i                 Anthropic's explanation for its usage-policy safeguards
+/\breduce refusals for your users\b/i          the footer Anthropic appends to every refusal explanation (some carry only this)
 /provider stopped with: sensitive/i            pi-ai's mapping of Anthropic's `sensitive` stop
 /provider finish_reason: content_filter/i      pi-ai's mapping of a `content_filter` finish (OpenAI-compatible APIs)
 ```
