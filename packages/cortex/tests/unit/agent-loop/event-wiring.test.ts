@@ -15,8 +15,8 @@ function setup(options?: { workingTags?: boolean; strategy?: 'observational' | '
   const state: { messages: AgentMessage[]; errorMessage?: unknown } = { messages: [] };
   const compaction = {
     strategy: options?.strategy ?? 'observational',
-    currentContextTokenCount: 0,
-    updateCurrentContextTokenCount: vi.fn(),
+    account: { lastMeasured: null },
+    noteMeasured: vi.fn(),
     memory: { onTurnEnd: vi.fn() },
   };
   const ledger = new LoopUsage();
@@ -46,7 +46,7 @@ describe('wireLoopEvents', () => {
   it('tracks context size, observation buffering, and session usage from typed turn usage', () => {
     const t = setup();
     t.emit({ type: 'turn_end', message: { role: 'assistant', content: [], usage } });
-    expect(t.compaction.updateCurrentContextTokenCount).toHaveBeenCalledWith(33);
+    expect(t.compaction.noteMeasured).toHaveBeenCalledWith(33);
     expect(t.compaction.memory.onTurnEnd).toHaveBeenCalledWith(33, 100_000, t.state.messages, 0, expect.any(Function));
     t.state.messages = [{ role: 'user', content: 'later', timestamp: 1 }];
     const liveHistory = t.compaction.memory.onTurnEnd.mock.calls[0]![4];
@@ -60,7 +60,7 @@ describe('wireLoopEvents', () => {
     // All-zero typed usage reads as absent to the bridge; the raw fallback
     // still finds cache-write input.
     t.emit({ type: 'turn_end', message: { role: 'assistant', content: [], usage: { cacheWrite: 7 } } });
-    expect(t.compaction.updateCurrentContextTokenCount).toHaveBeenCalledWith(7);
+    expect(t.compaction.noteMeasured).toHaveBeenCalledWith(7);
     expect(t.compaction.memory.onTurnEnd).toHaveBeenCalledWith(7, 100_000, t.state.messages, 0, expect.any(Function));
     expect(t.ledger.snapshot().totalTurns).toBe(1);
     expect(t.ledger.totalCost).toBe(0);
@@ -69,7 +69,7 @@ describe('wireLoopEvents', () => {
   it('skips observation buffering when no usage is known at all', () => {
     const t = setup();
     t.emit({ type: 'turn_end', message: { role: 'assistant', content: [] } });
-    expect(t.compaction.updateCurrentContextTokenCount).not.toHaveBeenCalled();
+    expect(t.compaction.noteMeasured).not.toHaveBeenCalled();
     expect(t.compaction.memory.onTurnEnd).not.toHaveBeenCalled();
     expect(t.ledger.snapshot().totalTurns).toBe(1);
   });
@@ -84,7 +84,7 @@ describe('wireLoopEvents', () => {
     t.bridge.forwardFrom(child, 'task-1');
     emitChild({ type: 'turn_end', message: { role: 'assistant', content: [{ type: 'text', text: 'hi' }], usage } });
     expect(t.ledger.snapshot().totalTurns).toBe(1);
-    expect(t.compaction.updateCurrentContextTokenCount).not.toHaveBeenCalled();
+    expect(t.compaction.noteMeasured).not.toHaveBeenCalled();
     expect(onTurn).not.toHaveBeenCalled();
     // A parent turn with the same shape does fan out.
     t.emit({ type: 'turn_end', message: { role: 'assistant', content: [{ type: 'text', text: 'hi' }], usage } });

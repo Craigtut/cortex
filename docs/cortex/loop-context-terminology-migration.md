@@ -36,29 +36,14 @@ Update any event listeners, event enums, logs, and tests that subscribed to the 
 
 ### Current Context Token API
 
-| Old | New |
-|---|---|
-| `agent.sessionTokenCount` | `agent.currentContextTokenCount` |
-| `agent.updateSessionTokenCount(tokens)` | `agent.updateCurrentContextTokenCount(tokens)` |
-
-`currentContextTokenCount` is the post-hoc token count from the most recent parent LLM turn. It is not a lifetime accumulator.
-
-### New Consumer API
+Superseded by context accounting ([context-accounting.md](./context-accounting.md)). `sessionTokenCount`, `currentContextTokenCount`, `updateCurrentContextTokenCount()` and `estimateCurrentContextTokens()` are gone, and so is the `Math.max` of a measurement and an estimate this guide once recommended: it read the untrimmed source and overstated trimmed contexts badly.
 
 ```ts
-const estimated = agent.estimateCurrentContextTokens();
+const { tokens, window, utilization, basis } = agent.contextUsage;
+agent.onContextUsage((usage) => render(usage));
 ```
 
-Use this for UI and guardrails when you need the best current estimate of context pressure between turns or after restoring persisted history.
-
-Recommended display logic:
-
-```ts
-const displayedContextTokens = Math.max(
-  agent.currentContextTokenCount,
-  agent.estimateCurrentContextTokens(),
-);
-```
+`tokens` is the size of the next request in provider tokens. It is not a lifetime accumulator.
 
 ### Sub-Agent Usage
 
@@ -82,13 +67,12 @@ The loader still accepts the old field when reading existing session files so lo
 
 1. Rename EventBridge listeners to `loop_start` / `loop_end`.
    The old `session_*` names no longer exist.
-2. Replace `sessionTokenCount` reads with `currentContextTokenCount`.
-3. Use `estimateCurrentContextTokens()` anywhere the product needs to answer "how full is the current context window right now?"
+2. Replace `sessionTokenCount` reads with `contextUsage.tokens`.
+3. Use `contextUsage` anywhere the product needs to answer "how full is the current context window right now?"
 4. Keep `SessionUsage` for lifetime reporting, persistence, and cost summaries.
 5. Rename any product copy that said "session tokens" when it really meant "current context usage".
 
 ## Practical Guidance
 
 - Use `SessionUsage` for lifetime analytics and billing summaries.
-- Use `currentContextTokenCount` for the last exact parent-turn input size.
-- Use `estimateCurrentContextTokens()` for footer/status displays, resume flows, and pre-flight model switching checks.
+- Use `contextUsage` for footer/status displays, resume flows, and pre-flight model switching checks; `contextUsage.measured` holds the provider's last exact figure while it still describes the history.

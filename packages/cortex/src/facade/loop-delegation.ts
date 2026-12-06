@@ -112,9 +112,8 @@ export const AGENT_LOOP_DELEGATION = {
   contextWindowLimit: 'forwarded',
   effectiveContextWindow: 'forwarded',
   modelContextWindow: 'forwarded',
-  currentContextTokenCount: 'forwarded',
-  updateCurrentContextTokenCount: 'forwarded',
-  estimateCurrentContextTokens: 'forwarded',
+  contextUsage: 'forwarded',
+  onContextUsage: 'forwarded',
   capToolResult: 'forwarded',
   // Direct completions and usage.
   directComplete: 'forwarded',

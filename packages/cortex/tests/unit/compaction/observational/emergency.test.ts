@@ -46,7 +46,7 @@ async function transform(manager: CompactionManager, history: AgentMessage[]): P
 describe('in-band emergency', () => {
   it('leaves a failed activation the headroom up to the ceiling', async () => {
     const manager = failingManager();
-    manager.updateCurrentContextTokenCount(91_000);
+    manager.noteMeasured(91_000);
     const history = Array.from({ length: 12 }, (_, i) => (i % 2 ? assistantMsg(`a${i} ` + 'x'.repeat(4_000)) : userMsg(`u${i}`)));
 
     const view = await transform(manager, history);
@@ -57,7 +57,7 @@ describe('in-band emergency', () => {
 
   it('past the ceiling, cuts the view keeping the latest user message, the tail, and a note', async () => {
     const manager = failingManager();
-    manager.updateCurrentContextTokenCount(99_000);
+    manager.noteMeasured(99_000);
     const ask = userMsg('refactor the parser');
     const work: AgentMessage[] = [];
     for (const id of ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i']) {

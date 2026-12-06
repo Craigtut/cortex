@@ -13,6 +13,7 @@
  *   - working-tags.md
  */
 
+import type { ContextUsage } from './context-account.js';
 import type { ClientIdentity, ModelAuth } from '@earendil-works/pi-ai';
 import type { OAuthClientProvider } from '@modelcontextprotocol/client';
 import type { CortexModel } from './model-wrapper.js';
@@ -1835,8 +1836,8 @@ export interface SubAgentBudgetView {
 export interface SubAgentHandle {
   /** The child's loop path identity ('parentPath/taskId'). */
   readonly loopPath: string;
-  /** Post-hoc context token count from the child's most recent turn. */
-  readonly currentContextTokenCount: number;
+  /** The child's context usage: its next request's size against its window. */
+  readonly contextUsage: ContextUsage;
   /**
    * True while any gate task is running or queued on the child. False for a
    * tracked child means it is in the settle window (its run ended but

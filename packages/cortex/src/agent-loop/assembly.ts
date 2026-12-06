@@ -23,6 +23,7 @@
  * exception: they run before the loop has parts to resolve through.
  */
 
+import type { ContextUsage } from '../context-account.js';
 import { BudgetGuard } from '../budget-guard.js';
 import type { DirectCompletionContext } from '../cache-breakpoints.js';
 import { CompactionManager, buildCompactionConfig } from '../compaction/index.js';
@@ -121,6 +122,8 @@ export interface LoopParts {
   loopComplete: HandlerList<[LoopOriginContext]>;
   errorHandlers: HandlerList<[ClassifiedError, LoopOriginContext]>;
   turnComplete: HandlerList<[AgentTextOutput, LoopOriginContext]>;
+  /** Fires when the context account changes (docs/cortex/context-accounting.md). */
+  contextUsage: HandlerList<[ContextUsage, LoopOriginContext]>;
   /** The loop's own event-bridge subscriptions, removed on teardown. */
   unsubscribeEvents(): void;
 }
@@ -152,6 +155,7 @@ export function assembleLoop(params: {
   const loopComplete = new HandlerList<[LoopOriginContext]>('onLoopComplete', logger);
   const errorHandlers = new HandlerList<[ClassifiedError, LoopOriginContext]>('onError', logger);
   const turnComplete = new HandlerList<[AgentTextOutput, LoopOriginContext]>('onTurnComplete', logger);
+  const contextUsage = new HandlerList<[ContextUsage, LoopOriginContext]>('onContextUsage', logger);
   const deadLetters = new DeadLetterStore(logger);
   // The inspection is built below; asks only open once the loop runs.
   const asks = new PendingAskRegistry((event) => inspection.emit('permission.ask', event));
@@ -540,6 +544,7 @@ export function assembleLoop(params: {
     errorHandlers,
     compaction: () => compactionManager,
     contextWindow: () => compactionManager.contextWindow,
+    contextUsage: () => pipeline.contextUsage(),
     subAgents,
     deadLetters: deadLetters.handlers,
     snapshot: {
@@ -564,11 +569,14 @@ export function assembleLoop(params: {
     agent, logger, retryPolicy, origin, lifecycle, gate, abortState, runner, queues, background, deadLetters,
     asks, finalizer, pipeline, systemPrompt, models, tools, completions, usage, processes, mcp,
     subAgentManager, subAgents, skills, contextManager, eventBridge, budgetGuard,
-    compactionManager, diagnostics, inspection, loopComplete, errorHandlers, turnComplete,
+    compactionManager, diagnostics, inspection, loopComplete, errorHandlers, turnComplete, contextUsage,
     unsubscribeEvents: () => {
       for (const unsubscribe of eventUnsubscribers.splice(0)) unsubscribe();
     },
   };
+  eventUnsubscribers.push(compactionManager.account.onChange(() => {
+    if (contextUsage.size > 0) contextUsage.emit(pipeline.contextUsage(), origin);
+  }));
   // Context windows and cache TTL follow the model settings from here on.
   models.syncCompaction();
 

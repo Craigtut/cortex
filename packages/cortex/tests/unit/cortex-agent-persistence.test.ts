@@ -225,7 +225,7 @@ function trackFakeSubAgent(loop: AgentLoop, taskId: string): void {
     taskId,
     agent: {
       loopPath: `main/${taskId}`,
-      currentContextTokenCount: 0,
+      contextUsage: { tokens: 0 },
       isLoopActive: false,
       isPrompting: false,
       deliver: () => ({ outcome: 'queued' as const }),

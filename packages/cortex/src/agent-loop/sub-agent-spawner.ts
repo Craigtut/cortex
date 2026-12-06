@@ -374,7 +374,7 @@ export class SubAgentSpawner {
       turns: childAgent.getBudgetGuard().getTurnCount(),
       cost: childAgent.getBudgetGuard().getTotalCost(),
       durationMs: Date.now() - startTime,
-      contextTokens: childAgent.currentContextTokenCount,
+      contextTokens: childAgent.contextUsage.tokens,
     });
 
     try {

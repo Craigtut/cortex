@@ -93,7 +93,7 @@ describe('failed delivery after a mid-run swap', () => {
       bufferedChunks: [{ observations: '* the first six', messageTokensObserved: 3_000, createdAt: new Date() }],
       bufferWatermark: 6,
     });
-    loop.getCompactionManager().updateCurrentContextTokenCount(19_500);
+    loop.getCompactionManager().noteMeasured(19_500);
 
     const parts = partsOf(loop);
     parts.tools.runtime.backgroundTasks.set({

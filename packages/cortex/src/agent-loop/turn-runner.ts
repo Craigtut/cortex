@@ -275,7 +275,7 @@ export class TurnRunner {
         durationMs: Date.now() - loopStartMs,
         turns: this.ports.budget.getTurnCount(),
         totalCost: this.ports.budget.getTotalCost(),
-        currentContextTokens: this.ports.compaction().currentContextTokenCount,
+        contextTokens: this.ports.compaction().account.lastMeasured?.tokens ?? null,
       });
 
       this.ports.diagnostics.finishPrompt({
@@ -283,7 +283,7 @@ export class TurnRunner {
         durationMs: Date.now() - loopStartMs,
         turns: this.ports.budget.getTurnCount(),
         totalCost: this.ports.budget.getTotalCost(),
-        currentContextTokens: this.ports.compaction().currentContextTokenCount,
+        currentContextTokens: this.ports.compaction().account.lastMeasured?.tokens ?? 0,
         pendingBackgroundResults: this.ports.pendingBackgroundCount(),
       });
 

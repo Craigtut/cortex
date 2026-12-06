@@ -122,7 +122,7 @@ describe('compactNow', () => {
     const events: ObservationEvent[] = [];
     loop.onObservation((event) => events.push(event));
     // Measured at 50%: below the 90% activation threshold.
-    loop.updateCurrentContextTokenCount(10_000);
+    loop.getCompactionManager().noteMeasured(10_000);
 
     const result = await loop.compactNow();
 
@@ -135,7 +135,7 @@ describe('compactNow', () => {
     expect(loop.getObservationalMemoryState()?.observations).toContain('observed');
     expect(loop.getContextManager().getSlot('_observations')).toContain('observed');
     // The measured context no longer exists.
-    expect(loop.currentContextTokenCount).toBe(0);
+    expect(loop.getCompactionManager().account.lastMeasured).toBeNull();
     expect(events.map((event) => event.trigger)).toEqual(['compact-now']);
     expect(events[0]!.removedMessages).toHaveLength(2);
   });

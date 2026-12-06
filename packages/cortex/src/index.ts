@@ -114,6 +114,9 @@ export {
   INTERNAL_TAG_NAMES,
 } from './working-tags.js';
 
+// Context accounting: how full a loop's context is (docs/cortex/context-accounting.md)
+export type { ContextAccount, ContextUsage, ContextUsageBasis, ContextUsagePart } from './context-account.js';
+
 // Error Classifier
 export { classifyError, extractCauseDetail } from './error-classifier.js';
 export type { ClassifyErrorOptions } from './error-classifier.js';

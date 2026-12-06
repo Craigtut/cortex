@@ -18,7 +18,7 @@ import { catalogForHandle } from '../provider-manager/account-catalog.js';
 import { inferUtilityModel } from '../utility-model-inference.js';
 import type { CacheRetention, PiModel } from './pi-agent.js';
 
-type CompactionTarget = Pick<CompactionManager, 'setModelContextWindow' | 'setContextWindow' | 'setCacheInfo'> & {
+type CompactionTarget = Pick<CompactionManager, 'setModelContextWindow' | 'setContextWindow' | 'setCacheInfo' | 'account'> & {
   memory: Pick<ObservationalMemory, 'setUtilityModelContextWindow'>;
 };
 
@@ -119,6 +119,10 @@ export class ModelSettings {
   }
 
   setModel(model: CortexModel): void {
+    // The calibration ratio describes a model's tokenizer; a different model starts over.
+    if (model.provider !== this.primaryModel.provider || model.modelId !== this.primaryModel.modelId) {
+      this.ports.compaction()?.account.resetCalibration();
+    }
     this.primaryModel = model;
     this.primaryPiModel = unwrapModel(model) as PiModel;
     // Only auto-resolve utility model if the user hasn't manually overridden it

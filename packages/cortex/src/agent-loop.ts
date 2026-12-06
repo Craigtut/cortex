@@ -12,6 +12,7 @@
  * Reference: cortex-architecture.md
  */
 
+import type { ContextUsage } from './context-account.js';
 import type { AgentHandle } from './inspector/probe.js';
 import type { LoopRole } from './inspector/protocol/records.js';
 import type { BudgetGuard } from './budget-guard.js';
@@ -455,7 +456,7 @@ export class AgentLoop implements
     // indexes into it and its log summarizes it. Start empty; a restore with
     // memory follows with restoreObservationalMemoryState().
     compactionManager.memory.reset();
-    compactionManager.invalidateContextTokenCount();
+    compactionManager.invalidateMeasurement();
     contextManager.setSlot('_observations', '');
   }
 
@@ -463,11 +464,10 @@ export class AgentLoop implements
     this.parts.pipeline.headline.set(provider, options);
   }
   getTransformContextHook(): (context: AgentContext) => Promise<AgentContext> { return this.parts.pipeline.hook(); }
-  estimateCurrentContextTokens(): number { return this.parts.pipeline.estimateTokens(); }
-  updateCurrentContextTokenCount(inputTokens: number): void {
-    this.parts.compactionManager.updateCurrentContextTokenCount(inputTokens);
+  get contextUsage(): ContextUsage { return this.parts.pipeline.contextUsage(); }
+  onContextUsage(handler: (usage: ContextUsage, origin: LoopOriginContext) => void): void {
+    this.parts.contextUsage.add(handler);
   }
-  get currentContextTokenCount(): number { return this.parts.compactionManager.currentContextTokenCount; }
   capToolResult(content: string): string { return this.parts.compactionManager.capToolResult(content); }
   getCompactionManager(): CompactionManager { return this.parts.compactionManager; }
 

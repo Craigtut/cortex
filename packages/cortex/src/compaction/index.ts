@@ -20,6 +20,7 @@
 
 import type { AgentMessage, AgentContext } from '../context-manager.js';
 import type { CortexLogger, CortexCompactionConfig } from '../types.js';
+import { ContextAccount } from '../context-account.js';
 import { NOOP_LOGGER } from '../noop-logger.js';
 import { estimateTokens } from '../token-estimator.js';
 import { MicrocompactionEngine, MICROCOMPACTION_DEFAULTS } from './microcompaction.js';
@@ -181,19 +182,18 @@ export class CompactionManager {
    */
   readonly memory: ObservationalMemory;
 
-  /** Post-hoc current-context token count, updated after each parent LLM call. */
-  private _currentContextTokenCount = 0;
-
-  /** The effective context window compaction keeps requests inside (may be artificially limited). */
-  private _contextWindow = 0;
-
-  /** Actual model context window for Layer 3 failsafe (never artificially limited). */
-  private _modelContextWindow = 0;
+  /**
+   * The loop's context account: window, last measurement, calibration
+   * (docs/cortex/context-accounting.md). Compaction decides on its figures
+   * and works in estimate units, converting window-derived budgets through
+   * its ratio.
+   */
+  readonly account = new ContextAccount();
 
   /**
    * Timestamp (ms) of the last LLM call. Used by L1 to decide whether the
-   * prompt cache has gone cold. Updated automatically in
-   * updateCurrentContextTokenCount() (which fires after every LLM response).
+   * prompt cache has gone cold. Updated by noteMeasured(), which fires
+   * after every parent LLM response.
    * Null means no LLM call has been recorded yet (treated as cold).
    */
   private _lastLlmCallTimestamp: number | null = null;
@@ -227,6 +227,7 @@ export class CompactionManager {
     this.historyStart = historyStart;
     this.microcompaction = new MicrocompactionEngine(config.microcompaction);
     this.observationalEngine = new ObservationalMemoryEngine(config.observational ?? {});
+    this.observationalEngine.setCalibration(() => this.account.ratio);
     this.memory = this.observationalEngine;
   }
 
@@ -240,7 +241,7 @@ export class CompactionManager {
    * a user-configured limit is applied.
    */
   setContextWindow(contextWindow: number): void {
-    this._contextWindow = contextWindow;
+    this.account.setWindow(contextWindow);
     this.observationalEngine.setContextWindow(contextWindow);
   }
 
@@ -252,7 +253,7 @@ export class CompactionManager {
    * actual utility model window is set via memory.setUtilityModelContextWindow().
    */
   setModelContextWindow(modelContextWindow: number): void {
-    this._modelContextWindow = modelContextWindow;
+    this.account.setModelWindow(modelContextWindow);
     this.observationalEngine.setUtilityModelContextWindow(modelContextWindow);
   }
 
@@ -303,9 +304,10 @@ export class CompactionManager {
   }
 
   /** Prefix preservation is a trimming policy, not a claim that the server cache is warm. */
+  /** @param tokens - the next request's size, in provider tokens */
   shouldTrimHistory(tokens: number): boolean {
     if (!this._automaticPrefixCache) return this.isCacheCold();
-    return this._contextWindow > 0 && tokens >= this._contextWindow * this.config.microcompaction.prefixTrimRatio;
+    return this.contextWindow > 0 && tokens >= this.contextWindow * this.config.microcompaction.prefixTrimRatio;
   }
 
   /** Effective explicit cache TTL. Zero also covers automatic caches with unknown lifetime. */
@@ -325,19 +327,23 @@ export class CompactionManager {
   // -----------------------------------------------------------------------
 
   /**
-   * Update the post-hoc current-context token count from LLM usage data.
+   * The provider measured the loop's last request (input + cache read +
+   * cache write). Fires after every parent LLM response.
    */
-  updateCurrentContextTokenCount(inputTokens: number): void {
-    const prev = this._currentContextTokenCount;
-    this._currentContextTokenCount = inputTokens;
-    // Track the LLM call timestamp so L1 can decide whether the prompt cache
-    // is still warm. updateCurrentContextTokenCount() is called after every
-    // parent LLM call, so this is the natural point to record it.
+  noteMeasured(inputTokens: number): void {
+    const prev = this.account.lastMeasured?.tokens ?? 0;
+    // The natural point to record the call for L1's cache-warmth check.
     this._lastLlmCallTimestamp = Date.now();
-    this.logger.debug('[Compaction] updateCurrentContextTokenCount', { prev, inputTokens });
-    // Log significant drops to help diagnose token count display issues
+    if (!this.account.noteMeasured(inputTokens)) {
+      this.logger.warn('[Compaction] ignoring a measured input that cannot be the whole request', {
+        inputTokens,
+        ratio: this.account.ratio,
+      });
+      return;
+    }
+    this.logger.debug('[Compaction] measured request', { prev, inputTokens, ratio: this.account.ratio });
     if (prev > 0 && inputTokens < prev * 0.5) {
-      this.logger.warn('[Compaction] currentContextTokenCount dropped >50%', {
+      this.logger.warn('[Compaction] measured context dropped >50%', {
         prev,
         inputTokens,
         drop: `${((1 - inputTokens / prev) * 100).toFixed(1)}%`,
@@ -346,61 +352,41 @@ export class CompactionManager {
   }
 
   /**
-   * Forget the post-hoc count after compaction rewrote the source history:
-   * it measured a context that no longer exists. Estimates fall back to the
-   * heuristic until the next parent turn measures again.
+   * Compaction rewrote the source history: the measurement describes a
+   * context that no longer exists. The calibration ratio stays.
    */
-  invalidateContextTokenCount(): void {
-    this.logger.debug('[Compaction] context token count invalidated by a history rewrite', {
-      prev: this._currentContextTokenCount,
+  invalidateMeasurement(): void {
+    this.logger.debug('[Compaction] measurement invalidated by a history rewrite', {
+      prev: this.account.lastMeasured?.tokens ?? 0,
     });
-    this._currentContextTokenCount = 0;
-  }
-
-  /**
-   * Get the post-hoc current-context token count from the most recent parent turn.
-   */
-  get currentContextTokenCount(): number {
-    return this._currentContextTokenCount;
+    this.account.invalidate();
   }
 
   /**
    * Get the context budget (the effective window).
    */
   get contextWindow(): number {
-    return this._contextWindow;
+    return this.account.window;
   }
 
   /**
    * Get the model's actual context window.
    */
   get modelContextWindow(): number {
-    return this._modelContextWindow;
+    return this.account.modelWindow;
   }
 
   /**
-   * Get the current context usage ratio.
+   * Estimate units: the request `context` would send, with the trims
+   * microcompaction already rendered for `history` replayed.
    */
-  get usageRatio(): number {
-    if (this._contextWindow <= 0) return 0;
-    return this._currentContextTokenCount / this._contextWindow;
+  requestEstimate(context: AgentContext, history: readonly AgentMessage[]): number {
+    return this.estimateContextTokens(context) - historyTokens(history) + historyTokens(this.microcompaction.replay(history));
   }
 
-  /**
-   * Estimate current context tokens from a transformed AgentContext snapshot.
-   *
-   * Returns the larger of:
-   * - the heuristic estimate of the provided context snapshot
-   * - the post-hoc token count from the most recent parent turn
-   *
-   * This mirrors the compaction decision logic so consumers can reason about
-   * context pressure using the same semantics Cortex uses internally.
-   */
-  estimateCurrentContextTokens(context: AgentContext): number {
-    const estimated = this.estimateContextTokens(context);
-    return this._currentContextTokenCount > 0
-      ? Math.max(this._currentContextTokenCount, estimated)
-      : estimated;
+  /** `history` with microcompaction's rendered trims replayed: what a warm call would send. */
+  replayTrims(history: readonly AgentMessage[]): AgentMessage[] {
+    return this.microcompaction.replay(history);
   }
 
   // -----------------------------------------------------------------------
@@ -420,7 +406,7 @@ export class CompactionManager {
   ): Promise<CompactNowResult> {
     const result = await this.observationalEngine.compactNow(getSource, setSource, options);
     // The measured context no longer exists.
-    if (result.status === 'compacted') this.invalidateContextTokenCount();
+    if (result.status === 'compacted') this.invalidateMeasurement();
     return result;
   }
 
@@ -436,7 +422,7 @@ export class CompactionManager {
   ): Promise<ObserveNowResult> {
     const result = await this.observationalEngine.observeNow(getSource, options);
     // The slot grew: the measured context no longer exists.
-    if (result.status === 'observed') this.invalidateContextTokenCount();
+    if (result.status === 'observed') this.invalidateMeasurement();
     return result;
   }
 
@@ -529,7 +515,7 @@ export class CompactionManager {
     setSourceHistory: (history: AgentMessage[]) => boolean | void,
     options?: TransformPassOptions,
   ): Promise<AgentContext> {
-    if (this._contextWindow <= 0) {
+    if (this.contextWindow <= 0) {
       // contextWindow not set, skip compaction
       return context;
     }
@@ -546,16 +532,17 @@ export class CompactionManager {
       return context;
     }
 
-    // Use the current transformed context estimate as a first-class input.
-    // Post-hoc token tracking from the previous turn is useful, but it can be
-    // stale when transformContext injects large ephemeral content on this turn.
-    const currentTokens = this.estimateCurrentContextTokens(context);
+    // The request this call will send (this context with the trims already
+    // rendered), sized by the account: the figure consumers see.
+    const window = this.contextWindow;
+    const requestTokens = this.account.tokensFor(this.requestEstimate(context, history));
 
     this.logger.debug('[Compaction] transformContext', {
       historyLen: history.length,
-      currentContextTokens: this._currentContextTokenCount,
-      currentTokens,
-      ctxWindow: this._contextWindow,
+      measured: this.account.lastMeasured?.tokens ?? null,
+      requestTokens: Math.round(requestTokens),
+      ratio: this.account.ratio,
+      ctxWindow: window,
     });
 
     // Observational memory: the observer and reflector compress history. A
@@ -563,10 +550,10 @@ export class CompactionManager {
     // that no longer exists.
     const writeSource = (rewritten: AgentMessage[]): boolean | void => {
       const landed = setSourceHistory(rewritten);
-      if (landed !== false) this.invalidateContextTokenCount();
+      if (landed !== false) this.invalidateMeasurement();
       return landed;
     };
-    const utilization = currentTokens / this._contextWindow;
+    const utilization = requestTokens / window;
     const rewritten = await this.observationalEngine.applyInTransformContext(
       utilization, getSourceHistory, writeSource,
       {
@@ -589,13 +576,18 @@ export class CompactionManager {
     // Layer 1 on the surviving history. Cache-aware gating trims only when
     // the prompt cache has gone cold, preserving cache hits during active
     // use. Re-estimate from the updated context so the observation slot's
-    // new size is reflected, and so L3 below measures the context this call
-    // will actually send.
-    const postObsTotal = this.estimateCurrentContextTokens(context);
-    const slotTokens = Math.max(0, postObsTotal - this.estimateHistoryTokens(history));
-    const cacheCold = this.shouldTrimHistory(postObsTotal);
+    // new size is reflected. Microcompaction sizes messages in estimate
+    // units, so the window and the request size reach it in those units:
+    // its utilization comes out as the account's, its hot zone as a share
+    // of the window in provider tokens.
+    const postObsTokens = this.account.tokensFor(this.requestEstimate(context, history));
+    const slotTokens = Math.max(0, this.estimateContextTokens(context) - this.estimateHistoryTokens(history));
+    const cacheCold = this.shouldTrimHistory(postObsTokens);
     const trimmedHistory = await this.microcompaction.apply(
-      history, this._contextWindow, postObsTotal, { cacheCold, ...(isStale ? { isStale } : {}) },
+      history,
+      this.account.spanToEstimate(window),
+      this.account.spanToEstimate(postObsTokens),
+      { cacheCold, ...(isStale ? { isStale } : {}) },
     );
     if (trimmedHistory !== history) {
       const trimmed: CompactionPassReport['trimmed'] = [];
@@ -614,8 +606,9 @@ export class CompactionManager {
     // keeps every message and the observer still reads them, so a context
     // that will not fit loses nothing; it is shown less for this request,
     // with a note saying so.
+    // The ceiling is a total: the request estimate that comes to it.
     this.lastOverheadTokens = slotTokens;
-    const ceiling = this._contextWindow * this.config.failsafe.threshold;
+    const ceiling = this.account.estimateFor(window * this.config.failsafe.threshold);
     if (slotTokens + this.estimateHistoryTokens(history) >= ceiling) {
       const truncated = this.observationalEngine.truncateView(
         history, injections, Math.max(0, ceiling - slotTokens),
@@ -669,12 +662,16 @@ export class CompactionManager {
     const history = getHistory();
     if (history.length === 0) return;
 
-    const capacity = this._modelContextWindow > 0 ? this._modelContextWindow : this._contextWindow;
+    // Estimate units throughout; the target is a total, so it converts
+    // through the account like any request size.
+    const capacity = this.modelContextWindow > 0 ? this.modelContextWindow : this.contextWindow;
+    const target = this.account.estimateFor(capacity * OVERFLOW_TARGET_RATIO);
     const historyTokens = this.estimateHistoryTokens(history);
-    const overhead = Math.max(this._currentContextTokenCount - historyTokens, this.lastOverheadTokens);
+    const measured = this.account.lastMeasured;
+    const overhead = Math.max(measured ? this.account.estimateFor(measured.tokens) - historyTokens : 0, this.lastOverheadTokens);
     const rewritten = this.observationalEngine.dropForOverflow(
       history,
-      Math.max(0, capacity * OVERFLOW_TARGET_RATIO - overhead),
+      Math.max(0, target - overhead),
       overhead + historyTokens,
     );
     if (rewritten) {
@@ -687,7 +684,7 @@ export class CompactionManager {
         }
       }
       this.microcompaction.resetCache();
-      this.invalidateContextTokenCount();
+      this.invalidateMeasurement();
     }
   }
 
@@ -701,7 +698,7 @@ export class CompactionManager {
   destroy(): void {
     this.microcompaction.resetCache();
     this.observationalEngine.abort();
-    this._currentContextTokenCount = 0;
+    this.account.invalidate();
   }
 
   // -----------------------------------------------------------------------

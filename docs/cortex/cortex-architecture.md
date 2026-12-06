@@ -402,10 +402,7 @@ See **`error-recovery.md`** for the full design: classification patterns per cat
 
 Pi-agent-core has no pre-request token counting. Pi-ai reports `Usage` (`input`, `output`, `cacheRead`, `cacheWrite`, `totalTokens`, and per-category costs) on every response. `model.contextWindow` provides the limit.
 
-Cortex tracks tokens through two complementary mechanisms:
-
-- **Post-hoc tracking**: Running `currentContextTokenCount` from per-turn `AssistantMessage.usage`. Updated after every LLM call.
-- **Heuristic estimation**: A built-in `estimateCurrentContextTokens()` API uses `estimateTokens(text)` internally to estimate context size before the first LLM call and between calls. This is critical for compaction and consumer UIs: if the heuristic estimate of the current message array is approaching `model.contextWindow`, Cortex can trigger compaction proactively and consumers can show current context pressure without waiting for the next post-hoc usage report.
+Each loop has one context account (`ContextAccount`, owned by its compaction manager) that answers "how full is the context window?" for everyone: compaction's thresholds, the inspector, sub-agent results, and consumers. Usage means the size of the next request. The account learns a calibration ratio (provider tokens per estimated token) from each measured request and sizes the next one as the last measurement plus what changed since, at that ratio. Consumers read `loop.contextUsage` (or `agent.contextUsage` on the facade) and subscribe with `onContextUsage`. Design: [context-accounting.md](./context-accounting.md).
 
 The heuristic is a duplicate of the same utility in `@animus-labs/shared` (4 lines), kept inline to avoid a dependency.
 

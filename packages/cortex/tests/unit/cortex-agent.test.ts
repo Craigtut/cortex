@@ -266,7 +266,7 @@ function trackFakeSubAgent(
     taskId,
     agent: {
       loopPath: `main/${taskId}`,
-      currentContextTokenCount: 0,
+      contextUsage: { tokens: 0 },
       isLoopActive: false,
       isPrompting: false,
       deliver: () => ({ outcome: 'queued' as const }),
@@ -1016,9 +1016,8 @@ const POST_DESTROY_PROBES: Record<ForwardedLoopMember, PostDestroyProbe> = {
   contextWindowLimit: { call: (t) => t.contextWindowLimit },
   effectiveContextWindow: { call: (t) => t.effectiveContextWindow },
   modelContextWindow: { call: (t) => t.modelContextWindow },
-  currentContextTokenCount: { call: (t) => t.currentContextTokenCount },
-  updateCurrentContextTokenCount: { call: (t) => t.updateCurrentContextTokenCount(0) },
-  estimateCurrentContextTokens: { call: (t) => t.estimateCurrentContextTokens() },
+  contextUsage: { call: (t) => t.contextUsage },
+  onContextUsage: { call: (t) => t.onContextUsage(() => {}) },
   capToolResult: { call: (t) => t.capToolResult('probe') },
   // Direct completions and usage.
   directComplete: { skip: 'issues a real model completion' },

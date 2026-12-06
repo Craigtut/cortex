@@ -50,7 +50,7 @@ function seedHistory(pi: ScriptedPiAgent, chars = 30_000): void {
 interface DigestibleLoop {
   getCompactionManager: () => {
     memory: { setCompleteFn: (fn: CompleteFn) => void };
-    updateCurrentContextTokenCount: (count: number) => void;
+    noteMeasured: (count: number) => void;
   };
   digestIdle: (options?: { observerTimeoutMs?: number }) => Promise<unknown>;
 }
@@ -64,7 +64,7 @@ async function observeOn(loop: unknown, pi: ScriptedPiAgent): Promise<void> {
   // Two exchanges: the older one can leave; the latest stays verbatim.
   seedHistory(pi);
   seedHistory(pi);
-  digestible.getCompactionManager().updateCurrentContextTokenCount(19_500);
+  digestible.getCompactionManager().noteMeasured(19_500);
   await digestible.digestIdle({ observerTimeoutMs: 5_000 });
 }
 

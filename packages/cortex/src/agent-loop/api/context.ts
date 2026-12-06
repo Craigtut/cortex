@@ -5,6 +5,7 @@
  * the member docs here are AgentLoop's documentation.
  */
 
+import type { ContextUsage } from '../../context-account.js';
 import type { CompactionManager } from '../../compaction/index.js';
 import type {
   CompactNowOptions,
@@ -75,32 +76,15 @@ export interface LoopContextApi {
   restoreConversationHistory(messages: AgentMessage[]): void;
 
   /**
-   * Update the post-hoc current-context token count from LLM usage data.
-   * Called by the consumer after each LLM call with the input_tokens
-   * from AssistantMessage.usage.
+   * How full the context is: the size of the next request this loop will
+   * send, by part, against its window, calibrated to what the provider
+   * measures (docs/cortex/context-accounting.md). The one figure Cortex's
+   * own compaction decides on.
    */
-  updateCurrentContextTokenCount(inputTokens: number): void;
+  readonly contextUsage: ContextUsage;
 
-  /**
-   * Get the post-hoc current-context token count from the most recent parent turn.
-   */
-  readonly currentContextTokenCount: number;
-
-  /**
-   * Estimate the current context tokens Cortex would send on the next parent LLM call.
-   *
-   * This is a heuristic estimate of the transformed context snapshot built from:
-   * - the current system prompt
-   * - slots and conversation history
-   * - ephemeral context
-   * - background task state
-   * - loaded skills
-   *
-   * The estimate is compared against the most recent post-hoc parent turn usage
-   * and the larger value is returned. This matches the compaction manager's
-   * internal decision logic.
-   */
-  estimateCurrentContextTokens(): number;
+  /** Fires when the context account changes: a request was built or measured, history was rewritten, or the window changed. */
+  onContextUsage(handler: (usage: ContextUsage, origin: LoopOriginContext) => void): void;
 
   /**
    * Cap a tool result at insertion time. If the result exceeds

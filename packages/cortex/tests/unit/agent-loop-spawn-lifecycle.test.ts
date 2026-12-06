@@ -132,7 +132,7 @@ describe('AgentLoop spawn-path lifecycle', () => {
         getConversationHistory: () => [{ role: 'assistant', content: 'done' }],
         getBudgetGuard: () => ({ getTurnCount: () => 1, getTotalCost: () => 0 }),
         getEventBridge: () => new EventBridge(false),
-        currentContextTokenCount: 0,
+        contextUsage: { tokens: 0 },
       };
       const internal = agent as unknown as SpawnInternals;
       internal.createChildAgent = vi.fn().mockResolvedValue(child);
@@ -163,7 +163,7 @@ describe('AgentLoop spawn-path lifecycle', () => {
         getConversationHistory: () => [],
         getBudgetGuard: () => ({ getTurnCount: () => 0, getTotalCost: () => 0 }),
         getEventBridge: () => new EventBridge(false),
-        currentContextTokenCount: 0,
+        contextUsage: { tokens: 0 },
       };
     }
 
@@ -390,7 +390,7 @@ describe('AgentLoop spawn-path lifecycle', () => {
         prompt: vi.fn().mockReturnValue(promptGate),
         getConversationHistory: () => [{ role: 'assistant', content: 'done' }],
         getBudgetGuard: () => ({ getTurnCount: () => 1, getTotalCost: () => 0.01 }),
-        currentContextTokenCount: 0,
+        contextUsage: { tokens: 0 },
       };
       return { child, emit: (event: PiEvent) => emitPi(event), releasePrompt };
     }
@@ -570,7 +570,7 @@ describe('AgentLoop spawn-path lifecycle', () => {
         getConversationHistory: () => [{ role: 'assistant', content: 'done' }],
         getBudgetGuard: () => ({ getTurnCount: () => 1, getTotalCost: () => 0 }),
         getEventBridge: () => new EventBridge(false),
-        currentContextTokenCount: 0,
+        contextUsage: { tokens: 0 },
       };
       (agent as unknown as SpawnInternals).createChildAgent = vi.fn().mockResolvedValue(child);
 

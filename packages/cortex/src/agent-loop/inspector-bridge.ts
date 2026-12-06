@@ -12,6 +12,7 @@
  */
 
 import type { CompactionManager } from '../compaction/index.js';
+import type { ContextUsage } from '../context-account.js';
 import type { EventBridge, CortexEvent } from '../event-bridge.js';
 import { payloadOf } from '../event-payloads.js';
 import { estimateTokens } from '../token-estimator.js';
@@ -31,6 +32,8 @@ export interface InspectorBridgePorts {
   errorHandlers: HandlerList<[ClassifiedError, LoopOriginContext]>;
   compaction(): CompactionManager;
   contextWindow(): number;
+  /** The loop's context usage now (the pipeline's figure, through the account). */
+  contextUsage(): ContextUsage;
   subAgents: {
     spawnedHandlers: HandlerList<[taskId: string, instructions: string, background: boolean]>;
     completedHandlers: HandlerList<[taskId: string, result: string, status: string, usage: unknown]>;
@@ -300,8 +303,7 @@ export function wireInspectorBridge(ports: InspectorBridgePorts): () => void {
   function memoryState(blob: BlobFn): RecordDataMap['memory.state'] {
     const engine = memory();
     const state = engine.getState();
-    const window = ports.contextWindow();
-    const used = ports.compaction().currentContextTokenCount;
+    const usage = ports.contextUsage();
     return {
       observations: blob({ text: state.observations }),
       observationTokens: state.observationTokenCount,
@@ -314,7 +316,7 @@ export function wireInspectorBridge(ports: InspectorBridgePorts): () => void {
       ...(state.bufferWatermark !== undefined ? { bufferWatermark: state.bufferWatermark } : {}),
       ...(state.observedPrefix !== undefined ? { observedPrefix: state.observedPrefix } : {}),
       thresholds: engine.getThresholds(),
-      ...(window > 0 && used > 0 ? { utilization: used / window } : {}),
+      ...(usage.window > 0 && usage.tokens > 0 ? { utilization: usage.utilization } : {}),
     };
   }
 
@@ -322,11 +324,17 @@ export function wireInspectorBridge(ports: InspectorBridgePorts): () => void {
     emit('memory.state', memoryState);
   }
 
+  disposers.push(ports.compaction().account.onChange(() => {
+    if (!inspectorProbe.active) return;
+    emit('context.usage', ports.contextUsage());
+  }));
+
   inspection.setSnapshotProvider(loopSnapshotProvider({
     ...ports.snapshot,
     loopPath: () => inspection.peekScope().loopPath,
     compaction: ports.compaction,
     contextWindow: ports.contextWindow,
+    contextUsage: ports.contextUsage,
     subAgents: () => ports.subAgents.snapshots(),
     recentSubAgents,
     memoryState,

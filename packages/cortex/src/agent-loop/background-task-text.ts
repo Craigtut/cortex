@@ -60,7 +60,7 @@ export function buildBackgroundTaskState(input: {
 
     const durationSec = Math.round((now - entry.spawnedAt) / 1000);
     const childAgent = entry.agent;
-    const tokens = (childAgent.currentContextTokenCount / 1000).toFixed(1);
+    const tokens = (childAgent.contextUsage.tokens / 1000).toFixed(1);
     const budget = childAgent.getBudgetGuard();
     const turnsUsed = budget.getTurnCount();
     const turnsMax = budget.getMaxTurns();

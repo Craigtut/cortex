@@ -30,6 +30,8 @@ export interface BackgroundObservationPorts {
   /** Most tokens of history one observer call takes. */
   inputCap(): number;
   config(): { activationThreshold: number; bufferMinTokens: number; bufferTargetCycles: number; bufferTokenCap: number };
+  /** Provider tokens in estimate units, the units unobserved history is counted in. */
+  toEstimate(tokens: number): number;
   utilityModelContextWindow(): number;
   logger(): { warn: (msg: string) => void } | null;
 }
@@ -75,8 +77,10 @@ export class BackgroundObservation {
   private bufferInterval(totalTokens: number, contextWindow: number): number {
     const config = this.ports.config();
 
+    // Measured tokens against the window: both provider tokens. The distance
+    // left is paced against estimated unobserved history, so it converts.
     const currentUtilization = totalTokens / contextWindow;
-    const tokensUntilActivation = (config.activationThreshold - currentUtilization) * contextWindow;
+    const tokensUntilActivation = this.ports.toEstimate((config.activationThreshold - currentUtilization) * contextWindow);
 
     // Past the threshold, keep buffering at the floor interval: activation
     // can only swap in what is observed, and a non-blocking or degraded

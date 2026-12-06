@@ -185,7 +185,7 @@ describe('digestIdle (observational)', () => {
     seedHistory(piAgent);
     seedHistory(piAgent);
     // Over the activation threshold (default 0.9 of the 20k budget).
-    loop.getCompactionManager().updateCurrentContextTokenCount(19_500);
+    loop.getCompactionManager().noteMeasured(19_500);
     const lengthBefore = piAgent.state.messages.length;
 
     const result = await loop.digestIdle();
@@ -204,7 +204,7 @@ describe('digestIdle (observational)', () => {
     // Two exchanges: the older one can leave; the latest stays verbatim.
     seedHistory(piAgent);
     seedHistory(piAgent);
-    loop.getCompactionManager().updateCurrentContextTokenCount(19_500);
+    loop.getCompactionManager().noteMeasured(19_500);
 
     const result = await loop.digestIdle();
 
@@ -248,7 +248,7 @@ describe('digestIdle observer wait bound', () => {
     const complete = vi.fn(() => new Promise<string>(() => {}));
     loop.getCompactionManager().memory.setCompleteFn(complete as unknown as CompleteFn);
     seedJustPastTheTail(piAgent);
-    loop.getCompactionManager().updateCurrentContextTokenCount(19_500);
+    loop.getCompactionManager().noteMeasured(19_500);
 
     const result = await loop.digestIdle({ observerTimeoutMs: 50 });
 
@@ -297,7 +297,7 @@ describe('digestIdle preemption', () => {
     expect((await digestion).preempted).toBe(true);
 
     // A run's activation swaps m0 and m1 out: the ledger rebases.
-    loop.updateCurrentContextTokenCount(19_500);
+    loop.getCompactionManager().noteMeasured(19_500);
     await loop.getTransformContextHook()({
       systemPrompt: '', model: null, messages: piAgent.state.messages, tools: [], thinkingLevel: 'medium',
     } as never);
@@ -386,7 +386,7 @@ describe('digestIdle preemption', () => {
     const complete = vi.fn(() => new Promise<string>(() => {}));
     loop.getCompactionManager().memory.setCompleteFn(complete as unknown as CompleteFn);
     seedJustPastTheTail(piAgent);
-    loop.getCompactionManager().updateCurrentContextTokenCount(19_500);
+    loop.getCompactionManager().noteMeasured(19_500);
 
     const preempt = new AbortController();
     const digestion = loop.digestIdle({ signal: preempt.signal });
@@ -432,7 +432,7 @@ describe('digestIdle abandoned pass invalidation', () => {
     loop.getCompactionManager().memory.setCompleteFn(complete as unknown as CompleteFn);
     seedHistory(piAgent);
     // Over the activation threshold so the pass reaches the sync observer.
-    loop.getCompactionManager().updateCurrentContextTokenCount(19_500);
+    loop.getCompactionManager().noteMeasured(19_500);
 
     // Both the buffering catch-up and the threshold pass's sync observer
     // hang past the deadline; the digestion times out and abandons them.
@@ -462,7 +462,7 @@ describe('digestIdle abandoned pass invalidation', () => {
     );
     loop.getCompactionManager().memory.setCompleteFn(complete as unknown as CompleteFn);
     seedJustPastTheTail(piAgent);
-    loop.getCompactionManager().updateCurrentContextTokenCount(19_500);
+    loop.getCompactionManager().noteMeasured(19_500);
 
     const result = await loop.digestIdle({ observerTimeoutMs: 30 });
     expect(result.historyCompacted).toBe(false);
@@ -495,7 +495,7 @@ describe('digestIdle abandoned pass invalidation', () => {
     });
     loop.getCompactionManager().memory.setCompleteFn(complete as unknown as CompleteFn);
     seedJustPastTheTail(piAgent);
-    loop.getCompactionManager().updateCurrentContextTokenCount(19_500);
+    loop.getCompactionManager().noteMeasured(19_500);
 
     // Pass 1: the threshold pass's observer hangs, the pass times out and
     // is abandoned while still awaiting its hung call.
@@ -630,7 +630,7 @@ describe('digestIdle abandoned pass event suppression', () => {
     const observed = vi.fn();
     loop.onObservation(observed);
     seedHistory(piAgent);
-    loop.getCompactionManager().updateCurrentContextTokenCount(19_500);
+    loop.getCompactionManager().noteMeasured(19_500);
 
     const result = await loop.digestIdle({ observerTimeoutMs: 30 });
     expect(result.historyCompacted).toBe(false);
@@ -652,7 +652,7 @@ describe('digestIdle abandoned pass event suppression', () => {
     // Two exchanges: the older one can leave; the latest stays verbatim.
     seedHistory(piAgent);
     seedHistory(piAgent);
-    loop.getCompactionManager().updateCurrentContextTokenCount(19_500);
+    loop.getCompactionManager().noteMeasured(19_500);
 
     const result = await loop.digestIdle({ observerTimeoutMs: 5_000 });
     expect(result.historyCompacted).toBe(true);

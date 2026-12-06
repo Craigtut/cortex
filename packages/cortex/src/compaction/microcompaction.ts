@@ -616,6 +616,22 @@ export class MicrocompactionEngine {
    * @param options.cacheCold - Whether the prompt cache has expired (or is unused)
    * @returns Potentially trimmed conversation history
    */
+  /**
+   * `history` with the trims already rendered for its messages, and nothing
+   * new: what a warm-cache call would send. Pure; the context account uses it
+   * to size the next request between calls.
+   */
+  replay(history: readonly AgentMessage[]): AgentMessage[] {
+    let result: AgentMessage[] | null = null;
+    for (const [index, source] of history.entries()) {
+      const trim = this.rendered.get(source);
+      if (!trim) continue;
+      result ??= [...history];
+      result[index] = trim.view;
+    }
+    return result ?? [...history];
+  }
+
   /** The actions the last {@link apply} applied, keyed by history index. */
   get lastAppliedActions(): ReadonlyMap<number, TrimAction> {
     return this.lastApplied;

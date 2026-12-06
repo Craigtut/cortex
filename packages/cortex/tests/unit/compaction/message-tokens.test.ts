@@ -75,7 +75,7 @@ describe('one token basis for history', () => {
     const manager = new CompactionManager(buildCompactionConfig(), 1);
     manager.setContextWindow(100_000);
     manager.setModelContextWindow(100_000);
-    manager.updateCurrentContextTokenCount(150_000);
+    manager.noteMeasured(150_000);
     const history = Array.from({ length: 20 }, (_, i) =>
       ({ role: i % 2 ? 'assistant' : 'user', content: String(i % 10).repeat(charsForTokens(7_500)), timestamp: i + 1 }) as AgentMessage);
     manager.memory.restoreState({
@@ -174,7 +174,7 @@ describe('what a message costs in context', () => {
     const messages = [head, { role: 'user', content: 'hello', timestamp: 1 } as AgentMessage];
     const context = { systemPrompt: sections.Instructions, model: null, messages, tools: [], thinkingLevel: 'medium' } as unknown as AgentContext;
 
-    expect(manager.estimateCurrentContextTokens(context)).toBe(historyTokens(messages));
+    expect(manager.requestEstimate(context, messages.slice(1))).toBe(historyTokens(messages));
     expect(historyTokens(messages)).toBeGreaterThan(estimateTokens(JSON.stringify(MCP_TOOLS)));
   });
 });

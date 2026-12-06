@@ -50,7 +50,32 @@ interface RawSegment {
   end: number;
 }
 
-export function buildManifest(input: ManifestInput): ManifestDraft {
+/** What {@link composeSegments} needs: a request and where its parts begin. */
+export interface CompositionInput {
+  messages: readonly AgentMessage[];
+  historyStart: number;
+  slotNames: readonly string[];
+  injections: InjectionLayout | null;
+  /** Where the current tick begins (history ends here when nothing is injected). */
+  boundary: number;
+}
+
+/** A request's parts, with provider-request ranges and estimated tokens. */
+export interface Composition {
+  segments: ManifestSegment[];
+  /** Cortex index to provider-request index, for every position up to and including the end. */
+  llmIndexBefore: readonly number[];
+  /** Messages the provider request carries. */
+  messageCount: number;
+}
+
+/**
+ * Split a request into its parts (system head, slots, observations, history,
+ * injections, the current tick) and estimate each. The one place a request's
+ * size is computed by part: the context account sizes sent and next requests
+ * with it, and the manifest records it.
+ */
+export function composeSegments(input: CompositionInput): Composition {
   const { messages, historyStart } = input;
   const raw: RawSegment[] = [];
   const end = messages.length;
@@ -65,7 +90,7 @@ export function buildManifest(input: ManifestInput): ManifestDraft {
 
   const injectionStart = findInjectionStart(messages, input.injections);
   const injectionCount = injectionStart === -1 ? 0 : input.injections!.messages.length;
-  const historyEnd = injectionStart === -1 ? input.breakpoints.boundary : injectionStart;
+  const historyEnd = injectionStart === -1 ? input.boundary : injectionStart;
   const boundedHistoryEnd = Math.min(Math.max(historyEnd, historyStart), end);
   if (boundedHistoryEnd > historyStart) raw.push({ kind: 'history', start: historyStart, end: boundedHistoryEnd });
 
@@ -107,7 +132,24 @@ export function buildManifest(input: ManifestInput): ManifestDraft {
       estTokens: tokens,
     });
   }
+  return { segments, llmIndexBefore, messageCount: kept };
+}
 
+/** Total estimated tokens of a composition. */
+export function compositionTokens(composition: Composition): number {
+  return composition.segments.reduce((sum, s) => sum + s.estTokens, 0);
+}
+
+export function buildManifest(input: ManifestInput, composition?: Composition): ManifestDraft {
+  const { messages } = input;
+  const end = messages.length;
+  const { segments, llmIndexBefore, messageCount } = composition ?? composeSegments({
+    messages,
+    historyStart: input.historyStart,
+    slotNames: input.slotNames,
+    injections: input.injections,
+    boundary: input.breakpoints.boundary,
+  });
   const at = (index: number): number => llmIndexBefore[Math.min(Math.max(index, 0), end)]!;
   return {
     segments,
@@ -117,7 +159,7 @@ export function buildManifest(input: ManifestInput): ManifestDraft {
       ...(input.breakpoints.api ? { api: input.breakpoints.api } : {}),
     },
     removed: removedFrom(messages, input.compaction, llmIndexBefore),
-    messageCount: kept,
+    messageCount,
     preTransformCount: input.preTransformCount,
   };
 }

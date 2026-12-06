@@ -31,7 +31,8 @@ import { charsForTokens, estimateTokens } from '../token-estimator.js';
 import type { CortexLogger } from '../types.js';
 import { ABORTED, raceAbort, raceTimeout } from './run-control.js';
 import { inspectorProbe } from '../inspector/probe.js';
-import { buildManifest, type InjectionLayout, type ManifestDraft } from './manifest.js';
+import { buildManifest, composeSegments, compositionTokens, type InjectionLayout, type ManifestDraft } from './manifest.js';
+import type { ContextUsage } from '../context-account.js';
 import type { LoopGate } from './run-control.js';
 
 /** Options for {@link AgentLoop.digestIdle}. */
@@ -312,6 +313,16 @@ export class ContextPipeline {
       boundary: stableBoundary,
     });
 
+    // The context account learns the size of every request it will see measured.
+    const composition = composeSegments({
+      messages: result.messages,
+      historyStart,
+      slotNames: this.ports.slots.slots,
+      injections: view.layout,
+      boundary: stableBoundary,
+    });
+    this.ports.compaction().account.noteSent(compositionTokens(composition));
+
     if (inspectorProbe.active) {
       const indices = this.breakpointIndices;
       this.pendingManifest = buildManifest({
@@ -326,7 +337,7 @@ export class ContextPipeline {
         },
         preTransformCount,
         compaction: this.ports.compaction().takePassReport(),
-      });
+      }, composition);
     }
 
     return result;
@@ -405,16 +416,28 @@ export class ContextPipeline {
     };
   }
 
-  /** Heuristic token size of the context the next LLM call would send. */
-  estimateTokens(): number {
+  /**
+   * How full the context is: the next request this loop would send (the
+   * live transcript, the view injections, microcompaction's rendered trims
+   * replayed), sized by part and calibrated by the context account.
+   */
+  contextUsage(): ContextUsage {
     const boundary = this.ports.isPrompting()
       ? this.ports.boundary()
       : this.ports.agentState().messages.length;
-    const { context } = this.injectedSnapshot(
-      this.snapshot(),
-      boundary,
-    );
-    return this.ports.compaction().estimateCurrentContextTokens(context);
+    const view = this.injectedSnapshot(this.snapshot(), boundary);
+    const historyStart = this.ports.slots.historyStart;
+    const messages = [...view.context.messages];
+    const history = messages.slice(historyStart);
+    messages.splice(historyStart, history.length, ...this.ports.compaction().replayTrims(history));
+    const composition = composeSegments({
+      messages,
+      historyStart,
+      slotNames: this.ports.slots.slots,
+      injections: view.layout,
+      boundary: Math.min(boundary + view.layout.messages.length, messages.length),
+    });
+    return this.ports.compaction().account.usage({ parts: composition.segments });
   }
 
   /** {@link CompactionManager.compactNow} under the loop gate. */
@@ -426,7 +449,7 @@ export class ContextPipeline {
       const result = await this.ports.compaction().compactNow(
         () => this.ports.agentState().messages.slice(historyStart),
         (history) => this.writeSource(history),
-        { ...options, tokensBefore: this.estimateTokens() },
+        { ...options, tokensBefore: this.contextUsage().tokens },
       );
       this.writeObservationSlot();
       return result;
@@ -441,7 +464,7 @@ export class ContextPipeline {
       const historyStart = this.ports.slots.historyStart;
       const result = await this.ports.compaction().observeNow(
         () => this.ports.agentState().messages.slice(historyStart),
-        { ...options, tokensBefore: this.estimateTokens() },
+        { ...options, tokensBefore: this.contextUsage().tokens },
       );
       this.writeObservationSlot();
       return result;

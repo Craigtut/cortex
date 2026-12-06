@@ -87,7 +87,7 @@ export function wireLoopEvents(bridge: EventBridge, deps: LoopEventDeps): () => 
       logger.info('loop_end', {
         turns: budget.turns,
         totalCost: budget.totalCost,
-        currentContextTokens: deps.compaction().currentContextTokenCount,
+        contextTokens: deps.compaction().account.lastMeasured?.tokens ?? null,
       });
       deps.onLoopEnd();
       deps.loopComplete.emit(deps.origin);
@@ -121,7 +121,7 @@ export function wireLoopEvents(bridge: EventBridge, deps: LoopEventDeps): () => 
           : turnInputTokens(event.data);
         const compaction = deps.compaction();
         if (inputTokens > 0) {
-          compaction.updateCurrentContextTokenCount(inputTokens);
+          compaction.noteMeasured(inputTokens);
         }
         if (usage || inputTokens > 0) {
           compaction.memory.onTurnEnd(

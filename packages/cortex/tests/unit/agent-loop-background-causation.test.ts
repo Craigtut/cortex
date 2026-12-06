@@ -83,7 +83,7 @@ describe('background completions carry the spawning run causation', () => {
       getConversationHistory: () => [{ role: 'assistant', content: 'found it' }],
       getBudgetGuard: () => ({ getTurnCount: () => 1, getTotalCost: () => 0 }),
       getEventBridge: () => new EventBridge(false),
-      currentContextTokenCount: 0,
+      contextUsage: { tokens: 0 },
     });
 
     const { turn } = t.loop.deliver('start the task', { causeTag: 'directive-7' });
@@ -122,7 +122,7 @@ describe('background completions carry the spawning run causation', () => {
       getConversationHistory: () => [{ role: 'assistant', content: 'consumer work' }],
       getBudgetGuard: () => ({ getTurnCount: () => 1, getTotalCost: () => 0 }),
       getEventBridge: () => new EventBridge(false),
-      currentContextTokenCount: 0,
+      contextUsage: { tokens: 0 },
     });
     // A consumer-API spawn: the precondition is that a drain run happens at
     // all, so the empty tag set below is a real observation.

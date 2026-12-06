@@ -1242,13 +1242,14 @@ You have 12 emotions.`;
       expect(handler2).toHaveBeenCalled();
     });
 
-    it('auto-wires current-context token tracking from turn_end usage data', () => {
+    it('auto-wires the context measurement from turn_end usage data', () => {
       const agent = createTestAgentLoop(piAgent, {
         ...config,
         model: makeModel({ provider: 'anthropic', name: 'claude-sonnet-4-20250514', contextWindow: 200_000 } as PiModel),
       });
+      const account = agent.getCompactionManager().account;
 
-      expect(agent.currentContextTokenCount).toBe(0);
+      expect(account.lastMeasured).toBeNull();
 
       // Emit a turn_end event with usage data (pattern: event.usage.input)
       piAgent.emitEvent({
@@ -1257,10 +1258,10 @@ You have 12 emotions.`;
         usage: { input: 85_000 },
       });
 
-      expect(agent.currentContextTokenCount).toBe(85_000);
+      expect(account.lastMeasured?.tokens).toBe(85_000);
     });
 
-    it('auto-wires current-context token tracking from message.usage.input pattern', () => {
+    it('auto-wires the context measurement from message.usage.input pattern', () => {
       const agent = createTestAgentLoop(piAgent, {
         ...config,
         model: makeModel({ provider: 'anthropic', name: 'claude-sonnet-4-20250514', contextWindow: 200_000 } as PiModel),
@@ -1274,29 +1275,25 @@ You have 12 emotions.`;
         },
       });
 
-      expect(agent.currentContextTokenCount).toBe(42_000);
+      expect(agent.getCompactionManager().account.lastMeasured?.tokens).toBe(42_000);
     });
 
-    it('does not update token count when turn_end has no usage data', () => {
+    it('keeps the measurement when turn_end has no usage data', () => {
       const agent = createTestAgentLoop(piAgent, {
         ...config,
         model: makeModel({ provider: 'anthropic', name: 'claude-sonnet-4-20250514', contextWindow: 200_000 } as PiModel),
       });
+      agent.getCompactionManager().noteMeasured(50_000);
 
-      // Manually set a known value
-      agent.updateCurrentContextTokenCount(50_000);
-
-      // Emit a turn_end with no usage data
       piAgent.emitEvent({
         type: 'turn_end',
         text: 'response without usage',
       });
 
-      // Should remain unchanged since no usage data was available
-      expect(agent.currentContextTokenCount).toBe(50_000);
+      expect(agent.getCompactionManager().account.lastMeasured?.tokens).toBe(50_000);
     });
 
-    it('estimates current context tokens from the live agent snapshot', () => {
+    it('sizes the next request from the live snapshot, by part, against its window', () => {
       const agent = createTestAgentLoop(piAgent, {
         ...config,
         slots: ['project-context'],
@@ -1305,16 +1302,35 @@ You have 12 emotions.`;
       agent.getContextManager().setSlot('project-context', 'Project context goes here');
       agent.getContextManager().setEphemeral('Ephemeral context');
 
-      const estimate = agent.estimateCurrentContextTokens();
+      const usage = agent.contextUsage;
 
-      expect(estimate).toBeGreaterThan(0);
+      expect(usage.tokens).toBeGreaterThan(0);
+      expect(usage.basis).toBe('estimate');
+      expect(usage.window).toBe(agent.effectiveContextWindow);
+      expect(usage.parts.reduce((sum, p) => sum + p.tokens, 0)).toBe(usage.tokens);
+      expect(usage.parts.map((p) => p.name ?? p.kind)).toEqual(expect.arrayContaining(['project-context', 'ephemeral']));
     });
 
-    it('uses the larger of the post-hoc count and heuristic estimate', () => {
+    it('anchors on a measurement and adds only what changed since', () => {
       const agent = createTestAgentLoop(piAgent, config);
-      agent.updateCurrentContextTokenCount(50_000);
+      agent.getCompactionManager().noteMeasured(50_000);
+      expect(agent.contextUsage).toMatchObject({ tokens: 50_000, basis: 'measured' });
 
-      expect(agent.estimateCurrentContextTokens()).toBe(50_000);
+      agent.getContextManager().setEphemeral('x'.repeat(3_500));
+      const grown = agent.contextUsage;
+      expect(grown.basis).toBe('anchored');
+      expect(grown.tokens).toBeGreaterThan(50_000);
+      expect(grown.tokens).toBeLessThan(52_000);
+    });
+
+    it('tells onContextUsage listeners when the account changes', () => {
+      const agent = createTestAgentLoop(piAgent, config);
+      const seen: Array<{ tokens: number; loopPath: string }> = [];
+      agent.onContextUsage((usage, origin) => seen.push({ tokens: usage.tokens, loopPath: origin.loopPath }));
+
+      agent.getCompactionManager().noteMeasured(30_000);
+
+      expect(seen).toEqual([{ tokens: 30_000, loopPath: expect.any(String) }]);
     });
   });
 
@@ -2385,7 +2401,7 @@ You have 12 emotions.`;
           getMaxTurns: () => Infinity,
           getTotalCost: () => 0,
         }),
-        currentContextTokenCount: 1000,
+        contextUsage: { tokens: 1000 },
       };
     }
 

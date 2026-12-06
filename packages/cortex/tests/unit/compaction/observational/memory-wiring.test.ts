@@ -121,7 +121,7 @@ describe('memory call wiring', () => {
       vi.fn<CompleteFn>().mockReturnValue(new Promise<string>(() => {})),
     );
     seed(piAgent);
-    loop.getCompactionManager().updateCurrentContextTokenCount(19_500);
+    loop.getCompactionManager().noteMeasured(19_500);
 
     const pass = loop.getTransformContextHook()({
       systemPrompt: '', model: null, messages: piAgent.state.messages as AgentMessage[], tools: [], thinkingLevel: 'medium',

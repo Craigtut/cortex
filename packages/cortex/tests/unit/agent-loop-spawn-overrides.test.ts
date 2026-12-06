@@ -79,7 +79,7 @@ function createHangingChild(options?: { partialOutput?: string }) {
     getConversationHistory: () => history,
     getBudgetGuard: () => ({ getTurnCount: () => 2, getTotalCost: () => 0.01 }),
     getEventBridge: () => new EventBridge(false),
-    currentContextTokenCount: 0,
+    contextUsage: { tokens: 0 },
   };
 }
 
@@ -124,7 +124,7 @@ describe('sub-agent wall-clock timeout', () => {
       getConversationHistory: () => [{ role: 'assistant', content: 'stopped mid-way' }],
       getBudgetGuard: () => ({ getTurnCount: () => 1, getTotalCost: () => 0 }),
       getEventBridge: () => new EventBridge(false),
-      currentContextTokenCount: 0,
+      contextUsage: { tokens: 0 },
     };
     (agent as unknown as SpawnInternals).createChildAgent = vi.fn().mockResolvedValue(child);
 
@@ -149,7 +149,7 @@ describe('sub-agent wall-clock timeout', () => {
       getConversationHistory: () => [{ role: 'assistant', content: 'done' }],
       getBudgetGuard: () => ({ getTurnCount: () => 1, getTotalCost: () => 0 }),
       getEventBridge: () => new EventBridge(false),
-      currentContextTokenCount: 0,
+      contextUsage: { tokens: 0 },
     };
     (agent as unknown as SpawnInternals).createChildAgent = vi.fn().mockResolvedValue(child);
 
@@ -218,7 +218,7 @@ describe('sub-agent concurrency pools', () => {
       getConversationHistory: () => [{ role: 'assistant', content: 'done' }],
       getBudgetGuard: () => ({ getTurnCount: () => 1, getTotalCost: () => 0 }),
       getEventBridge: () => new EventBridge(false),
-      currentContextTokenCount: 0,
+      contextUsage: { tokens: 0 },
     };
     (agent as unknown as SpawnInternals).createChildAgent = vi.fn().mockResolvedValue(child);
 
@@ -282,7 +282,7 @@ describe('per-spawn child config overrides', () => {
       try {
         const agent = createTestAgentLoop();
         const manager = agent.getCompactionManager();
-        manager.updateCurrentContextTokenCount(100_000);
+        manager.noteMeasured(100_000);
         expect(agent.getCacheRetention()).toBeNull();
         expect(manager.providerCacheTtlMs).toBe(ttl);
         expect(manager.shouldTrimHistory(100_000)).toBe(false);

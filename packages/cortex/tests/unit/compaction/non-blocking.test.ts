@@ -55,7 +55,7 @@ describe('observational strategy under nonBlocking', () => {
     manager.setModelContextWindow(100_000);
     const complete = vi.fn().mockResolvedValue(OBSERVER_OUTPUT);
     manager.memory.setCompleteFn(complete as unknown as CompleteFn);
-    manager.updateCurrentContextTokenCount(95_000); // over activation AND failsafe
+    manager.noteMeasured(95_000); // over activation AND failsafe
 
     const slots = [makeUserMsg('slot')];
     const history = buildHistory(10);

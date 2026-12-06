@@ -75,7 +75,7 @@ describe('context size after a swap', () => {
       { role: 'user', content: 'latest question', timestamp: 3 },
       textAssistant('latest answer', 4),
     );
-    loop.getCompactionManager().updateCurrentContextTokenCount(19_500);
+    loop.getCompactionManager().noteMeasured(19_500);
     const swap = await loop.digestIdle();
     // Precondition: the swap happened, with one observer call so far.
     expect(swap.historyCompacted).toBe(true);
@@ -91,7 +91,7 @@ describe('context size after a swap', () => {
     // The swap's result stands: the verbatim tail and the latest exchange.
     expect(history(loop, piAgent)).toEqual(afterSwap);
     expect(afterSwap.slice(-2)).toEqual(['latest question', 'latest answer']);
-    expect(loop.estimateCurrentContextTokens()).toBeLessThan(18_000);
+    expect(loop.contextUsage.tokens).toBeLessThan(18_000);
   });
 
   it('an in-band swap clears the measured size even if no turn reports a new one', async () => {
@@ -103,7 +103,7 @@ describe('context size after a swap', () => {
       textAssistant('done '.repeat(2600), 2),
       { role: 'user', content: 'latest question', timestamp: 3 },
     );
-    loop.getCompactionManager().updateCurrentContextTokenCount(19_500);
+    loop.getCompactionManager().noteMeasured(19_500);
 
     await loop.getTransformContextHook()({
       systemPrompt: '', model: null, messages: piAgent.state.messages as AgentMessage[], tools: [], thinkingLevel: 'medium',
@@ -112,6 +112,6 @@ describe('context size after a swap', () => {
     // Precondition: the swap removed the older message; the verbatim tail stayed.
     expect(history(loop, piAgent)).toHaveLength(2);
     expect(history(loop, piAgent).at(-1)).toBe('latest question');
-    expect(loop.currentContextTokenCount).toBe(0);
+    expect(loop.getCompactionManager().account.lastMeasured).toBeNull();
   });
 });

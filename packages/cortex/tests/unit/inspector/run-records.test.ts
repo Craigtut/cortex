@@ -97,3 +97,21 @@ describe('duplex delivery records', () => {
     expect(decision!.scope.loopPath).toBe(ofKind(hub, 'loop.created').find((r) => r.data.role === 'talker')!.data.loopPath);
   }, 15_000);
 });
+
+describe('context usage records', () => {
+  it('publishes the loop\'s context usage as the provider measures it', async () => {
+    const hub = await inspectorHub();
+    const server = ollamaServer();
+    const loop = await loopWith(server);
+    await loop.prompt('warm up');
+    await attachHub(hub);
+    server.replies.push([{ message: { content: 'Done' }, done: true, prompt_eval_count: 2_400, eval_count: 1 }]);
+    await loop.prompt('how full is it?');
+    await hub.waitFor(() => ofKind(hub, 'context.usage').some((r) => r.data.measured?.tokens === 2_400));
+
+    const last = ofKind(hub, 'context.usage').at(-1)!;
+    expect(last.scope.loopPath).toBe('main');
+    expect(last.data).toMatchObject({ measured: { tokens: 2_400 }, window: loop.effectiveContextWindow });
+    expect(last.data.parts.reduce((sum, p) => sum + p.tokens, 0)).toBe(last.data.tokens);
+  });
+});

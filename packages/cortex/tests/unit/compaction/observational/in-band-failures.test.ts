@@ -106,7 +106,7 @@ describe('emergency truncation under the blocking posture', () => {
     manager.setModelContextWindow(100_000);
     const complete = vi.fn<CompleteFn>().mockResolvedValue('<observations>\n* observed\n</observations>');
     manager.memory.setCompleteFn(complete);
-    manager.updateCurrentContextTokenCount(99_000);
+    manager.noteMeasured(99_000);
 
     const history = Array.from({ length: 20 }, (_, i) => (i % 2 ? assistantMsg(`a${i}`) : userMsg(`u${i}`)));
     let source = [...history];
@@ -169,7 +169,7 @@ describe('transformContext never throws', () => {
       vi.fn<CompleteFn>().mockRejectedValue(new Error('utility 529')),
     );
     piAgent.state.messages.push(userMsg('w'.repeat(30_000)), assistantMsg('d'.repeat(30_000)));
-    loop.getCompactionManager().updateCurrentContextTokenCount(19_500);
+    loop.getCompactionManager().noteMeasured(19_500);
 
     const hook = loop.getTransformContextHook();
     const result = await hook(context(piAgent.state.messages as AgentMessage[]));

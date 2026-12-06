@@ -17,6 +17,7 @@
  * (loop-delegation.ts); this class implements its topology-determined part.
  */
 
+import type { ContextUsage } from '../context-account.js';
 import type {
   AgentLoop,
   LoopCompletionApi,
@@ -174,11 +175,12 @@ export abstract class LoopSurface {
    */
   setContextWindow(contextWindow: number): void { this.topology.work.setContextWindow(contextWindow); }
 
-  get currentContextTokenCount(): number { return this.topology.work.currentContextTokenCount; }
+  /** The reasoner's: the loop that holds the conversation and does the work. */
+  get contextUsage(): ContextUsage { return this.topology.work.contextUsage; }
 
-  updateCurrentContextTokenCount(inputTokens: number): void { this.topology.work.updateCurrentContextTokenCount(inputTokens); }
-
-  estimateCurrentContextTokens(): number { return this.topology.work.estimateCurrentContextTokens(); }
+  onContextUsage(handler: (usage: ContextUsage, origin: LoopOriginContext) => void): void {
+    this.topology.work.onContextUsage(handler);
+  }
   capToolResult(content: string): string { return this.topology.work.capToolResult(content); }
 
   // Work-routed: direct completions ------------------------------------------

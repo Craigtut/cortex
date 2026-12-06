@@ -8,6 +8,7 @@
  * this module owns only what is read at attach.
  */
 
+import type { ContextUsage } from '../context-account.js';
 import type { BudgetGuard } from '../budget-guard.js';
 import type { CompactionManager } from '../compaction/index.js';
 import type { AgentContext } from '../context-manager.js';
@@ -43,6 +44,7 @@ export interface LoopSnapshotPorts {
   loopPath(): string;
   compaction(): CompactionManager;
   contextWindow(): number;
+  contextUsage(): ContextUsage;
   slots(): ReadonlyArray<{ name: string; content: string }>;
   ephemeral(): string | null;
   /** The live context as pi would hand it to transformContext. */
@@ -150,7 +152,7 @@ function contextSnapshot(ports: LoopSnapshotPorts, blob: BlobFn): ContextSnapsho
     slots: ports.slots().map((slot) => ({ name: slot.name, content: blob({ text: slot.content }) })),
     ...(ephemeral ? { ephemeral: blob({ text: ephemeral }) } : {}),
     contextWindow: ports.contextWindow(),
-    currentContextTokens: ports.compaction().currentContextTokenCount,
+    currentContextTokens: ports.contextUsage().tokens,
     messages: live.messages.map(blob),
     systemSections: [...replaySections(live.messages)].map(([name, content]) => ({ name, content: blob({ text: content }) })),
     toolNames: live.tools.map(toolName).filter((name): name is string => name !== null),

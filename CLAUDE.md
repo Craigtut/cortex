@@ -163,6 +163,7 @@ Detailed documentation lives in `/docs/cortex/`. Use `/doc-explorer <topic>` to 
 - **Product Vision**: `docs/cortex/product-vision.md` (why Cortex exists, core insight, design principles)
 - **Architecture**: `docs/cortex/cortex-architecture.md` (core design, exports, patterns)
 - **Context**: `docs/cortex/context-manager.md` (slots, prefix caching, ephemeral context)
+- **Context accounting**: `docs/cortex/context-accounting.md` (how full a loop's context is: one account per loop, calibrated to provider measurements, published as `contextUsage`)
 - **Compaction**: `docs/cortex/observational-memory-architecture.md` (observational memory), `docs/cortex/compaction-strategy.md` (the layers: memory, microcompaction, failsafe)
 - **Duplex (planned)**: `docs/cortex/duplex/` (talker/reasoner restructure: design decisions, architecture, migration plan)
 - **Inspector**: `docs/inspector/` (attachable debugger: in-process probe, protocol, hub with web UI and MCP; product design, architecture, security, build plan), `docs/inspector/agents.md` (connecting coding agents over MCP)

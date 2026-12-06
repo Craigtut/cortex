@@ -6,6 +6,11 @@
  * the rest of Cortex. Reference: docs/inspector/protocol.md.
  */
 
+import type { ContextUsage } from '../../context-account.js';
+
+// The context account's published shape, carried as-is (type-only: no runtime import).
+export type { ContextUsage, ContextUsageBasis, ContextUsagePart } from '../../context-account.js';
+
 /** Content-addressed blob id: base64url of the first 128 bits of SHA-256 over canonical JSON. */
 export type BlobRef = string;
 
@@ -307,6 +312,13 @@ export interface RecordDataMap {
     messageCount: number;
     preTransformCount: number;
   };
+
+  /**
+   * The loop's context account changed: the size of its next request, by
+   * part, against its window (docs/cortex/context-accounting.md). Emitted
+   * when a request is built, when one is measured, and on history rewrites.
+   */
+  'context.usage': ContextUsage;
 
   // Observational memory
   'memory.state': {

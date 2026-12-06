@@ -94,7 +94,10 @@ export class ObservationalMemoryEngine {
   private readonly inBand: InBandObserver;
   private readonly overflow: OverflowDrop;
   private readonly background: BackgroundObservation;
+  /** The main loop's effective window, in provider tokens. */
   private contextWindow: number = 0;
+  /** Provider tokens per estimated token, from the loop's context account. */
+  private calibration: () => number = () => 1;
   private utilityModelContextWindow: number = 0;
   private logger: { warn: (msg: string) => void; info: (msg: string) => void } | null = null;
   private readonly health = new MemoryHealth((message) => this.logger?.warn(message));
@@ -128,7 +131,8 @@ export class ObservationalMemoryEngine {
       health: this.health,
       completeFn: () => this.completeFn,
       policy: () => this.callPolicy(),
-      windows: () => ({ contextWindow: this.contextWindow, utilityModelContextWindow: this.utilityModelContextWindow }),
+      // The reflection threshold is compared against the log's estimated size.
+      windows: () => ({ contextWindow: this.windowInEstimate(), utilityModelContextWindow: this.utilityModelContextWindow }),
       config: () => this.config,
       logger: () => this.logger,
     });
@@ -150,6 +154,7 @@ export class ObservationalMemoryEngine {
       observerConfig: () => this.buildObserverConfig(),
       inputCap: () => this.observerInputCap(),
       config: () => this.config,
+      toEstimate: (tokens) => tokens / this.calibration(),
       utilityModelContextWindow: () => this.utilityModelContextWindow,
       logger: () => this.logger,
     });
@@ -184,6 +189,26 @@ export class ObservationalMemoryEngine {
    */
   setContextWindow(contextWindow: number): void {
     this.contextWindow = contextWindow;
+  }
+
+  /**
+   * Where to read the loop's calibration ratio (provider tokens per
+   * estimated token). Budgets derived from the window convert through it,
+   * since everything they are compared with is estimated.
+   */
+  setCalibration(ratio: () => number): void {
+    this.calibration = ratio;
+  }
+
+  /** Provider tokens for an estimate. */
+  private toTokens(estimate: number): number {
+    return estimate * this.calibration();
+  }
+
+  /** The main window in estimate units. */
+  private windowInEstimate(): number {
+    const ratio = this.calibration();
+    return ratio > 0 ? this.contextWindow / ratio : this.contextWindow;
   }
 
   /**
@@ -365,7 +390,7 @@ export class ObservationalMemoryEngine {
         observations: this.log.text,
         contextUtilization: utilization,
         tokensBefore,
-        tokensAfter: Math.max(0, tokensBefore - removedTokens + (this.log.tokenCount - before)),
+        tokensAfter: Math.max(0, Math.round(tokensBefore - this.toTokens(removedTokens - (this.log.tokenCount - before)))),
         sync,
         timestamp: new Date(),
       });
@@ -379,7 +404,7 @@ export class ObservationalMemoryEngine {
 
   /** Tokens the verbatim tail may hold: a share of the window, capped. */
   private tailBudget(): number {
-    return Math.min(this.config.tailRatio * this.contextWindow, this.config.tailMaxTokens);
+    return Math.min(this.config.tailRatio * this.windowInEstimate(), this.config.tailMaxTokens);
   }
 
   /**
@@ -398,7 +423,7 @@ export class ObservationalMemoryEngine {
       return covers;
     });
     const slotTokens = merging.length > 0 ? estimateTokens(this.log.slotContent(this.log.merge(merging).observations)) : 0;
-    return utilization - (removedTokens - slotTokens) / this.contextWindow;
+    return utilization - (removedTokens - slotTokens) / this.windowInEstimate();
   }
 
   // -------------------------------------------------------------------------
@@ -412,10 +437,12 @@ export class ObservationalMemoryEngine {
    * `tokensBefore` less everything that left (dropped messages too) plus
    * what the log grew by.
    *
-   * @param tokensBefore - the rejected context's estimated size
+   * @param estimateBefore - the rejected context's size, in estimate units
    * @returns the new source history, or null when nothing could be dropped
    */
-  dropForOverflow(source: AgentMessage[], budgetTokens: number, tokensBefore: number): AgentMessage[] | null {
+  dropForOverflow(source: AgentMessage[], budgetTokens: number, estimateBefore: number): AgentMessage[] | null {
+    // Budgets here are in estimate units; the event reports provider tokens.
+    const tokensBefore = Math.round(this.toTokens(estimateBefore));
     const slotBefore = this.slotTokens();
     const rewrite = this.overflow.drop(source, budgetTokens);
     if (!rewrite) return null;
@@ -430,7 +457,7 @@ export class ObservationalMemoryEngine {
         observations: this.log.text,
         contextUtilization: this.contextWindow > 0 ? tokensBefore / this.contextWindow : 0,
         tokensBefore,
-        tokensAfter: Math.max(0, tokensBefore - leftTokens + this.slotTokens() - slotBefore),
+        tokensAfter: Math.max(0, Math.round(tokensBefore - this.toTokens(leftTokens - (this.slotTokens() - slotBefore)))),
         sync: false,
         timestamp: new Date(),
       });
@@ -514,7 +541,7 @@ export class ObservationalMemoryEngine {
    * With `observe` false nothing waits on the memory model: only what is
    * already observed swaps in, and a due reflection runs in the background.
    *
-   * @param tokensBefore - the context's estimated size now
+   * @param tokensBefore - the context's size now, in provider tokens (the loop's context usage)
    */
   async compactNow(
     getSource: () => AgentMessage[],
@@ -541,7 +568,7 @@ export class ObservationalMemoryEngine {
     setSource(applied.kept);
     this.traceActivation(applied, observe);
     const removedTokens = historyTokens(applied.removed);
-    const tokensNow = (): number => Math.max(0, tokensBefore - removedTokens + this.slotTokens() - slotBefore);
+    const tokensNow = (): number => Math.max(0, Math.round(tokensBefore - this.toTokens(removedTokens - (this.slotTokens() - slotBefore))));
     this.fireObservationEvent({
       trigger: 'compact-now',
       observedMessages: applied.observed,
@@ -566,7 +593,7 @@ export class ObservationalMemoryEngine {
    * twice. For a correction the log should carry at once. A failed or
    * stopped observer call leaves the log unchanged, as in compactNow.
    *
-   * @param tokensBefore - the context's estimated size now
+   * @param tokensBefore - the context's size now, in provider tokens (the loop's context usage)
    */
   async observeNow(
     getSource: () => AgentMessage[],
@@ -596,7 +623,7 @@ export class ObservationalMemoryEngine {
       observations: this.log.text,
       contextUtilization: this.contextWindow > 0 ? tokensBefore / this.contextWindow : 0,
       tokensBefore,
-      tokensAfter: tokensBefore + this.slotTokens() - slotBefore,
+      tokensAfter: Math.round(tokensBefore + this.toTokens(this.slotTokens() - slotBefore)),
       sync: true,
       timestamp: new Date(),
     });
