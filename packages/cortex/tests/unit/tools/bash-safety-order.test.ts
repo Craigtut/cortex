@@ -9,6 +9,25 @@ const workspace = process.cwd();
 
 describe.skipIf(process.platform === 'win32')('Unix Bash preflight ordering', () => {
   const quotedSearch = String.raw`grep -n "\"typecheck\|\"test" package.json`;
+  const pattern = String.raw`"\"typecheck\|\"test"`;
+
+  it.each([
+    ['another executable', `printf '%s' ${pattern}`],
+    ['an interpreter argument', `sh -c ${pattern}`],
+    ['a wrapper', `env ${quotedSearch}`],
+    ['an option argument', `grep -f ${pattern} package.json`],
+    ['a later command', `${quotedSearch} && echo finished`],
+    ['a pipeline', `cat package.json | grep -n ${pattern}`],
+    ['the compound typecheck and search from c124', `cd packages/cortex-code && npx tsc --noEmit -p . 2>&1 | head -30; cat package.json | grep -n ${pattern}`],
+    ['an output redirect', `${quotedSearch} > report.txt`],
+    ['a grep filename', `grep -n needle ${pattern}`],
+    ['other escaped operators', String.raw`grep -n "\"one\;\"two" package.json`],
+  ])('preserves the operator block for %s', async (_case, command) => {
+    const utilityComplete = vi.fn(async () => '{"decision":"allow"}');
+    const decision = await runSafetyChecks(command, workspace, workspace, { isAutoApprove: true, utilityComplete });
+    expect(decision).toMatchObject({ allowed: false, layer: 'obfuscation' });
+    expect(utilityComplete).not.toHaveBeenCalled();
+  });
 
   it.each([
     ['catastrophic', 'rm -rf /'],

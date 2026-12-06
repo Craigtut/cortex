@@ -107,15 +107,21 @@ export function analyzeQuoteState(command: string): QuoteContext[] {
 }
 
 /**
- * View for the Unix escaped-operator rule. Keep unquoted escapes visible.
- * The quote scanner models ordinary shell words. For nested, multiline, or
- * unfinished syntax retain the existing rule until those grammars are parsed.
+ * A standalone grep search with a literal pattern and plain filename operands.
+ * A wrapper or pipeline can give the same quoted bytes to a code interpreter.
+ * Only this argument position justifies relaxing an existing operator block.
  */
-export function maskQuotedOperators(command: string, states: QuoteContext[]): string {
+const literalGrepSearch = /^[ \t]*grep[ \t]+(?:-n[ \t]+)?"(?:[a-zA-Z0-9_.: ]|\\["|])+"(?:[ \t]+[a-zA-Z0-9_][a-zA-Z0-9_.-]*)*[ \t]*$/;
+
+export function matchesUnquotedOperator(pattern: RegExp, command: string, states: QuoteContext[]): boolean {
+  const conservativeView = command.replace(/"[^"]*"|'[^']*'/g, (word) => word[0]! + word[0]!);
+  const previouslyBlocked = pattern.test(conservativeView);
   if (/[$`#\n]|<</.test(command) || states.at(-1) !== 'none') {
-    return command.replace(/"[^"]*"|'[^']*'/g, (word) => word[0]! + word[0]!);
+    return previouslyBlocked;
   }
-  return command.split('').map((ch, i) =>
+  if (previouslyBlocked && !literalGrepSearch.test(command)) return true;
+  const unquoted = command.split('').map((ch, i) =>
     states[i] === 'single' || states[i] === 'double' ? ' ' : ch,
   ).join('');
+  return pattern.test(unquoted);
 }

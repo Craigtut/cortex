@@ -26,7 +26,7 @@ import {
 } from '../shared/path-guard.js';
 import { findCatastrophicCommand } from './catastrophic.js';
 import { checkInteractive } from './interactive.js';
-import { analyzeQuoteState, maskQuotedOperators, type QuoteContext } from './shell-quotes.js';
+import { analyzeQuoteState, matchesUnquotedOperator, type QuoteContext } from './shell-quotes.js';
 
 export { analyzeQuoteState, type QuoteContext } from './shell-quotes.js';
 
@@ -1199,14 +1199,13 @@ export function checkObfuscation(command: string): SafetyCheckResult {
   // Quote-stripped version for patterns where matches inside quoted strings
   // are benign (e.g., backslash-escaped operators in grep regex patterns).
   const quoteStates = analyzeQuoteState(command);
-  const unquotedCommand = maskQuotedOperators(command, quoteStates);
 
   for (const { pattern, description, quoteAware } of patterns) {
     // Quote-aware patterns only match against unquoted portions of the command.
     // e.g., "echo test\;rm -rf /" is obfuscation (unquoted), but
     // "grep 'foo\|bar'" is legitimate grep regex (inside quotes).
-    const target = quoteAware ? unquotedCommand : command;
-    if (pattern.test(target)) {
+    const matches = quoteAware ? matchesUnquotedOperator(pattern, command, quoteStates) : pattern.test(command);
+    if (matches) {
       return {
         allowed: false,
         reason: `Obfuscation pattern detected: ${description}`,
