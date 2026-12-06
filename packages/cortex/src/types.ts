@@ -1452,6 +1452,69 @@ export interface McpToolCallProgress {
 }
 
 /**
+ * A server asking the user for input mid-operation (MCP elicitation), handed
+ * to the consumer's {@link McpElicitationHandler}. Show the user which server
+ * is asking (`serverName`) and let them decline.
+ */
+export type McpElicitationRequest = McpFormElicitation | McpUrlElicitation;
+
+interface McpElicitationBase {
+  /** The configured name of the server asking. */
+  serverName: string;
+  /** What the server wants and why, for the user. */
+  message: string;
+  /**
+   * Fires when the server withdraws the request, the call it belongs to is
+   * cancelled, or the connection closes. Dismiss the prompt when it does.
+   */
+  signal: AbortSignal;
+}
+
+/**
+ * Structured input: a flat object of primitive fields (string, number,
+ * integer, boolean, enums), described as JSON Schema. Never collect secrets
+ * (passwords, API keys) through a form; the spec reserves those for URL mode.
+ */
+export interface McpFormElicitation extends McpElicitationBase {
+  mode: 'form';
+  requestedSchema: {
+    type: 'object';
+    properties: Record<string, Record<string, unknown>>;
+    required?: string[];
+  };
+}
+
+/**
+ * Send the user to a URL (a sign-in, a payment, an API key page) whose data
+ * stays in the browser. Ask before opening it: never open or prefetch it
+ * without the user's consent. `accept` means the user agreed to go; the
+ * server learns the outcome on its own.
+ */
+export interface McpUrlElicitation extends McpElicitationBase {
+  mode: 'url';
+  url: string;
+  /** The server's id for this flow. */
+  elicitationId: string;
+}
+
+/**
+ * The user's answer. `accept` with `content` (form mode: field values that
+ * match the requested schema), `decline` when they said no, `cancel` when they
+ * dismissed it without choosing.
+ */
+export type McpElicitationResult =
+  | { action: 'accept'; content?: Record<string, string | number | boolean | string[]> }
+  | { action: 'decline' }
+  | { action: 'cancel' };
+
+/**
+ * Answers MCP elicitation requests on the user's behalf, usually by asking
+ * them. Without a handler, servers are told this client cannot elicit (the
+ * capability is not declared), and those that ask anyway are declined.
+ */
+export type McpElicitationHandler = (request: McpElicitationRequest) => Promise<McpElicitationResult>;
+
+/**
  * Redacted stdio transport config. Identical to {@link McpStdioConfig} except
  * that the secret-bearing `env` map is dropped and replaced by a boolean
  * presence flag. Surfaced in {@link McpConnectionState} so connection state can

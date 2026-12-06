@@ -198,6 +198,33 @@ The loop that owns the manager puts each server's guidance in the **MCP Server I
 
 Other hosts handle this similarly: Claude Code loads it at session start with a 4,096-character cap, Gemini CLI and Goose give each server its own system-prompt section, and Codex attaches it to the server's tool namespace. None marks it as untrusted; Cortex does, because a server's text should not read as operator instructions.
 
+## Elicitation
+
+A server can ask the user for input in the middle of a tool call: a **form** (a flat object of strings, numbers, booleans and enums) or a **URL** to open (a sign-in, a payment, an API key page whose data stays in the browser). MCP lives in Cortex, but the user lives in the consumer, so Cortex hands the request to a consumer callback and returns the answer:
+
+```typescript
+agent.setMcpElicitationHandler(async (request) => {
+  // request.serverName, request.message, request.signal
+  if (request.mode === 'form') {
+    const values = await ui.showForm(request.serverName, request.message, request.requestedSchema, request.signal);
+    return values ? { action: 'accept', content: values } : { action: 'decline' };
+  }
+  // URL mode: ask first, never open or prefetch without consent.
+  const go = await ui.confirm(`${request.serverName} wants to open ${request.url}`, request.signal);
+  if (go) await ui.openBrowser(request.url);
+  return { action: go ? 'accept' : 'decline' };
+});
+```
+
+- **Results.** `accept` (with `content` for forms), `decline` (the user said no), or `cancel` (dismissed). A handler that throws answers `cancel`, so a UI failure never becomes a protocol error.
+- **Both protocol eras, one handler.** On the 2025 revisions the server sends `elicitation/create`; on 2026-07-28 it returns an `input_required` result and the SDK runs the handler, then retries the call with the answer. The consumer sees the same request either way.
+- **No handler means no elicitation.** The capability is declared in the handshake only when a handler is set, so set it before connecting servers; servers connected earlier pick it up on their next reconnect. Without it, servers know not to ask, and any that ask anyway are declined. This matches how other hosts behave headless (Claude Code, Codex and VS Code decline or cancel when nobody can answer); Cortex logs every decline rather than failing silently.
+- **`signal`** fires when the server withdraws the request or the call is cancelled; dismiss the prompt then.
+- **Timeouts keep running.** The tool call's timeout (`toolTimeoutMs`, else the SDK's 60 s) counts while the user answers. Raise it for servers that elicit.
+- **Show the server.** The spec requires the user to see which server is asking. Forms must not collect secrets; servers use URL mode for those.
+
+One handler per MCP manager: on a manager shared by several loops, the most recent `setMcpElicitationHandler` wins. `CortexAgent` forwards it to the loop that owns MCP.
+
 ## HTTP Authentication
 
 Static `headers` suit credentials that never change. For anything else, set `auth` on the HTTP config. Cortex holds no credentials itself: each kind either asks the consumer for a token or uses credentials the consumer passed in.

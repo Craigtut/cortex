@@ -1046,6 +1046,7 @@ const POST_DESTROY_PROBES: Record<ForwardedLoopMember, PostDestroyProbe> = {
     call: (t) => t.mcpConfigMatches('no-such-server', { transport: 'stdio', command: 'true' }),
   },
   setMcpToolCallProgressHandler: { call: (t) => t.setMcpToolCallProgressHandler(undefined) },
+  setMcpElicitationHandler: { call: (t) => t.setMcpElicitationHandler(undefined) },
   getMcpClientManager: { call: (t) => t.getMcpClientManager() },
   getMcpTools: { call: (t) => t.getMcpTools() },
   getSkillRegistry: { call: (t) => t.getSkillRegistry() },

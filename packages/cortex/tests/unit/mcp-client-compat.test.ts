@@ -13,7 +13,7 @@ import type { PiAgent, PiModel } from '../../src/agent-loop.js';
 import { MCP_INSTRUCTIONS_SECTION } from '../../src/agent-loop/system-prompt.js';
 import { McpAuthorizationRequiredError, McpClientManager } from '../../src/mcp-client.js';
 import { wrapModel } from '../../src/model-wrapper.js';
-import type { AgentLoopConfig, McpStdioConfig } from '../../src/types.js';
+import type { AgentLoopConfig, McpElicitationRequest, McpStdioConfig } from '../../src/types.js';
 import { startHttpMcpServer, type TestHttpServer } from '../helpers/mcp-servers/http-server.js';
 
 const LEGACY_SERVER = fileURLToPath(new URL('../helpers/mcp-servers/legacy-server.mjs', import.meta.url));
@@ -131,6 +131,56 @@ describe('McpClientManager against real servers', () => {
       await manager.connect('modern', stdio(MODERN_SERVER));
       expect(manager.getConnectionStates()[0]?.protocolEra).toBe('legacy');
       expect(textOf(await tool(manager, 'modern__echo').execute({ text: 'hi' }))).toBe('echo:hi');
+    });
+  });
+
+  describe('elicitation', () => {
+    for (const protocol of ['legacy', 'auto'] as const) {
+      it(`hands a form request to the consumer and returns the answer (${protocol === 'auto' ? '2026-07-28 input_required' : '2025 request'})`, async () => {
+        const manager = createManager();
+        const seen: McpElicitationRequest[] = [];
+        manager.setElicitationHandler(async (request) => {
+          seen.push(request);
+          return { action: 'accept', content: { city: 'Lisbon' } };
+        });
+        await manager.connect('modern', stdio(MODERN_SERVER, { protocol }));
+        expect(manager.getConnectionStates()[0]?.protocolEra).toBe(protocol === 'auto' ? 'modern' : 'legacy');
+
+        expect(textOf(await tool(manager, 'modern__ask_city').execute({}))).toBe('city:Lisbon');
+        expect(seen).toHaveLength(1);
+        expect(seen[0]).toMatchObject({ mode: 'form', serverName: 'modern', message: 'Which city?' });
+        expect(seen[0]?.mode === 'form' && seen[0].requestedSchema.properties).toHaveProperty('city');
+        expect(seen[0]?.signal).toBeInstanceOf(AbortSignal);
+      });
+    }
+
+    it('passes a decline through to the server', async () => {
+      const manager = createManager();
+      manager.setElicitationHandler(async () => ({ action: 'decline' }));
+      await manager.connect('modern', stdio(MODERN_SERVER));
+      expect(textOf(await tool(manager, 'modern__ask_city').execute({}))).toBe('elicitation decline');
+    });
+
+    it('cancels when the consumer handler throws', async () => {
+      const manager = createManager();
+      manager.setElicitationHandler(async () => { throw new Error('UI crashed'); });
+      await manager.connect('modern', stdio(MODERN_SERVER));
+      expect(textOf(await tool(manager, 'modern__ask_city').execute({}))).toBe('elicitation cancel');
+    });
+
+    it('declares no elicitation capability without a handler', async () => {
+      const manager = createManager();
+      await manager.connect('modern', stdio(MODERN_SERVER));
+      // The v2 server refuses to elicit from a client that cannot.
+      await expect(tool(manager, 'modern__ask_city').execute({})).rejects.toThrow();
+    });
+
+    it('declines when the handler was cleared after connecting', async () => {
+      const manager = createManager();
+      manager.setElicitationHandler(async () => ({ action: 'accept', content: { city: 'x' } }));
+      await manager.connect('modern', stdio(MODERN_SERVER));
+      manager.setElicitationHandler(undefined);
+      expect(textOf(await tool(manager, 'modern__ask_city').execute({}))).toBe('elicitation decline');
     });
   });
 

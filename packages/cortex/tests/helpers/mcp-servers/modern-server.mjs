@@ -2,9 +2,11 @@
 // with serveStdio, which answers both the 2026-07-28 revision and the legacy
 // `initialize` handshake from one entry point. Spawned over stdio by the MCP
 // compatibility tests.
-import { McpServer } from '@modelcontextprotocol/server';
+import { inputRequired, inputResponse, McpServer } from '@modelcontextprotocol/server';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import * as z from 'zod';
+
+const citySchema = { type: 'object', properties: { city: { type: 'string' } }, required: ['city'] };
 
 function createServer() {
   const server = new McpServer(
@@ -19,14 +21,19 @@ function createServer() {
   server.registerTool(
     'ask_city',
     { description: 'Asks the user for a city through elicitation', inputSchema: z.object({}) },
+    // input_required serves both eras: an in-band round on 2026-07-28, and
+    // (through the SDK's legacy shim) a pushed elicitation/create on 2025.
     async (_args, ctx) => {
-      const result = await ctx.mcpReq.elicitInput({
-        mode: 'form',
-        message: 'Which city?',
-        requestedSchema: { type: 'object', properties: { city: { type: 'string' } }, required: ['city'] },
-      });
-      if (result.action !== 'accept') return { content: [{ type: 'text', text: `elicitation ${result.action}` }] };
-      return { content: [{ type: 'text', text: `city:${result.content?.city}` }] };
+      const answer = inputResponse(ctx.mcpReq.inputResponses, 'city');
+      if (answer.kind === 'missing') {
+        return inputRequired({
+          inputRequests: { city: inputRequired.elicit({ message: 'Which city?', requestedSchema: citySchema }) },
+        });
+      }
+      if (answer.kind !== 'elicit' || answer.action !== 'accept') {
+        return { content: [{ type: 'text', text: `elicitation ${answer.kind === 'elicit' ? answer.action : answer.kind}` }] };
+      }
+      return { content: [{ type: 'text', text: `city:${answer.content?.city}` }] };
     },
   );
   return server;

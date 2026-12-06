@@ -25,6 +25,8 @@ import {
 import type {
   AuthProvider,
   CallToolRequestOptions,
+  ElicitRequest,
+  ElicitResult,
   OAuthClientProvider,
   PriorDiscovery,
   VersionNegotiationMode,
@@ -44,6 +46,9 @@ import type {
   McpClientCredentialsAuth,
   McpPrivateKeyJwtAuth,
   McpOAuthAuth,
+  McpElicitationHandler,
+  McpElicitationRequest,
+  McpFormElicitation,
   CortexLogger,
   ToolExecuteContext,
 } from './types.js';
@@ -356,6 +361,24 @@ export class McpClientManager {
 
   /** Logger for MCP diagnostics. Set by the manager's owner. */
   logger: CortexLogger = NOOP_LOGGER;
+
+  /**
+   * Single slot, unlike the listeners: an elicitation needs exactly one
+   * answer, so the most recent registrant (the consumer, through its loop or
+   * facade) owns it.
+   */
+  private elicitationHandler: McpElicitationHandler | undefined;
+
+  /**
+   * Set (or clear) who answers servers' elicitation requests. Whether this
+   * client can elicit is declared in the handshake, so set the handler
+   * before connecting: servers connected earlier pick it up on their next
+   * reconnect. Clearing it declines requests from servers that still
+   * believe they can ask.
+   */
+  setElicitationHandler(handler: McpElicitationHandler | undefined): void {
+    this.elicitationHandler = handler;
+  }
 
   /**
    * Register a listener fired whenever the aggregate tool set changes.
@@ -727,16 +750,62 @@ export class McpClientManager {
   // -----------------------------------------------------------------------
 
   private createClient(serverName: string, config: McpTransportConfig): Client {
-    return new Client(
+    const canElicit = this.elicitationHandler !== undefined;
+    const client = new Client(
       { name: `cortex-${serverName}`, version: cortexPackageVersion() },
       {
-        capabilities: {},
+        capabilities: canElicit ? { elicitation: { form: {}, url: {} } } : {},
         versionNegotiation: {
           mode: versionNegotiationMode(config.protocol ?? 'legacy'),
           probe: { timeoutMs: config.protocolProbeTimeoutMs ?? DEFAULT_MCP_PROTOCOL_PROBE_TIMEOUT_MS },
         },
       },
     );
+    if (canElicit) {
+      // One handler for both delivery paths: a server→client request on the
+      // 2025 revisions, an input_required round inside the call on 2026-07-28.
+      client.setRequestHandler('elicitation/create', (request, ctx) =>
+        this.answerElicitation(serverName, request.params, ctx.mcpReq.signal));
+    }
+    return client;
+  }
+
+  /** Hand an elicitation to the consumer; decline when nobody can answer. */
+  private async answerElicitation(
+    serverName: string,
+    params: ElicitRequest['params'],
+    signal: AbortSignal,
+  ): Promise<ElicitResult> {
+    const handler = this.elicitationHandler;
+    const mode = params.mode === 'url' ? 'url' : 'form';
+    if (!handler) {
+      this.logger.info('[MCP] elicitation declined: no handler', { serverName, mode });
+      return { action: 'decline' };
+    }
+    const request: McpElicitationRequest = params.mode === 'url'
+      ? { mode: 'url', serverName, message: params.message, url: params.url, elicitationId: params.elicitationId, signal }
+      : {
+        mode: 'form',
+        serverName,
+        message: params.message,
+        requestedSchema: params.requestedSchema as McpFormElicitation['requestedSchema'],
+        signal,
+      };
+    this.logger.info('[MCP] elicitation requested', { serverName, mode });
+    try {
+      const result = await handler(request);
+      this.logger.info('[MCP] elicitation answered', { serverName, mode, action: result.action });
+      if (result.action !== 'accept') return { action: result.action };
+      // URL mode carries no content: the data stays in the browser.
+      return mode === 'form' && result.content ? { action: 'accept', content: result.content } : { action: 'accept' };
+    } catch (err) {
+      // A failing handler must not hand the server an unhandled protocol error.
+      this.logger.warn('[MCP] elicitation handler failed; cancelling', {
+        serverName,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return { action: 'cancel' };
+    }
   }
 
   private async createTransport(config: McpTransportConfig): Promise<StdioClientTransport | StreamableHTTPClientTransport> {

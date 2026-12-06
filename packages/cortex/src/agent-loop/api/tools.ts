@@ -7,7 +7,13 @@
 import type { McpClientManager } from '../../mcp-client.js';
 import type { SkillRegistry } from '../../skill-registry.js';
 import type { CortexTool } from '../../tool-contract.js';
-import type { LoadedSkill, McpConnectionState, McpToolCallProgress, McpTransportConfig } from '../../types.js';
+import type {
+  LoadedSkill,
+  McpConnectionState,
+  McpElicitationHandler,
+  McpToolCallProgress,
+  McpTransportConfig,
+} from '../../types.js';
 import type { ToolResultInterceptor } from '../pi-hooks.js';
 
 export interface LoopToolApi {
@@ -101,6 +107,16 @@ export interface LoopToolApi {
   setMcpToolCallProgressHandler(
     handler: ((progress: McpToolCallProgress) => void) | undefined,
   ): void;
+
+  /**
+   * Answer MCP servers that ask the user for input mid-call (elicitation):
+   * a form, or a URL to open. Show which server is asking and let the user
+   * decline. Set it before connecting servers: whether this client can
+   * elicit is declared in the handshake. Without a handler servers are told
+   * the client cannot elicit, and any that ask anyway are declined. One
+   * handler per MCP manager: on a shared manager the latest call wins.
+   */
+  setMcpElicitationHandler(handler: McpElicitationHandler | undefined): void;
 
   /**
    * Get the MCP-wrapped tools from connected servers. Built-in and

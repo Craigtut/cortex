@@ -57,6 +57,7 @@ import type {
   LoadedSkill,
   LoopOriginContext,
   McpConnectionState,
+  McpElicitationHandler,
   McpToolCallProgress,
   McpTransportConfig,
   ModelThinkingCapabilities,
@@ -233,6 +234,10 @@ export abstract class LoopSurface {
 
   setMcpToolCallProgressHandler(handler: ((progress: McpToolCallProgress) => void) | undefined): void {
     this.topology.work.setMcpToolCallProgressHandler(handler);
+  }
+
+  setMcpElicitationHandler(handler: McpElicitationHandler | undefined): void {
+    this.topology.work.setMcpElicitationHandler(handler);
   }
 
   getMcpClientManager(): McpClientManager { return this.topology.work.getMcpClientManager(); }

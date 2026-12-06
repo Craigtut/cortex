@@ -146,6 +146,7 @@ export const AGENT_LOOP_DELEGATION = {
   getMcpServerStates: 'forwarded',
   mcpConfigMatches: 'forwarded',
   setMcpToolCallProgressHandler: 'forwarded',
+  setMcpElicitationHandler: 'forwarded',
   getMcpClientManager: 'forwarded',
   getMcpTools: 'forwarded',
   getSkillRegistry: 'forwarded',

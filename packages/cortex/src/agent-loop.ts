@@ -52,6 +52,7 @@ import type {
   LoadedSkill,
   LoopOriginContext,
   McpConnectionState,
+  McpElicitationHandler,
   McpToolCallProgress,
   McpTransportConfig,
   ModelThinkingCapabilities,
@@ -628,6 +629,9 @@ export class AgentLoop implements
   }
   setMcpToolCallProgressHandler(handler: ((progress: McpToolCallProgress) => void) | undefined): void {
     this.parts.mcp.setProgressHandler(handler);
+  }
+  setMcpElicitationHandler(handler: McpElicitationHandler | undefined): void {
+    this.parts.mcp.manager.setElicitationHandler(handler);
   }
   getMcpTools(): CortexTool[] { return this.parts.mcp.manager.getTools(); }
   getSkillRegistry(): SkillRegistry { return this.parts.skills.registry; }

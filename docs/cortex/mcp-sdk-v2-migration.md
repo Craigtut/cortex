@@ -126,6 +126,6 @@ Each is a separate decision, not part of the migration. All fit the framework ru
 3. ~~Phase 3 opt-in protocol setting.~~ Done: `protocol` and `protocolProbeTimeoutMs` on both configs (default `legacy`), era on `McpConnectionState`, verdict replayed on reconnect.
 4. ~~HTTP authentication.~~ Done: `auth` on `McpHttpConfig` (bearer, client credentials, private-key JWT, OAuth provider), `McpAuthorizationRequiredError`, `finishAuth`.
 5. ~~Server instructions.~~ Done: the MCP Server Instructions system prompt section (per-server blocks, server-supplied framing, 4,096-character cap), `serverInstructions: false` opt-out, `getServerInstructions()`.
-6. Elicitation as a consumer callback, declining when none is set.
+6. ~~Elicitation.~~ Done: `setMcpElicitationHandler` on `AgentLoop`, `CortexAgent` and `McpClientManager`; form and URL modes; one handler for both eras; capability declared only with a handler; decline without one.
 7. Live tool-list updates: design write-up first (cache-aware application of tool changes), reviewed before building.
 8. MCP skills stays open work (see `docs/open-work.md`).
