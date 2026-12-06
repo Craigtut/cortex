@@ -39,8 +39,11 @@ export interface BuiltinToolDeps {
     | 'resolveNetworkAccess'
     | 'webFetch'
   >;
-  /** Resolved at call time, so it follows setModel changes to the utility model. */
-  utilityComplete(context: UtilityContext, usageCategory: string): Promise<string>;
+  /**
+   * Resolved at call time, so it follows setModel changes to the utility
+   * model. `toolCallId` is the tool call the completion serves (attribution).
+   */
+  utilityComplete(context: UtilityContext, usageCategory: string, toolCallId?: string): Promise<string>;
   /** The primary model's image input limits, resolved at call time (follows setModel). */
   imageInputLimits(): ModelImageInputLimits | undefined;
   processes: Pick<ProcessTracker, 'track' | 'untrack'>;
@@ -94,7 +97,7 @@ export function createBuiltinTools(deps: BuiltinToolDeps, disabled: ReadonlySet<
   if (!disabled.has(TOOL_NAMES.Bash)) {
     tools.push(createBashTool({
       runtime,
-      utilityComplete: (context) => deps.utilityComplete(context as UtilityContext, 'bash_utility'),
+      utilityComplete: (context, call) => deps.utilityComplete(context as UtilityContext, 'bash_utility', call?.toolCallId),
       isAutoApprove: () => config.isAutoApprove?.() ?? false,
       // So destroy()'s force-kill and the exit safety net cover background shells.
       onProcessSpawned: (pid) => {
@@ -121,7 +124,7 @@ export function createBuiltinTools(deps: BuiltinToolDeps, disabled: ReadonlySet<
   if (!disabled.has(TOOL_NAMES.WebFetch)) {
     tools.push(createWebFetchTool({
       runtime,
-      utilityComplete: (context) => deps.utilityComplete(context as UtilityContext, 'webfetch'),
+      utilityComplete: (context, call) => deps.utilityComplete(context as UtilityContext, 'webfetch', call?.toolCallId),
       // Shared with sandboxed shell egress; undefined means ungated.
       resolveNetworkAccess: config.resolveNetworkAccess,
       maxPerLoop: config.webFetch?.maxPerLoop,

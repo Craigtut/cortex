@@ -14,7 +14,7 @@
 import { promises as dns } from 'node:dns';
 import { isIPv4, isIPv6 } from 'node:net';
 import { z } from 'zod';
-import type { ToolContentDetails } from '../../types.js';
+import type { ToolContentDetails, ToolExecuteContext } from '../../types.js';
 import type { ResolveNetworkAccess } from '../../sandbox/types.js';
 import { WebFetchCache } from './cache.js';
 import { charsForTokens } from '../../token-estimator.js';
@@ -159,8 +159,11 @@ async function validateResolvedIp(hostname: string): Promise<void> {
 
 export interface WebFetchToolConfig {
   runtime?: CortexToolRuntime | undefined;
-  /** Utility model completion function for summarization. */
-  utilityComplete?: ((context: unknown) => Promise<unknown>) | undefined;
+  /**
+   * Utility model completion function for summarization.
+   * `call.toolCallId` is the WebFetch call being summarized (attribution only).
+   */
+  utilityComplete?: ((context: unknown, call?: { toolCallId?: string }) => Promise<unknown>) | undefined;
   /** Max fetches per agentic loop. */
   maxPerLoop?: number | undefined;
   /**
@@ -264,7 +267,7 @@ export function createWebFetchTool(config: WebFetchToolConfig): {
   name: string;
   description: string;
   parameters: typeof WebFetchParams;
-  execute: (params: WebFetchParamsType) => Promise<ToolContentDetails<WebFetchDetails>>;
+  execute: (params: WebFetchParamsType, context?: ToolExecuteContext) => Promise<ToolContentDetails<WebFetchDetails>>;
   /** Reset the per-loop rate counter. Called at the start of each loop. */
   resetRateLimit: () => void;
   /** Get the underlying cache (for testing/diagnostics). */
@@ -292,7 +295,8 @@ export function createWebFetchTool(config: WebFetchToolConfig): {
       return cache;
     },
 
-    async execute(params: WebFetchParamsType): Promise<ToolContentDetails<WebFetchDetails>> {
+    async execute(params: WebFetchParamsType, context?: ToolExecuteContext): Promise<ToolContentDetails<WebFetchDetails>> {
+      const summarizer = summarizerFor(config.utilityComplete, context?.toolCallId);
       // URL validation
       const validation = validateUrl(params.url);
       if (!validation.valid) {
@@ -318,7 +322,7 @@ export function createWebFetchTool(config: WebFetchToolConfig): {
         const summary = await summarize(
           cached.content,
           params.prompt,
-          config.utilityComplete,
+          summarizer,
         );
 
         return {
@@ -567,7 +571,7 @@ export function createWebFetchTool(config: WebFetchToolConfig): {
       });
 
       // Summarize with utility model
-      const summary = await summarize(markdown, params.prompt, config.utilityComplete);
+      const summary = await summarize(markdown, params.prompt, summarizer);
 
       return {
         content: [{ type: 'text', text: summary }],
@@ -608,6 +612,15 @@ function capForUtilityModel(content: string): string {
   const maxChars = charsForTokens(MAX_UTILITY_MODEL_INPUT_TOKENS);
   if (content.length <= maxChars) return content;
   return content.slice(0, maxChars) + '\n\n[Content truncated for summarization input]';
+}
+
+/** The summary's completion, bound to the WebFetch call it serves. */
+function summarizerFor(
+  utilityComplete: WebFetchToolConfig['utilityComplete'],
+  toolCallId: string | undefined,
+): ((context: unknown) => Promise<unknown>) | undefined {
+  if (!utilityComplete || !toolCallId) return utilityComplete;
+  return (context) => utilityComplete(context, { toolCallId });
 }
 
 async function summarize(

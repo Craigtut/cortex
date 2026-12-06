@@ -16,6 +16,7 @@ All notable changes to `@animus-labs/cortex` are documented here.
 - Inspector: Cortex emits `memory.activation` when buffered observation chunks move into the log, with the chunk count, the history range they cover, and whether memory calls ran while the caller waited.
 - Inspector: `memory.state` thresholds carry `bufferInterval`. The observational memory engine's `getThresholds()` returns it, as the latest turn end computed it.
 - Inspector: API key validation calls are recorded with purpose `key_validation` instead of `other`.
+- Inspector: the Bash safety classifier's and WebFetch summary's model calls carry `parentToolCallId`, the tool call they serve. `DirectCompletionOptions` gains `parentToolCallId` (attribution only), and the `utilityComplete` option of `createBashTool` and `createWebFetchTool` receives `{ toolCallId }` as an optional second argument.
 
 ## 0.7.0
 

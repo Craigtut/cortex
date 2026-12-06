@@ -53,6 +53,12 @@ export interface DirectCompletionOptions {
    * calls default to 'direct', 'structured', or 'utility' by entry point.
    */
   usageCategory?: string;
+  /**
+   * The tool call this completion serves, for attribution only: the
+   * inspector records the request under it. Cortex's WebFetch summary and
+   * Bash classifier set it; a consumer tool making its own utility call may.
+   */
+  parentToolCallId?: string;
 }
 
 export interface DirectCompletionPorts {
@@ -157,10 +163,19 @@ export class DirectCompletions {
     }, context, options);
   }
 
-  /** The call's inspector scope, with the spec's link hook. */
-  private inspectScope(category: string, spec: CompletionSpec<unknown>): InspectScope | undefined {
+  /** The call's inspector scope, with the spec's link hook and the tool call it serves. */
+  private inspectScope(
+    category: string,
+    spec: CompletionSpec<unknown>,
+    parentToolCallId: string | undefined,
+  ): InspectScope | undefined {
     const scope = this.ports.inspectScope?.(purposeForUsageCategory(category));
-    return scope && spec.onCallId ? { ...scope, onCallId: spec.onCallId } : scope;
+    if (!scope || (!spec.onCallId && !parentToolCallId)) return scope;
+    return {
+      ...scope,
+      ...(spec.onCallId ? { onCallId: spec.onCallId } : {}),
+      ...(parentToolCallId ? { parentToolCallId } : {}),
+    };
   }
 
   private async run<T>(
@@ -209,7 +224,7 @@ export class DirectCompletions {
         ...completeOptions, ...request?.options,
         ...(auth ? { auth } : {}),
         ambientCredentials: this.ports.ambientCredentials,
-        inspect: this.inspectScope(category, spec),
+        inspect: this.inspectScope(category, spec, options?.parentToolCallId),
       } as ModelRequestOptions;
       let result: Awaited<ReturnType<typeof completeObserver>>;
       try {

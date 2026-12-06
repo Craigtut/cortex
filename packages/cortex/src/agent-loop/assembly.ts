@@ -305,7 +305,10 @@ export function assembleLoop(params: {
     workingDirectory: config.workingDirectory,
     runtime: tools.runtime,
     config,
-    utilityComplete: (context, usageCategory) => host.utilityComplete(context, { usageCategory }),
+    utilityComplete: (context, usageCategory, toolCallId) => host.utilityComplete(context, {
+      usageCategory,
+      ...(toolCallId ? { parentToolCallId: toolCallId } : {}),
+    }),
     imageInputLimits: () => models.primary.capabilities?.imageInput,
     processes,
     // Inside the tool call, so the live run is the one backgrounding it.

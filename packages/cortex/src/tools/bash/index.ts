@@ -131,8 +131,11 @@ export interface BashToolConfig {
    * auto-yield), inside the tool call that backgrounded it.
    */
   onBackgroundTaskStarted?: ((taskId: string) => void) | undefined;
-  /** Utility model completion function for Layer 7 safety classifier. */
-  utilityComplete?: ((context: unknown) => Promise<unknown>) | undefined;
+  /**
+   * Utility model completion function for Layer 7 safety classifier.
+   * `call.toolCallId` is the Bash call being classified (attribution only).
+   */
+  utilityComplete?: ((context: unknown, call?: { toolCallId?: string }) => Promise<unknown>) | undefined;
   /** Whether the consumer is currently auto-approving tool calls. */
   isAutoApprove?: boolean | (() => boolean) | undefined;
   /**
@@ -206,6 +209,15 @@ function extractCwd(output: string): [string, string | null] {
 // Tool factory
 // ---------------------------------------------------------------------------
 
+/** The classifier's completion, bound to the tool call it classifies. */
+function classifierFor(
+  utilityComplete: BashToolConfig['utilityComplete'],
+  toolCallId: string | undefined,
+): ((context: unknown) => Promise<unknown>) | undefined {
+  if (!utilityComplete || !toolCallId) return utilityComplete;
+  return (context) => utilityComplete(context, { toolCallId });
+}
+
 export function createBashTool(config: BashToolConfig): {
   name: string;
   description: string;
@@ -236,7 +248,7 @@ export function createBashTool(config: BashToolConfig): {
         cwdTracker.getDefaultDir(),
         cwdTracker.getCwd(),
         {
-          utilityComplete: config.utilityComplete,
+          utilityComplete: classifierFor(config.utilityComplete, context?.toolCallId),
           description: params.description,
           isAutoApprove: typeof config.isAutoApprove === 'function'
             ? config.isAutoApprove()
