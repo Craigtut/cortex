@@ -44,7 +44,17 @@ The manager passes `listChanged: { tools: { onChanged } }` to each `Client` (the
 
 ### Deferred tools
 
-Defect 3 is model-independent: any change to the `_available_tools` name list costs a near-full cache miss on every model, because the slot sits right after the head. Fixing it means moving that list out of the early slot region (for example to the volatile injections after the cache breakpoint). That is a general Cortex change, not a model workaround; decide it separately.
+Two kinds of tool context, two owners:
+
+- **pi owns the declared tool list** (`agent.state.tools`). Changes there go through pi, as above.
+- **Cortex owns the `_available_tools` slot**: the names of deferred tools, a user message right after the head. pi does not know it exists, so Cortex has to author its own cache-friendly updates (defect 3).
+
+Decided December 6, 2026: the slot follows the same pattern pi uses for declarations, append at the end while the cache is valid:
+
+- While the cache is warm, a change does not touch the slot. Cortex adds a `tool_updates` view injection after the BP3 boundary (with the ephemeral and background-task injections, never in the transcript or the cached prefix): "New tools available (load with ToolSearch): `browser__page_click`, ...", and for removals "No longer available: ...". ToolSearch searches the full current pool, so a newly listed tool loads immediately.
+- When the cache is lost anyway, Cortex folds the pending changes into the slot and drops the injection. Fold points: the cache has expired (`CompactionManager.isCacheCold()`), a compaction or observation swap rewrites history, another slot or the system prompt changes, or the model switches.
+- This applies on every model; it is not a model-specific workaround. It covers live MCP updates, servers connecting mid-session, and consumer `addTool` / `removeTool` of deferred tools.
+- A removed tool still listed in the slot until the fold is harmless: ToolSearch no longer finds it, and the injection says it is gone.
 
 ## Consumer surface
 
@@ -58,7 +68,7 @@ liveToolUpdates?: boolean; // default true
 1. Defects 1 and 2, with tests.
 2. Receiving `list_changed` in the manager (real-server test: the legacy fixture's `add_tool` already sends it), applied immediately end to end.
 3. Event-bridge and inspector label: `mcp.tools.changed` (server, added, removed), so a cache break caused by a tool change is attributed.
-4. Defect 3, if decided.
+4. Defect 3: the `tool_updates` injection for the `_available_tools` slot, folded at cache-lost points, with the inspector labeling the fold.
 
 ## Sources
 
