@@ -4,6 +4,7 @@ All notable changes to `@animus-labs/cortex` are documented here.
 
 ## Unreleased
 
+- Classify provider refusals as a new `refusal` error category (fatal, never retried) instead of `unknown`: Anthropic's `refusal` and `sensitive` stops and an OpenAI-compatible `content_filter` finish, as pi-ai reports them. `ErrorCategory` gains `'refusal'`, so an exhaustive switch over it needs a case.
 - Upgrade pi-ai and pi-agent-core to 1.8.0. Provider discovery follows Pi. OpenAI API and Codex select the newest eligible Luna for automatic utility work.
 - Add credential-scoped OpenRouter catalogs and native classifier operations on ProviderManager. The model picker and utility selection use the refreshed account’s limits and prices.
 - Preserve Anthropic continuation across observer and reflector calls. Cortex forwards client identity overrides and uses Pi attribution by default.

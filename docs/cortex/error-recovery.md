@@ -18,6 +18,7 @@ Simplified to categories that are actionable at the framework level:
 |----------|----------|-------------|
 | `authentication` | fatal | Invalid API key, expired token, missing credentials |
 | `billing` | fatal | Paid credit exhausted, or a monthly plan limit. Never retried |
+| `refusal` | fatal | The provider declined: a model refusal or a safety filter. Never retried |
 | `rate_limit` | retry | Provider rate limit hit (429 equivalent), including a usage window with a stated reset |
 | `context_overflow` | recoverable | Context window exceeded. Handled by compaction. |
 | `server_error` | retry | Provider 5xx or internal server error |
@@ -31,7 +32,17 @@ Removed from the existing system (not actionable at the cortex level): `authoriz
 
 ### Classification Patterns
 
-Checked in priority order (first match wins): cancelled, billing, usage window, authentication, rate limit, context overflow, server error, network, then anything pi-ai calls transient as a server error, else unknown.
+Checked in priority order (first match wins): cancelled, refusal, billing, usage window, authentication, rate limit, context overflow, server error, network, then anything pi-ai calls transient as a server error, else unknown.
+
+**Refusal** (first, so a policy notice that mentions limits or fallbacks never reads as anything else). pi-ai reports a refusal as an ordinary failed response, so its text is all there is:
+```
+/the model refused to complete the request/i   pi-ai's fallback for Anthropic's `refusal` stop with no explanation
+/\bsafeguards flagged this\b/i                 Anthropic's explanation for its usage-policy safeguards
+/provider stopped with: sensitive/i            pi-ai's mapping of Anthropic's `sensitive` stop
+/provider finish_reason: content_filter/i      pi-ai's mapping of a `content_filter` finish (OpenAI-compatible APIs)
+```
+
+A refused *connection* ("Connection refused", `ECONNREFUSED`) never matches: those stay transient. A refusal's explanation is free text, so a new wording from a provider lands in `unknown` until a pattern is added. OpenAI's Responses API returns a refusal as output text, not an error, so it never reaches the classifier.
 
 **Billing** (before the rate-limit patterns, which an `insufficient_quota` 429 also matches):
 ```
@@ -153,6 +164,7 @@ The classifier is a pure function. It does not throw, does not modify state. It 
 **Suggested actions** per category:
 - `authentication`: "Check your API key or re-authenticate in Settings."
 - `billing`: "The provider account is out of credits or over its plan limit. Add credits, or switch provider."
+- `refusal`: "The provider declined this request. Rephrase it, or switch model."
 - `rate_limit`: "Rate limit hit. The next tick will be delayed."
 - `context_overflow`: "Context window exceeded. Compaction will run."
 - `server_error`: "The provider is experiencing issues. Retrying."
@@ -327,6 +339,7 @@ Every handler also receives the loop's `LoopOriginContext` as its second argumen
 | `network` | retry | Yes, by default | Connection failure, DNS, timeout |
 | `authentication` | fatal | No | Invalid key, expired token. Fatal errors are never retried, even if listed. |
 | `billing` | fatal | No | Out of credit or over a monthly plan limit. Surfaces at once |
+| `refusal` | fatal | No | The same request gets the same answer. Surfaces at once; memory calls stop retrying too |
 | `context_overflow` | recoverable | No | Emergency truncation runs, then the error surfaces |
 | `cancelled` | recoverable | No | User abort |
 | `unknown` | recoverable | No | Unclassified errors, including a 404 |

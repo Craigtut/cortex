@@ -695,6 +695,21 @@ describe('AgentLoop billing and stated resets', () => {
     expect(errored.mock.calls[0]![0]).toMatchObject({ category: 'billing', severity: 'fatal' });
   });
 
+  it('surfaces a provider refusal at once, without retrying the same request', async () => {
+    const mock = failingWith('Cyber safeguards flagged this message. If this is legitimate security work, you can apply for the Cyber Verification Program.');
+    const loop = build(mock, createConfig({ retryPolicy: {} }));
+    const scheduled = vi.fn();
+    const errored = vi.fn();
+    loop.onRetryScheduled(scheduled);
+    loop.onError(errored);
+
+    await expect(loop.prompt('hi')).rejects.toThrow();
+
+    expect(scheduled).not.toHaveBeenCalled();
+    expect(mock.continueCalls).toBe(0);
+    expect(errored.mock.calls[0]![0]).toMatchObject({ category: 'refusal', severity: 'fatal' });
+  });
+
   it('waits for the reset a usage limit states before retrying', async () => {
     vi.useFakeTimers();
     const mock = failingWith(USAGE_LIMIT);

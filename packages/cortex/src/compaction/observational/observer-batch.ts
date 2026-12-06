@@ -49,7 +49,7 @@ export class ObserverBatch {
           attempt = prepare();
           return 0;
         }
-        if (failure.category === 'authentication' || failure.category === 'billing') return null;
+        if (failure.category === 'authentication' || failure.category === 'billing' || failure.category === 'refusal') return null;
         if (error instanceof ObserverTransportError) {
           if (error.retryAfterMs !== undefined) return Math.max(backoff, error.retryAfterMs);
           if (error.status === 429 || (error.status !== undefined && error.status >= 500)) return backoff;

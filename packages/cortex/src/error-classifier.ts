@@ -41,6 +41,26 @@ export function errorMessageOf(err: unknown): string {
  * Checked before the rate-limit patterns, which `insufficient_quota` errors
  * also match (they arrive as HTTP 429).
  */
+/**
+ * The provider declined to answer: a model refusal or a safety filter. pi-ai
+ * reports these as an ordinary failed response, so the text is all there is:
+ * Anthropic's `refusal` stop reason becomes its `stop_details` explanation
+ * (or pi-ai's fallback sentence), and a `sensitive` stop or an OpenAI-style
+ * `content_filter` finish reason becomes a fixed message. Sending the same
+ * request again gets the same answer, so this is never retried.
+ */
+const REFUSAL_PATTERNS: RegExp[] = [
+  // pi-ai's fallback when Anthropic sends no explanation.
+  /the model refused to complete the request/i,
+  // Anthropic's explanation for its usage-policy safeguards ("Cyber
+  // safeguards flagged this message. If this is legitimate security work...").
+  /\bsafeguards flagged this\b/i,
+  // pi-ai's mapping of Anthropic's `sensitive` stop reason.
+  /provider stopped with: sensitive/i,
+  // pi-ai's mapping of a `content_filter` finish reason (OpenAI-compatible APIs).
+  /provider finish_reason: content_filter/i,
+];
+
 const BILLING_PATTERNS: RegExp[] = [
   // OpenAI's error code; pi-ai puts the JSON body in the message.
   /\binsufficient_quota\b/i,
@@ -152,6 +172,7 @@ const NETWORK_PATTERNS: RegExp[] = [
 const SEVERITY_MAP: Record<ErrorCategory, ErrorSeverity> = {
   authentication: 'fatal',
   billing: 'fatal',
+  refusal: 'fatal',
   rate_limit: 'retry',
   context_overflow: 'recoverable',
   server_error: 'retry',
@@ -163,6 +184,7 @@ const SEVERITY_MAP: Record<ErrorCategory, ErrorSeverity> = {
 const SUGGESTED_ACTIONS: Record<ErrorCategory, string | undefined> = {
   authentication: 'Check your API key or re-authenticate in Settings.',
   billing: 'The provider account is out of credits or over its plan limit. Add credits, or switch provider.',
+  refusal: 'The provider declined this request. Rephrase it, or switch model.',
   rate_limit: 'Rate limit hit. The next tick will be delayed.',
   context_overflow: 'Context window exceeded. Compaction will run.',
   server_error: 'The provider is experiencing issues. Retrying.',
@@ -340,14 +362,16 @@ export interface ClassifyErrorOptions {
  * 1. Cancelled (if wasAborted is true); then a pi-ai credential failure
  *    (a failed OAuth refresh) is its cause's transient category, else
  *    authentication
- * 2. Billing: exhausted credit or a monthly plan limit (fatal, never retried)
- * 3. Usage window: a rate limit with a stated reset (`retryAfterMs`)
- * 4. Authentication
- * 5. Rate limit
- * 6. Context overflow: pi-ai's `isContextOverflow()`
- * 7. Server error, then network, from Cortex's patterns; anything else
+ * 2. Refusal: the provider declined (a model refusal or safety filter;
+ *    fatal, never retried)
+ * 3. Billing: exhausted credit or a monthly plan limit (fatal, never retried)
+ * 4. Usage window: a rate limit with a stated reset (`retryAfterMs`)
+ * 5. Authentication
+ * 6. Rate limit
+ * 7. Context overflow: pi-ai's `isContextOverflow()`
+ * 8. Server error, then network, from Cortex's patterns; anything else
  *    pi-ai's `isRetryableAssistantError()` calls transient is a server error
- * 8. Unknown (catch-all)
+ * 9. Unknown (catch-all)
  *
  * @param error - The error to classify (Error object or string)
  * @param options - Optional classification options
@@ -379,36 +403,41 @@ export function classifyError(
     return buildResult(transientCategoryOf(cause) ?? 'authentication', message, causeDetail);
   }
 
-  // 2. Billing
+  // 2. Refusal: the provider declined, and will again
+  if (matchesAny(matchTarget, REFUSAL_PATTERNS)) {
+    return buildResult('refusal', message, causeDetail);
+  }
+
+  // 3. Billing
   if (matchesAny(matchTarget, BILLING_PATTERNS) || isOutOfCredits(matchTarget)) {
     return buildResult('billing', message, causeDetail);
   }
 
-  // 3. Usage window: wait for the stated reset
+  // 4. Usage window: wait for the stated reset
   if (matchesAny(matchTarget, USAGE_WINDOW_PATTERNS)) {
     const statedDelay = statedRetryAfterMs(matchTarget);
     const delay = retryAfterMs === undefined ? statedDelay : Math.max(retryAfterMs, statedDelay ?? 0);
     return buildResult('rate_limit', message, causeDetail, delay);
   }
 
-  // 4. Authentication
+  // 5. Authentication
   if (matchesAny(matchTarget, AUTHENTICATION_PATTERNS)) {
     return buildResult('authentication', message, causeDetail);
   }
 
-  // 5. Rate limit
+  // 6. Rate limit
   if (responseError?.status === 429 || matchesAny(matchTarget, RATE_LIMIT_PATTERNS)) {
     return buildResult('rate_limit', message, causeDetail, retryAfterMs);
   }
 
   const response = failedResponse(matchTarget, options?.assistantMessage);
 
-  // 6. Context overflow
+  // 7. Context overflow
   if (piIsContextOverflow(response, options?.contextWindow)) {
     return buildResult('context_overflow', message, causeDetail);
   }
 
-  // 7. Server error, network, then whatever else pi calls transient
+  // 8. Server error, network, then whatever else pi calls transient
   if ((responseError && responseError.status >= 500) || matchesAny(matchTarget, SERVER_ERROR_PATTERNS)) {
     return buildResult('server_error', message, causeDetail, retryAfterMs);
   }
@@ -419,7 +448,7 @@ export function classifyError(
     return buildResult('server_error', message, causeDetail, retryAfterMs);
   }
 
-  // 8. Unknown (catch-all)
+  // 9. Unknown (catch-all)
   return buildResult('unknown', message, causeDetail);
 }
 

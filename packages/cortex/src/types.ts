@@ -773,6 +773,7 @@ export interface ContextManagerConfig {
 export type ErrorCategory =
   | 'authentication'
   | 'billing'
+  | 'refusal'
   | 'rate_limit'
   | 'context_overflow'
   | 'server_error'

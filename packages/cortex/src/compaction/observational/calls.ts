@@ -170,7 +170,7 @@ function defaultRetryDelay(error: Error, backoff: number): number | null {
   return NOT_RETRIED.has(classified.category) ? null : backoff;
 }
 
-const NOT_RETRIED: ReadonlySet<string> = new Set(['authentication', 'billing', 'context_overflow', 'cancelled']);
+const NOT_RETRIED: ReadonlySet<string> = new Set(['authentication', 'billing', 'refusal', 'context_overflow', 'cancelled']);
 
 function isDeadline(reason: unknown): boolean {
   return reason instanceof MemoryCallTimeoutError;

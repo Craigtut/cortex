@@ -194,6 +194,37 @@ describe('classifyError', () => {
   });
 
   // -----------------------------------------------------------------------
+  // Refusal (Cortex's layer over pi-ai)
+  // -----------------------------------------------------------------------
+  describe('refusal', () => {
+    // Anthropic's explanation for a cyber-safeguard refusal, verbatim from a
+    // Terminal-Bench trial: pi-ai makes it the failed response's message.
+    const CYBER_SAFEGUARDS = 'Cyber safeguards flagged this message. If this is legitimate security work, you can apply for the Cyber Verification Program: https://support.claude.com/en/articles/14604842-cyber-verification-program. API integrators: you can reduce refusals for your users by configuring a fallback model — see https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback';
+
+    it.each([
+      CYBER_SAFEGUARDS,
+      // pi-ai's fallback when the refusal carries no explanation.
+      'The model refused to complete the request',
+      // pi-ai's mappings of Anthropic's `sensitive` stop and a content_filter finish.
+      'Provider stopped with: sensitive',
+      'Provider finish_reason: content_filter',
+    ])('classifies %s as a fatal refusal', message => {
+      const result = classifyError(message);
+      expect(result.category).toBe('refusal');
+      expect(result.severity).toBe('fatal');
+      expect(result.suggestedAction).toBe('The provider declined this request. Rephrase it, or switch model.');
+    });
+
+    it('guard: a refused connection stays a retried transport error', () => {
+      for (const message of ['connect ECONNREFUSED 127.0.0.1:443', 'Connection refused']) {
+        const result = classifyError(message);
+        expect(result.category).not.toBe('refusal');
+        expect(result.severity).toBe('retry');
+      }
+    });
+  });
+
+  // -----------------------------------------------------------------------
   // Billing and usage windows (Cortex's layer over pi-ai)
   // -----------------------------------------------------------------------
   describe('billing', () => {
