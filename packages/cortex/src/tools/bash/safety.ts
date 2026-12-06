@@ -1498,8 +1498,19 @@ export async function runSafetyChecks(
       cwd: currentCwd,
       projectRoots: [workingDirectory, ...(options?.projectRoots ?? [])],
     });
+  // A gate assesses the command from the working directory, because it cannot
+  // see where an earlier `cd` left this shell. When the shell is elsewhere,
+  // what the gate judged is that reading, not this one.
+  const judged = assessment !== undefined && options?.concernsGated === true
+    ? path.resolve(currentCwd) === path.resolve(workingDirectory)
+      ? assessment.concerns
+      : (await assessBashCommand(command, {
+        cwd: workingDirectory,
+        projectRoots: [workingDirectory, ...(options?.projectRoots ?? [])],
+      })).concerns
+    : [];
   const front = assessment
-    ? checkAssessment(assessment, options?.concernsGated === true)
+    ? checkAssessment(assessment, judged, currentCwd)
     : checkWindowsPaths(command, workingDirectory, currentCwd);
   if (front) return { ...front, classification: classifyCommand(command), assessment };
 
@@ -1549,7 +1560,11 @@ function needsJudge(concern: Concern): boolean {
     || concern.kind === 'destructive-unresolved-target';
 }
 
-function checkAssessment(assessment: CommandAssessment, concernsGated: boolean): SafetyCheckResult | null {
+function checkAssessment(
+  assessment: CommandAssessment,
+  judged: readonly Concern[],
+  currentCwd: string,
+): SafetyCheckResult | null {
   if (assessment.refusal) {
     return {
       allowed: false,
@@ -1557,15 +1572,16 @@ function checkAssessment(assessment: CommandAssessment, concernsGated: boolean):
       layer: assessment.refusal.category === 'system-directory-write' ? 'system_write' : 'catastrophic',
     };
   }
-  // With a gate in front of the tool, reaching here means it judged the concerns.
-  if (concernsGated) return null;
-  const unjudged = assessment.concerns.filter(needsJudge);
+  // With a gate in front of the tool, reaching here means it allowed the
+  // concerns it saw. Anything it did not see is still unjudged.
+  const seen = new Set(judged.map(concern => JSON.stringify(concern)));
+  const unjudged = assessment.concerns.filter(concern => needsJudge(concern) && !seen.has(JSON.stringify(concern)));
   if (unjudged.length === 0) return null;
   return {
     allowed: false,
-    reason: `This command was not run. ${unjudged.map(describeConcern).join(' ')} `
-      + 'Nothing is configured to approve that here. Keep the work inside the project, '
-      + 'or give the user the exact command to run themselves.',
+    reason: `This command was not run. ${unjudged.map(describeConcern).join(' ')} Nothing has approved that. `
+      + `If an earlier cd moved the shell (it is in ${currentCwd}), use absolute paths or cd back first. `
+      + 'Otherwise keep the work inside the project, or give the user the exact command to run themselves.',
     layer: 'concern',
   };
 }

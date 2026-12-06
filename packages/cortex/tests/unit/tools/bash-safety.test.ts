@@ -851,6 +851,23 @@ describe('Bash safety layers', () => {
         }
       });
 
+      it('refuses a concern the gate could not have seen because an earlier cd moved the shell', async () => {
+        // The gate reads the command from the working directory. From there this stays in the project.
+        const command = 'echo x > ../notes.txt';
+        const moved = (cwd: string) => runSafetyChecks(command, project, cwd, { concernsGated: true });
+        expect((await moved(`${project}/sub`)).allowed).toBe(true);
+        expect(await moved(project)).toMatchObject({ allowed: true });
+        // With the shell in the project root, the same text leaves the project. Gated at the root, it was judged...
+        expect((await runSafetyChecks(command, project, project, { concernsGated: true })).assessment?.concerns.length).toBe(1);
+        // ...but gated from a deeper working directory, the write the shell would make was never seen.
+        const unseen = await runSafetyChecks(command, `${project}/sub`, project, { concernsGated: true });
+        expect(unseen).toMatchObject({ allowed: false, layer: 'concern' });
+        expect(unseen.reason).toMatch(/earlier cd moved the shell/);
+        // A person-only concern that only exists where the shell is: refused too.
+        expect(await runSafetyChecks('rm -rf .', `${project}/sub`, project, { concernsGated: true }))
+          .toMatchObject({ allowed: false, layer: 'concern' });
+      });
+
       it('counts extra project roots as the project', async () => {
         expect((await check('echo x > /work/other/a.txt')).layer).toBe('concern');
         expect((await check('echo x > /work/other/a.txt', { projectRoots: ['/work/other'] })).allowed).toBe(true);
