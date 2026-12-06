@@ -821,6 +821,36 @@ describe('Bash safety layers', () => {
         expect(result.assessment?.concerns.length).toBeGreaterThan(0);
       });
 
+      it.each([
+        ['a multi-line awk program', "awk '\n{ count[$1]++ }\nEND { for (k in count) print k, count[k] }\n' access.log"],
+        ['a multi-line python one-liner', "python3 -c '\nimport json\nprint(json.dumps({\"a\": 1}))\n'"],
+        ['a quoted flag', 'grep -rn "--no-verify" docs'],
+        ['a hash inside a word', 'curl -s https://example.com/page#section -o page.html'],
+        ['a comment with a quote in it', "echo start # don't stop here\necho end"],
+        ['a background command', 'node server.js > server.log 2>&1 &'],
+        ['a read loop that clears IFS', 'while IFS= read -r line; do echo "$line"; done < input.txt'],
+        ['an unquoted heredoc with a substitution', 'cat > stamp.txt <<EOF\nbuilt $(date) in ${PWD}\nEOF'],
+        ['a heredoc followed by a shell word', "cat > run.py <<'EOF'\nprint(1)\nEOF\necho wrote it; bash --version"],
+        ['a file longer than the command limit, written through a heredoc', `cat > big.txt <<'EOF'\n${'line of text\n'.repeat(1200)}EOF`],
+      ])('no longer refuses %s as obfuscation', async (_case, command) => {
+        expect(await check(command)).toMatchObject({ allowed: true });
+      });
+
+      it.each([
+        ['an encoded payload piped to a shell', 'echo cm0gLXJmIC8K | base64 -d | sh'],
+        ['an invisible character', 'echo a\u200Bb'],
+        ['a command spelled in hex escapes', "$'\\x72\\x6d' -rf build"],
+        ["another process's environment", 'cat /proc/1/environ'],
+      ])('still refuses %s', async (_case, command) => {
+        expect(await check(command)).toMatchObject({ allowed: false, layer: 'obfuscation' });
+      });
+
+      it('reads a command spelled to dodge a text match the way the shell does', async () => {
+        for (const command of ["r''m -rf /", 'a=rm; $a -rf /', 'cat <<EOF\n`rm -rf /`\nEOF']) {
+          expect(await check(command, { concernsGated: true })).toMatchObject({ allowed: false, layer: 'catastrophic' });
+        }
+      });
+
       it('counts extra project roots as the project', async () => {
         expect((await check('echo x > /work/other/a.txt')).layer).toBe('concern');
         expect((await check('echo x > /work/other/a.txt', { projectRoots: ['/work/other'] })).allowed).toBe(true);

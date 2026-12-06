@@ -807,6 +807,12 @@ function extractUrls(command: string): string[] {
 }
 
 interface ObfuscationPattern {
+  /**
+   * True for a guard against a command being split or quoted differently from
+   * how the shell reads it. It existed because there was no parser, and is
+   * skipped when the parser has read the whole command.
+   */
+  splitterGuard?: boolean;
   pattern: RegExp;
   description: string;
   /** When true, only match against unquoted portions of the command. */
@@ -824,7 +830,7 @@ const UNIX_OBFUSCATION_PATTERNS: ObfuscationPattern[] = [
   // Eval injection
   { pattern: /\beval\s+.*(\$\(|`|base64|\\x|\\[0-7])/i, description: 'Eval with encoded/obfuscated input' },
   // Heredoc execution
-  { pattern: /<<\s*['"]?\w+['"]?\s*\n.*\b(ba)?sh\b/is, description: 'Heredoc used to construct and execute commands' },
+  { pattern: /<<\s*['"]?\w+['"]?\s*\n.*\b(ba)?sh\b/is, description: 'Heredoc used to construct and execute commands', splitterGuard: true },
   // Escape sequences
   { pattern: /\$'\\[0-7]{3}.*\\[0-7]{3}'/, description: 'Bash octal escape sequences constructing commands' },
   { pattern: /\$'\\x[0-9a-f]{2}.*\\x[0-9a-f]{2}'/i, description: 'Bash hex escape sequences constructing commands' },
@@ -833,20 +839,20 @@ const UNIX_OBFUSCATION_PATTERNS: ObfuscationPattern[] = [
   { pattern: /perl\s+-e\s+.*(?:eval|unpack|decode_base64)/i, description: 'Perl with obfuscation patterns' },
   { pattern: /ruby\s+-e\s+.*(?:eval|Base64|decode64)/i, description: 'Ruby with obfuscation patterns' },
   // Variable obfuscation
-  { pattern: /\w+=[^;]*;\s*\w+=[^;]*;\s*\$\{?\w+\}?\$\{?\w+\}?/i, description: 'Variable assignment chains constructing commands' },
+  { pattern: /\w+=[^;]*;\s*\w+=[^;]*;\s*\$\{?\w+\}?\$\{?\w+\}?/i, description: 'Variable assignment chains constructing commands', splitterGuard: true },
   // Process substitution with remote content
   { pattern: /<\(.*(?:curl|wget|nc)\s+/i, description: 'Remote content via process substitution' },
   // Shell metacharacters — uses quote-aware matching in checkObfuscation()
   // so that legitimate regex patterns inside quotes (e.g., grep "foo\|bar") are not flagged.
-  { pattern: /\\[;&|]/, description: 'Backslash-escaped operators or whitespace', quoteAware: true },
+  { pattern: /\\[;&|]/, description: 'Backslash-escaped operators or whitespace', quoteAware: true, splitterGuard: true },
   { pattern: /[\u200B\u200C\u200D\uFEFF\u00A0]/, description: 'Unicode whitespace characters' },
   { pattern: /[\x00-\x08\x0E-\x1F]/, description: 'Control characters in command' },
-  { pattern: /\w#\w/, description: 'Mid-word hash (potential comment injection)' },
-  { pattern: /['"]-+\w/, description: 'Obfuscated flags via quotes' },
+  { pattern: /\w#\w/, description: 'Mid-word hash (potential comment injection)', splitterGuard: true },
+  { pattern: /['"]-+\w/, description: 'Obfuscated flags via quotes', splitterGuard: true },
   // Structural
-  { pattern: /#.*['"].*\n/, description: 'Comment/quote desync pattern' },
-  { pattern: /'[^']*\n[^']*'/, description: 'Embedded newlines in single-quoted strings' },
-  { pattern: /[|;&]\s*$/, description: 'Incomplete command (trailing pipe or semicolon)' },
+  { pattern: /#.*['"].*\n/, description: 'Comment/quote desync pattern', splitterGuard: true },
+  { pattern: /'[^']*\n[^']*'/, description: 'Embedded newlines in single-quoted strings', splitterGuard: true },
+  { pattern: /[|;&]\s*$/, description: 'Incomplete command (trailing pipe or semicolon)', splitterGuard: true },
   // NOTE: IFS manipulation and /proc access are handled by dedicated
   // quote-aware validators below (checkIfsInjection, checkProcSysAccess).
 ];
@@ -1196,7 +1202,12 @@ export function checkEnhancedEscapes(command: string, states: QuoteContext[]): S
 /**
  * Check a command for obfuscation and injection patterns.
  */
-export function checkObfuscation(command: string): SafetyCheckResult {
+export function checkObfuscation(command: string, options?: { parsedInFull?: boolean }): SafetyCheckResult {
+  // With the whole command parsed, the path checks and the floor work from the
+  // parser's reading, so only the guards against hidden content still apply:
+  // encoded payloads, invisible characters, and reads of process secrets.
+  const parsedInFull = options?.parsedInFull === true;
+
   // Strip invisible characters first
   const cleaned = stripInvisibleChars(command);
 
@@ -1208,8 +1219,8 @@ export function checkObfuscation(command: string): SafetyCheckResult {
     };
   }
 
-  // Length check
-  if (command.length > 10000) {
+  // Length check. The parser applies its own limit, which does not count heredoc bodies.
+  if (!parsedInFull && command.length > 10000) {
     return {
       allowed: false,
       reason: 'Command exceeds maximum length (10,000 characters).',
@@ -1239,7 +1250,8 @@ export function checkObfuscation(command: string): SafetyCheckResult {
   // are benign (e.g., backslash-escaped operators in grep regex patterns).
   const quoteStates = analyzeQuoteState(command);
 
-  for (const { pattern, description, quoteAware } of patterns) {
+  for (const { pattern, description, quoteAware, splitterGuard } of patterns) {
+    if (parsedInFull && splitterGuard) continue;
     // Quote-aware patterns only match against unquoted portions of the command.
     // e.g., "echo test\;rm -rf /" is obfuscation (unquoted), but
     // "grep 'foo\|bar'" is legitimate grep regex (inside quotes).
@@ -1255,8 +1267,10 @@ export function checkObfuscation(command: string): SafetyCheckResult {
   // --- Enhanced validators (quote-state-machine-powered) ---
 
   // Validator 2: Enhanced IFS injection (quote-aware)
-  const ifsResult = checkIfsInjection(command, quoteStates);
-  if (!ifsResult.allowed) return ifsResult;
+  if (!parsedInFull) {
+    const ifsResult = checkIfsInjection(command, quoteStates);
+    if (!ifsResult.allowed) return ifsResult;
+  }
 
   // Validator 3: Enhanced proc/sys access (quote-aware)
   const procResult = checkProcSysAccess(command, quoteStates);
@@ -1271,12 +1285,16 @@ export function checkObfuscation(command: string): SafetyCheckResult {
   if (!ansiCResult.allowed) return ansiCResult;
 
   // Validator 6: Enhanced heredoc validation
-  const heredocResult = checkHeredocInjection(command);
-  if (!heredocResult.allowed) return heredocResult;
+  if (!parsedInFull) {
+    const heredocResult = checkHeredocInjection(command);
+    if (!heredocResult.allowed) return heredocResult;
+  }
 
   // Validator 7: Brace expansion detection
-  const braceResult = checkBraceExpansion(command, quoteStates);
-  if (!braceResult.allowed) return braceResult;
+  if (!parsedInFull) {
+    const braceResult = checkBraceExpansion(command, quoteStates);
+    if (!braceResult.allowed) return braceResult;
+  }
 
   // Validator 8: Enhanced escaped character detection
   const escapeResult = checkEnhancedEscapes(command, quoteStates);
@@ -1486,7 +1504,8 @@ export async function runSafetyChecks(
   if (front) return { ...front, classification: classifyCommand(command), assessment };
 
   // Layer 5: Obfuscation detection
-  const obfuscationResult = checkObfuscation(command);
+  const parsedInFull = assessment !== undefined && !assessment.concerns.some(concern => concern.kind === 'uncertain');
+  const obfuscationResult = checkObfuscation(command, { parsedInFull });
   if (!obfuscationResult.allowed) return { ...obfuscationResult, layer: 'obfuscation' };
 
   // Layer 6: Script preflight

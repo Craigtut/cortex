@@ -273,6 +273,21 @@ describe('bash parser', () => {
       expect(script.scopes.find(s => s.redirects.some(r => r.effect === 'read'))).toBeDefined();
     });
 
+    it('reads backticks in an unquoted heredoc body as commands, and leaves a quoted body alone', () => {
+      const open = parser.parse('cat > README.md <<EOF\nRun `npm install` then `make`.\nEOF');
+      expect(open.commands.map(command => command.name?.source)).toEqual(['cat', 'npm', 'make']);
+      expect(open.scopes[find(open, 'npm').scope]!.kind).toBe('substitution');
+      expect(open.uncertain).toEqual([]);
+
+      const quoted = parser.parse("cat > README.md <<'EOF'\nRun `npm install`.\nEOF");
+      expect(quoted.commands.map(command => command.name?.source)).toEqual(['cat']);
+
+      const escaped = parser.parse('cat <<EOF\nA literal \\`tick\\`.\nEOF');
+      expect(escaped.commands.map(command => command.name?.source)).toEqual(['cat']);
+
+      expect(parser.parse('cat <<EOF\nan odd ` tick\nEOF').uncertain).toMatchObject([{ reason: 'unmodelled' }]);
+    });
+
     it('gives a redirect after a list or pipeline to its last command', () => {
       const script = parser.parse('cd /etc && echo x > hosts; cat a | tee b > c');
       expect(find(script, 'cd').redirects).toEqual([]);

@@ -22,7 +22,18 @@ describe.skipIf(process.platform === 'win32')('Unix Bash preflight ordering', ()
     ['an output redirect', `${quotedSearch} > report.txt`],
     ['a grep filename', `grep -n needle ${pattern}`],
     ['other escaped operators', String.raw`grep -n "\"one\;\"two" package.json`],
-  ])('preserves the operator block for %s', async (_case, command) => {
+  ])('reads an escaped operator inside quotes as text for %s, and leaves the verdict to the classifier', async (_case, command) => {
+    // The parser reads these in full, so the guard against a mis-split command does not apply.
+    const utilityComplete = vi.fn(async () => '{"decision":"allow"}');
+    const decision = await runSafetyChecks(command, workspace, workspace, { isAutoApprove: true, utilityComplete });
+    expect(decision.layer).not.toBe('obfuscation');
+    expect(utilityComplete).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['an unterminated quote', String.raw`grep "unterminated\|pattern`],
+    ['a command piped to a shell', String.raw`cat list.txt | sh; echo a\|b`],
+  ])('keeps the operator block when the command is not read in full: %s', async (_case, command) => {
     const utilityComplete = vi.fn(async () => '{"decision":"allow"}');
     const decision = await runSafetyChecks(command, workspace, workspace, { isAutoApprove: true, utilityComplete });
     expect(decision).toMatchObject({ allowed: false, layer: 'obfuscation' });
@@ -32,9 +43,9 @@ describe.skipIf(process.platform === 'win32')('Unix Bash preflight ordering', ()
   it.each([
     ['catastrophic', 'rm -rf /'],
     ['concern', 'echo hello > ~/cortex-safety-order-outside.txt'],
-    ['obfuscation', quotedSearch + String.raw` && echo a\|b`],
-    ['obfuscation', String.raw`echo $(echo a\|b)`],
     ['obfuscation', String.raw`grep "unterminated\|pattern`],
+    ['obfuscation', 'echo cm0gLXJmIC8K | base64 -d | sh'],
+    ['obfuscation', "eval $(printf '\\x72\\x6d')"],
   ])('stops at %s before consulting the classifier', async (layer, command) => {
     const utilityComplete = vi.fn(async () => '{"decision":"allow"}');
     const decision = await runSafetyChecks(command, workspace, workspace, { isAutoApprove: true, utilityComplete });

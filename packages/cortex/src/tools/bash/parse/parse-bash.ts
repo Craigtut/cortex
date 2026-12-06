@@ -46,7 +46,7 @@ export async function loadBashParser(): Promise<BashParser> {
 }
 
 interface Placement {
-  kind: 'script' | 'nested-script';
+  kind: 'script' | 'nested-script' | 'substitution';
   parent: number | null;
   depth: number;
 }
@@ -76,6 +76,7 @@ function parseInto(parser: Parser, script: ParsedScript, source: string, at: Pla
     tree.delete();
   }
   const lastCommand = script.commands.length;
+  const lastScope = script.scopes.length;
 
   const heredocLength = [
     ...script.commands.slice(firstCommand).flatMap(command => command.redirects),
@@ -83,6 +84,28 @@ function parseInto(parser: Parser, script: ParsedScript, source: string, at: Pla
   ].reduce((total, redirect: Redirect) => total + (redirect.heredoc?.body.length ?? 0), 0);
   if (source.length - heredocLength > limits.maxLength) {
     script.uncertain.push({ reason: 'too-long', detail: `${source.length - heredocLength} characters` });
+  }
+
+  // The grammar reads `$(…)` in a heredoc body but leaves backticks as text,
+  // and the shell runs both. Read each backtick span as the substitution it is.
+  const owners = [
+    ...script.commands.slice(firstCommand, lastCommand).map(command => ({ redirects: command.redirects, scope: command.scope })),
+    ...script.scopes.slice(firstScope, lastScope).map((scope, offset) => ({ redirects: scope.redirects, scope: firstScope + offset })),
+  ];
+  for (const owner of owners) {
+    for (const redirect of owner.redirects) {
+      if (!redirect.heredoc?.expands || !redirect.heredoc.body.includes('`')) continue;
+      const body = redirect.heredoc.body;
+      const spans = [...body.matchAll(/(?<!\\)`((?:[^`\\]|\\.)*)`/g)];
+      const unpaired = body.replace(/(?<!\\)`(?:[^`\\]|\\.)*`/g, '').replace(/\\`/g, '').includes('`');
+      if (unpaired || at.depth >= MAX_NESTING) {
+        script.uncertain.push({ reason: 'unmodelled', detail: 'backticks in a heredoc body' });
+        continue;
+      }
+      for (const span of spans) {
+        parseInto(parser, script, span[1]!, { kind: 'substitution', parent: owner.scope, depth: at.depth + 1 }, limits);
+      }
+    }
   }
 
   // Nested scripts append to the same list; only this parse's own commands are examined here.

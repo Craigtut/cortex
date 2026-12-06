@@ -140,8 +140,10 @@ class Assessment {
       this.enter(command.scope);
       const via = command.wrapped?.via.find(wrapper => wrapper === 'sudo' || wrapper === 'doas');
       if (via) this.concern({ kind: 'elevated', via, humanOnly: false });
-      for (const target of writeTargetsOf(command)) this.judge(target, command.scope);
-      this.apply(command);
+      const named = this.withReadableName(command);
+      this.floorOnParsed(named);
+      for (const target of writeTargetsOf(named)) this.judge(target, command.scope);
+      this.apply(named);
     }
 
     const concerns = [...this.concerns.values()];
@@ -207,6 +209,46 @@ class Assessment {
       detail: finding.reason,
       humanOnly: this.worstCaseIsProtected(),
     });
+  }
+
+  /**
+   * The floor also reads each command as the parser understood it, words
+   * dequoted and known variables filled in, so no spelling of a command
+   * (`r''m`, `X=rm; $X`, a comment that swallows a quote) can hide it from the
+   * floor's own reader.
+   */
+  private floorOnParsed(command: ParsedCommand): void {
+    if (command.name === null) return;
+    const words = [command.name, ...command.args].map((word) => {
+      const expansion = this.expand(word, command.scope);
+      return expansion.known && expansion.values.length === 1 && !expansion.values[0]!.pattern
+        ? `'${expansion.values[0]!.value.replace(/'/g, `'\\''`)}'`
+        : word.source;
+    });
+    this.floor(words.join(' '), this.cwd(command.scope));
+  }
+
+  /**
+   * A command whose name is spelled with a variable (`X=rm; $X -rf build`) is
+   * read under the name the variable holds. When the name cannot be worked
+   * out, nothing can be said about what runs, and a judge should know that.
+   */
+  private withReadableName(command: ParsedCommand): ParsedCommand {
+    const name = command.wrapped?.name ?? command.name;
+    if (name === null || literalValue(name) !== null) return command;
+    const expansion = this.expand(name, command.scope);
+    if (!expansion.known || expansion.values.length !== 1 || expansion.values[0]!.pattern) {
+      this.concern({
+        kind: 'uncertain',
+        detail: `the command to run is only known when it runs (${name.source})`,
+        humanOnly: false,
+      });
+      return command;
+    }
+    const readable: Word = { source: name.source, parts: [{ kind: 'literal', value: expansion.values[0]!.value }] };
+    return command.wrapped
+      ? { ...command, wrapped: { ...command.wrapped, name: readable } }
+      : { ...command, name: readable };
   }
 
   /**
@@ -358,6 +400,12 @@ class Assessment {
           break;
         case 'variable':
           options = this.variable(scope, part.name);
+          // Unquoted, a value with spaces or pattern characters becomes several
+          // words. Quoting is not recorded, so such a value is not relied on.
+          if (options?.some(value => /[\s*?[]/.test(value))) options = null;
+          break;
+        case 'opaque':
+          options = simpleBraceList(part.source);
           break;
         default:
           options = null;
@@ -454,6 +502,19 @@ class Assessment {
     const key = JSON.stringify(concern);
     if (!this.concerns.has(key)) this.concerns.set(key, concern);
   }
+}
+
+/**
+ * The words `pre{a,b}post` stands for, when that is all the word is: one brace
+ * list of plain text. Anything richer (nesting, ranges, quotes, expansions)
+ * stays unread.
+ */
+function simpleBraceList(source: string): string[] | null {
+  const plain = "[^{}$`'\"\\\\*?\\[\\]~\\s]*";
+  const match = new RegExp(`^(${plain})\\{(${plain})\\}(${plain})$`).exec(source);
+  if (!match || !match[2]!.includes(',')) return null;
+  const values = match[2]!.split(',').map(item => `${match[1]}${item}${match[3]}`);
+  return values.length <= MAX_VALUES ? values : null;
 }
 
 function effectiveBase(command: ParsedCommand): string | null {

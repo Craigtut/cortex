@@ -273,6 +273,8 @@ Detect obfuscation and injection patterns before execution. Commands matching th
 | IFS | `IFS` variable manipulation |
 | Proc access | Access to `/proc/*/environ` |
 
+**Two kinds of Unix guard.** Some guard against content hidden from any reader: encoded payloads piped to a shell, `eval` on encoded input, octal and hex escapes, invisible and control characters, remote content through process substitution, the polyglot patterns, `printf` byte sequences, reads of `/proc/*/environ`. Those always apply. The rest guarded against a command being split or quoted differently from how the shell reads it, back when the checks worked on text: heredoc execution, variable chains, backslash-escaped operators, mid-word hash, quoted flags, comment and quote desync, embedded newlines in single quotes, incomplete commands, the 10,000 character limit, `IFS`, substitutions in an unquoted heredoc, and brace expansion. On macOS and Linux they are skipped when the parser has read the whole command, because the path checks and the floor then work from the parser's reading (the floor reads both the raw text and each parsed command with its words dequoted and known variables filled in). They still apply when the parse is incomplete: a syntax error, a command piped to a shell, a command over the parser's length limit. In the baseline benchmark run these guards were the most frequent refusal: a multi-line `awk '...'` or `python3 -c '...'` matched "embedded newlines in single-quoted strings".
+
 **PowerShell patterns:**
 
 | Category | Patterns |
