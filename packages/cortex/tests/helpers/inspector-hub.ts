@@ -26,10 +26,13 @@ export interface FakeHub {
   waitFor(predicate: () => boolean, timeoutMs?: number): Promise<void>;
   dropConnection(): void;
   close(): Promise<void>;
+  /** Which protocol versions the hub accepts in the challenge; refusals get an `auth.error`. Default: all. */
+  acceptVersion: (v: number) => boolean;
 }
 
 export async function startFakeHub(key: Buffer): Promise<FakeHub> {
   let socket: Socket | null = null;
+  let acceptVersion = (_v: number): boolean => true;
   let nextCommand = 1;
   const state = {
     upgrades: 0,
@@ -66,7 +69,12 @@ export async function startFakeHub(key: Buffer): Promise<FakeHub> {
         if (!line) continue;
         const msg = JSON.parse(line) as AppToHub;
         state.messages.push(msg);
-        if (msg.t === 'auth.challenge') {
+        if (msg.t === 'auth.challenge' && !acceptVersion(msg.v)) {
+          send({ t: 'auth.error', message: `protocol ${msg.v} is not supported by this hub` });
+          // Hang up shortly after, so anything the app sends past the refusal is still recorded.
+          setTimeout(() => sock.destroy(), 50);
+          return;
+        } else if (msg.t === 'auth.challenge') {
           nonceA = msg.nonceA;
           nonceH = createNonce();
           send({ t: 'auth.response', nonceH, proofH: hubProof(key, nonceA, nonceH) });
@@ -124,6 +132,12 @@ export async function startFakeHub(key: Buffer): Promise<FakeHub> {
       }
     },
     dropConnection: () => socket?.destroy(),
+    get acceptVersion() {
+      return acceptVersion;
+    },
+    set acceptVersion(fn) {
+      acceptVersion = fn;
+    },
     close: () =>
       new Promise<void>((resolve) => {
         for (const sock of sockets) sock.destroy();
