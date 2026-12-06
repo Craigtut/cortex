@@ -10,6 +10,7 @@ import { describe, it, expect, vi } from 'vitest';
 const mockComplete = vi.fn();
 
 vi.mock('../../src/model-runtime.js', () => ({
+  streamModelSimple: (...args: unknown[]) => ({ result: () => mockComplete(...args) }),
   streamModel: (...args: unknown[]) => ({ result: () => mockComplete(...args) }),
 }));
 
@@ -64,6 +65,7 @@ function createLoop(configOverrides?: Partial<AgentLoopConfig>): AgentLoop {
 
 function completionResult(costTotal: number) {
   return {
+    stopReason: 'stop',
     content: 'result text',
     usage: {
       input: 100,

@@ -82,7 +82,10 @@ export function streamOllama(rawModel: Model<string>, context: TranscriptContext
   };
   const started = performance.now();
   const metrics: OllamaMetrics = { model: model.id, contextWindow: runtime.contextWindow, totalMs: 0 };
-  const signal = AbortSignal.any([AbortSignal.timeout(options.timeoutMs ?? 600_000), ...(options.signal ? [options.signal] : [])]);
+  const timeoutMs = options.timeoutMs ?? 600_000;
+  const signals = options.signal ? [options.signal] : [];
+  if (Number.isFinite(timeoutMs)) signals.push(AbortSignal.timeout(timeoutMs));
+  const signal = AbortSignal.any(signals);
   void (async () => {
     try {
       signal.throwIfAborted();

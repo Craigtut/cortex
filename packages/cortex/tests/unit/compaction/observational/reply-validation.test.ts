@@ -78,6 +78,18 @@ describe('reflector replies', () => {
 });
 
 describe('observer replies', () => {
+  it.each(['', '<observations>\n'])('reads dated notes before legacy hints with wrapper %j', prefix => {
+    const notes = 'Date: Dec 5, 2026\n\n* (18:30) User selected low effort.';
+    const parsed = parseObserverOutput(prefix + notes + '\n<current-task>Checking the build</current-task>');
+    expect(parsed).toEqual({ observations: notes, currentTask: 'Checking the build' });
+  });
+
+  it('accepts plain bullets and an explicit empty judgment', () => {
+    expect(parseObserverOutput('- Keep the local model.').observations).toBe('- Keep the local model.');
+    expect(parseObserverOutput('NO_NEW_OBSERVATIONS').observations).toBe('');
+    expect(() => parseObserverOutput('<suggested-response>Try again</suggested-response>')).toThrow();
+  });
+
   it('an empty reply lands no chunk and leaves the watermark', async () => {
     const buffering = new BufferingCoordinator();
     buffering.launchObserver(vi.fn<CompleteFn>().mockResolvedValue(''), [userMsg('x')], 1, null, {
@@ -88,8 +100,8 @@ describe('observer replies', () => {
     expect(buffering.getCompletedChunks()).toEqual({ chunks: [], watermark: 0 });
   });
 
-  it('rejects a reply without an observations block, and one cut off inside it', () => {
-    expect(() => parseObserverOutput('I cannot help with that.')).toThrow(/observations|empty/);
+  it('rejects a refusal and an unfinished legacy block', () => {
+    expect(() => parseObserverOutput('I cannot help with that.')).toThrow(/no recognizable notes/);
     expect(() => parseObserverOutput('<observations>\n* (10:00) started the refactor and then')).toThrow(/observations|empty/);
   });
 

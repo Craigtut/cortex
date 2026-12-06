@@ -15,7 +15,7 @@ import type { CompleteFn } from './types.js';
 import type { AgentMessage } from '../../context-manager.js';
 import { chunkFromOutput } from './buffering.js';
 import type { BufferingCoordinator } from './buffering.js';
-import { MemoryCallError, MemoryCallTimeoutError, reasonOf } from './calls.js';
+import { MemoryCallError, reasonOf } from './calls.js';
 import type { CallPolicy } from './calls.js';
 import type { MemoryCallTrigger, MemoryHealth } from './health.js';
 import { runObserver } from './observer.js';
@@ -61,17 +61,18 @@ export class InBandObserver {
     const { buffering } = this.ports;
     let observed = false;
     const stop = (error: Error): CatchUpResult => ({ observed, error });
-    if (!(await buffering.observerSettledUnless(signal))) {
-      // The pass's deadline ran out on the observer already running: the
-      // memory model did not answer in time, so count it as a failure and
-      // the next pass, degraded, does not wait again. An abort is the
-      // caller's choice.
-      const reason = reasonOf(signal);
-      if (reason instanceof MemoryCallTimeoutError) this.recordFailure(trigger, reason);
-      return stop(reason);
-    }
     while (buffering.getWatermark() < end) {
+      if (buffering.isObserverInFlight()) {
+        // A foreground deadline releases the waiter. The worker may start the next piece as it lands.
+        if (!(await buffering.observerSettledUnless(signal, trigger === 'activation'))) {
+          return stop(signal.aborted ? reasonOf(signal) : new Error('Background observer is still running'));
+        }
+        continue;
+      }
       if (signal.aborted) return stop(reasonOf(signal));
+      if (trigger === 'activation' && buffering.ledger.paused) {
+        return stop(this.ports.health.lastError ?? new Error('Background observation is paused'));
+      }
       if (isStale?.()) return stop(new Error('The pass was abandoned'));
       const from = buffering.getWatermark();
       const to = Math.min(pieceEnd(history, from, this.ports.observerConfig().maxInputTokens), end);
@@ -110,7 +111,7 @@ export class InBandObserver {
         messages,
         this.ports.logText() || null,
         this.ports.observerConfig(),
-        { policy: this.ports.policy(), ...(signal ? { signal } : {}) },
+        { policy: { ...this.ports.policy(), onAttempt: (n, error) => span.attempt(n, error, messages.length) }, ...(signal ? { signal } : {}) },
       );
       this.ports.health.succeeded();
       span.end('ok', { output: output.observations });

@@ -179,7 +179,7 @@ describe('transformContext never throws', () => {
 });
 
 describe('a hung background observer and in-band passes', () => {
-  it('blocks one pass, then degrades instead of waiting again', async () => {
+  it('bounds foreground waiting once and leaves a slow worker healthy', async () => {
     // Each pass may wait 150ms; the background call would only fail after
     // three 400ms attempts and two backoffs, about 4.2s.
     const engine = new ObservationalMemoryEngine({ blockingBudgetMs: 150, callTimeoutMs: 400, maxAttempts: 3, bufferMinTokens: 10 });
@@ -201,13 +201,13 @@ describe('a hung background observer and in-band passes', () => {
       waits.push(Date.now() - started);
     }
 
-    // The first pass waited its budget out and degraded memory.
+    // The caller spent its wait budget, but the worker still owns a healthy request.
     expect(waits[0]).toBeGreaterThanOrEqual(140);
-    expect(errors).toHaveLength(1);
-    expect(errors[0]).toMatchObject({ operation: 'observe', trigger: 'activation', consecutiveFailures: 1 });
+    expect(errors).toHaveLength(0);
     // The rest sent their requests without waiting.
     expect(waits[1]).toBeLessThan(50);
     expect(waits[2]).toBeLessThan(50);
+    engine.abort();
     // Nothing called the model beside the one background call.
     expect(complete).toHaveBeenCalledTimes(1);
   }, 10_000);

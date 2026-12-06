@@ -552,6 +552,9 @@ function memoryRunItem(run: MemoryRunState): MemoryEventItem {
       ? `Reflector compressed observations ${formatTokens(run.tokensBefore)} to ${formatTokens(run.tokensAfter)} in ${formatDuration(run.endedAt - run.startedAt)}.`
       : `${what} ran ${formatDuration(run.endedAt - run.startedAt)} (${run.trigger}${run.inputRange ? `, messages ${run.inputRange[0]}-${run.inputRange[1]}` : ''}).`;
   } else sentence = `${what} ${run.outcome}${run.error ? `: ${run.error}` : ''}.`;
+  for (const retry of run.retries ?? []) {
+    sentence += ` Retried ${retry.messageCount} messages on attempt ${retry.attempt} after ${retry.reason}.`;
+  }
   return {
     id: run.id,
     kind: run.operation,
@@ -568,6 +571,7 @@ function memoryRunItem(run: MemoryRunState): MemoryEventItem {
       ...(run.nextRef ? { next: run.nextRef } : {}),
     },
     numbers: {
+      ...(run.retries && { attempts: 1 + run.retries.length }),
       ...(run.inputTokens !== null ? { inputTokens: run.inputTokens } : {}),
       ...(run.tokensBefore !== null ? { tokensBefore: run.tokensBefore } : {}),
       ...(run.tokensAfter !== null ? { tokensAfter: run.tokensAfter } : {}),

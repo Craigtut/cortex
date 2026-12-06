@@ -47,7 +47,10 @@ describe('wireLoopEvents', () => {
     const t = setup();
     t.emit({ type: 'turn_end', message: { role: 'assistant', content: [], usage } });
     expect(t.compaction.updateCurrentContextTokenCount).toHaveBeenCalledWith(33);
-    expect(t.compaction.memory.onTurnEnd).toHaveBeenCalledWith(33, 100_000, t.state.messages, 0);
+    expect(t.compaction.memory.onTurnEnd).toHaveBeenCalledWith(33, 100_000, t.state.messages, 0, expect.any(Function));
+    t.state.messages = [{ role: 'user', content: 'later', timestamp: 1 }];
+    const liveHistory = t.compaction.memory.onTurnEnd.mock.calls[0]![4];
+    expect(liveHistory()).toEqual(t.state.messages);
     expect(t.ledger.snapshot().totalTurns).toBe(1);
     expect(t.ledger.totalCost).toBe(0.5);
   });
@@ -58,7 +61,7 @@ describe('wireLoopEvents', () => {
     // still finds cache-write input.
     t.emit({ type: 'turn_end', message: { role: 'assistant', content: [], usage: { cacheWrite: 7 } } });
     expect(t.compaction.updateCurrentContextTokenCount).toHaveBeenCalledWith(7);
-    expect(t.compaction.memory.onTurnEnd).toHaveBeenCalledWith(7, 100_000, t.state.messages, 0);
+    expect(t.compaction.memory.onTurnEnd).toHaveBeenCalledWith(7, 100_000, t.state.messages, 0, expect.any(Function));
     expect(t.ledger.snapshot().totalTurns).toBe(1);
     expect(t.ledger.totalCost).toBe(0);
   });

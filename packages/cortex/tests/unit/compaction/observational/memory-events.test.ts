@@ -61,7 +61,7 @@ function seed(piAgent: PiAgent): void {
 }
 
 describe('memory events', () => {
-  it('reports each failed background call, counting the failures in a row', async () => {
+  it('reports a failed batch once across idle passes', async () => {
     const { loop, piAgent } = createLoop();
     loop.getCompactionManager().memory.setCompleteFn(
       vi.fn<CompleteFn>().mockRejectedValue(new Error('500 internal server error')),
@@ -73,7 +73,7 @@ describe('memory events', () => {
     await loop.digestIdle();
     await loop.digestIdle();
 
-    expect(errors.map(([info]) => info.consecutiveFailures)).toEqual([1, 2]);
+    expect(errors.map(([info]) => info.consecutiveFailures)).toEqual([1]);
     const [first, origin] = errors[0]!;
     expect(first).toMatchObject({ operation: 'observe', trigger: 'idle', attempts: 1, outcome: 'retry-later' });
     expect(first.error.message).toContain('500');
@@ -84,7 +84,6 @@ describe('memory events', () => {
     const { loop, piAgent } = createLoop();
     const complete = vi.fn<CompleteFn>()
       .mockRejectedValueOnce(new Error('500 internal server error'))
-      .mockRejectedValueOnce(new Error('500 internal server error'))
       .mockResolvedValue(OBSERVED);
     loop.getCompactionManager().memory.setCompleteFn(complete);
     const recovered: MemoryRecoveredInfo[] = [];
@@ -93,15 +92,16 @@ describe('memory events', () => {
 
     await loop.digestIdle();
     await loop.digestIdle();
-    // Precondition: two failures, no recovery yet.
+    // A repaired provider can be re-armed without replacing the completion.
     expect(recovered).toEqual([]);
+    loop.getCompactionManager().memory.resumeBackgroundObservation();
     await loop.digestIdle();
     piAgent.state.messages.push({ role: 'user', content: 'more '.repeat(6_000), timestamp: 3 } as AgentMessage);
     await loop.digestIdle();
 
-    expect(complete).toHaveBeenCalledTimes(4);
+    expect(complete).toHaveBeenCalledTimes(3);
     expect(recovered).toHaveLength(1);
-    expect(recovered[0]!.failures).toBe(2);
+    expect(recovered[0]!.failures).toBe(1);
   });
 
   it('reports an in-band failure as a partial swap', async () => {

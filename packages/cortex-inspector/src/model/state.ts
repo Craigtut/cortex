@@ -110,6 +110,7 @@ export interface MemorySnapshot {
 }
 
 export interface MemoryRunState {
+  retries: Array<{ attempt: number; reason: string; messageCount: number }> | null;
   id: string;
   operation: 'observer' | 'reflector';
   loopPath: string | null;

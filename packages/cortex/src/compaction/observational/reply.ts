@@ -2,11 +2,8 @@
  * Reading the observer's and reflector's replies, and the error a reply that
  * cannot be used raises.
  *
- * A reply is unusable when it is empty, has no `<observations>` block, or
- * opens the block without closing it (the model stopped mid-output). Each is
- * a failed call, not an empty result: treating it as a result would record
- * nothing for messages that then leave context, or replace the whole log
- * with nothing.
+ * The observer accepts plain notes and legacy blocks. The reflector replaces
+ * the complete memory log, so its output must carry a closed block.
  */
 
 export type MemoryReplyProblem = 'empty' | 'unparseable' | 'truncated' | 'repetitive' | 'not-smaller';
@@ -44,4 +41,32 @@ export function readObservationsBlock(raw: string, role: 'observer' | 'reflector
     throw new MemoryReplyError('truncated', `The ${role} reply ends inside its <observations> block`);
   }
   return raw.slice(start, start + close.index).trim();
+}
+
+/** A complete list can be read without wrappers. A legacy hint starts a new section. */
+export function readObserverNotes(raw: string): string {
+  const text = raw.trim();
+  if (!text) throw new MemoryReplyError('empty', 'The observer returned an empty reply');
+  if (text === 'NO_NEW_OBSERVATIONS') return '';
+
+  const hints = /^(?:[ \t]*)<(current-task|suggested-response)>/im.exec(text);
+  const notes = text.slice(0, hints?.index ?? text.length).trim();
+  if (/^\s*<observations>/im.test(notes)) {
+    if (/<\/observations>/i.test(notes)) return readObservationsBlock(notes, 'observer');
+    // A complete following section establishes the boundary of a missing close tag.
+    if (!hints || !text.slice(hints.index).toLowerCase().includes(`</${hints[1]!.toLowerCase()}>`)) {
+      throw new MemoryReplyError('truncated', 'The observer reply ends inside its <observations> block');
+    }
+  }
+  const body = notes.replace(/^<observations>\s*/i, '').trim();
+  if (/^(?:(?:[-*•]|\d+[.)])\s+|[🔴🟡🟢✅]\s+)\S/mu.test(body)) return body;
+  throw new MemoryReplyError('unparseable', 'The observer returned no recognizable notes');
+}
+
+/** An interrupted stream or a provider HTTP error carrying its retry instructions. */
+export class ObserverTransportError extends Error {
+  constructor(message: string, readonly status?: number, readonly retryAfterMs?: number) {
+    super(message);
+    this.name = 'ObserverTransportError';
+  }
 }

@@ -22,10 +22,10 @@ import type { AgentMessage } from '../../context-manager.js';
 import type { ObservationChunk, ObserverOutput, ReflectorOutput } from './types.js';
 import { ObservationLedger } from './ledger.js';
 import type { LedgerState, RangedChunk } from './ledger.js';
-import { runObserver } from './observer.js';
+import { ObserverBatch } from './observer-batch.js';
 import { runReflector } from './reflector.js';
 import { observableHistoryTokens } from '../message-tokens.js';
-import { MemoryCallError, SINGLE_ATTEMPT } from './calls.js';
+import { MemoryCallError, MemoryCallTimeoutError, SINGLE_ATTEMPT } from './calls.js';
 import type { CallPolicy } from './calls.js';
 import type { MemoryCallOutcomes, MemoryCallTrigger } from './health.js';
 import { failureOutcome, MemoryTrace } from './trace.js';
@@ -52,7 +52,8 @@ export class BufferingCoordinator {
 
   /** Which messages are observed, buffered, or pending, by index. */
   readonly ledger = new ObservationLedger();
-  private inFlightObserver: { promise: Promise<ObserverOutput>; token: number } | null = null;
+  private inFlightObserver: { promise: Promise<ObserverOutput>; batch: ObserverBatch; waitExpired: boolean } | null = null;
+  private readonly observerPolicy: () => CallPolicy;
   private inFlightReflector: Promise<ReflectorOutput> | null = null;
   private bufferedReflection: { observations: string; compressionLevel: number; input: string } | null = null;
   private aborted: boolean = false;
@@ -69,8 +70,9 @@ export class BufferingCoordinator {
    * @param options.outcomes - Told how each background call ended
    * @param options.trace - Where call starts and ends are reported
    */
-  constructor(options: { policy?: () => CallPolicy; outcomes?: MemoryCallOutcomes; trace?: MemoryTrace } = {}) {
+  constructor(options: { policy?: () => CallPolicy; observerPolicy?: () => CallPolicy; outcomes?: MemoryCallOutcomes; trace?: MemoryTrace } = {}) {
     this.policy = options.policy ?? ((): CallPolicy => SINGLE_ATTEMPT);
+    this.observerPolicy = options.observerPolicy ?? this.policy;
     this.outcomes = options.outcomes ?? null;
     this.trace = options.trace ?? new MemoryTrace();
   }
@@ -131,6 +133,7 @@ export class BufferingCoordinator {
   shouldBuffer(unobservedTokens: number, bufferInterval: number): boolean {
     return (
       unobservedTokens >= bufferInterval &&
+      !this.ledger.paused &&
       !this.isObserverInFlight() &&
       !this.aborted
     );
@@ -161,8 +164,9 @@ export class BufferingCoordinator {
     config: { previousObserverTokens: number; observerInstruction?: string; maxInputTokens?: number },
     logger?: { warn: (msg: string) => void },
     trigger: MemoryCallTrigger = 'buffer',
+    onLanded?: () => void,
   ): void {
-    if (this.aborted) return;
+    if (this.aborted || this.inFlightObserver || !messages.length || this.ledger.paused) return;
 
     const token = this.ledger.begin(endIndex);
     const span = this.trace.start({
@@ -171,11 +175,12 @@ export class BufferingCoordinator {
       range: [endIndex - messages.length, endIndex],
       messageCount: messages.length,
     });
-    const promise = runObserver(complete, messages, previousObservations, config, {
-      policy: this.policy(),
-      signal: this.lifetime.signal,
-    });
-    const flight = { promise, token };
+    const batch = new ObserverBatch(messages, config);
+    const promise = batch.run(complete, previousObservations, {
+      ...this.observerPolicy(),
+      onAttempt: (attempt, error) => span.attempt(attempt, error, batch.messages.length),
+    }, length => this.ledger.shorten(token, length));
+    const flight = { promise, batch, waitExpired: false };
     this.inFlightObserver = flight;
 
     promise
@@ -184,7 +189,6 @@ export class BufferingCoordinator {
           span.end('cancelled');
           return;
         }
-        this.outcomes?.succeeded('observe');
         // Invalidated: this call no longer owns the in-flight slot, which
         // may hold a newer call, and its range no longer maps.
         if (this.inFlightObserver !== flight) {
@@ -192,20 +196,25 @@ export class BufferingCoordinator {
           return;
         }
         this.inFlightObserver = null;
+        if (!this.ledger.land(token, chunkFromOutput(output, batch.messages))) {
+          span.end('stale');
+          return;
+        }
+        this.outcomes?.succeeded('observe');
         span.end('ok', { output: output.observations });
-
-        this.ledger.land(token, chunkFromOutput(output, messages));
+        onLanded?.();
       })
       .catch((err: unknown) => {
-        const message = err instanceof Error ? err.message : String(err);
-        if (logger) {
-          logger.warn(`Observer buffer call failed: ${message}`);
+        if (this.inFlightObserver !== flight) {
+          span.end(this.aborted ? 'cancelled' : 'stale');
+          return;
         }
+        this.inFlightObserver = null;
+        this.ledger.pause(token);
+        const message = err instanceof Error ? err.message : String(err);
+        logger?.warn(`Observer ${trigger} call failed: ${message}`);
         span.end(failureOutcome(err), { error: err });
         this.reportFailure('observe', trigger, err);
-        if (this.inFlightObserver !== flight) return;
-        this.inFlightObserver = null;
-        this.ledger.drop(token);
       });
   }
 
@@ -230,8 +239,10 @@ export class BufferingCoordinator {
    * for them.
    */
   invalidateObserver(): void {
+    this.inFlightObserver?.batch.controller.abort();
     this.ledger.invalidatePending();
     this.inFlightObserver = null;
+    this.ledger.resume();
   }
 
   // -------------------------------------------------------------------------
@@ -426,8 +437,10 @@ export class BufferingCoordinator {
 
   /** Forget the work in flight and any buffered reflection. */
   private invalidateInFlight(): void {
+    this.inFlightObserver?.batch.controller.abort();
     this.ledger.invalidatePending();
     this.inFlightObserver = null;
+    this.ledger.resume();
     this.inFlightReflector = null;
     this.bufferedReflection = null;
   }
@@ -441,9 +454,16 @@ export class BufferingCoordinator {
   abort(): void {
     this.aborted = true;
     this.lifetime.abort();
+    this.inFlightObserver?.batch.controller.abort();
     this.ledger.invalidatePending();
     this.inFlightObserver = null;
+    this.ledger.resume();
     this.inFlightReflector = null;
+  }
+
+  /** Allow another batch after an explicit retry or a change of utility model. */
+  resumeObserver(): void {
+    this.ledger.resume();
   }
 
   /**
@@ -476,12 +496,17 @@ export class BufferingCoordinator {
    * hold a gate while waiting need this bound: an unbounded await on a
    * hung provider request would wedge the gate. Never rejects.
    */
-  async observerSettledUnless(signal: AbortSignal): Promise<boolean> {
-    const inFlight = this.inFlightObserver?.promise;
-    if (!inFlight) return true;
+  async observerSettledUnless(signal: AbortSignal, activation = false): Promise<boolean> {
+    const flight = this.inFlightObserver;
+    if (!flight) return true;
+    if (activation && flight.waitExpired) return false;
+    const inFlight = flight.promise;
     if (signal.aborted) return false;
     return new Promise((resolve) => {
-      const onAbort = (): void => resolve(false);
+      const onAbort = (): void => {
+        if (activation && signal.reason instanceof MemoryCallTimeoutError) flight.waitExpired = true;
+        resolve(false);
+      };
       signal.addEventListener('abort', onAbort, { once: true });
       const settle = (): void => {
         signal.removeEventListener('abort', onAbort);
@@ -533,7 +558,7 @@ export class BufferingCoordinator {
    *   ascending, as the history was before the removal
    */
   onSourceRemoved(postSlotIndices: readonly number[]): void {
-    if (this.ledger.onRemoved(postSlotIndices)) this.inFlightObserver = null;
+    if (this.ledger.onRemoved(postSlotIndices)) this.invalidateObserver();
   }
 }
 

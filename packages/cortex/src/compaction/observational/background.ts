@@ -35,6 +35,9 @@ export interface BackgroundObservationPorts {
 }
 
 export class BackgroundObservation {
+  /** Read the live source after a batch lands, including turns appended during its request. */
+  private checkBacklog: (() => void) | undefined;
+
   constructor(private readonly ports: BackgroundObservationPorts) {}
 
   /**
@@ -48,8 +51,10 @@ export class BackgroundObservation {
    * @param contextWindow - Current context window size
    * @param history - The post-slot history
    */
-  onTurnEnd(totalTokens: number, contextWindow: number, history: AgentMessage[]): void {
+  onTurnEnd(totalTokens: number, contextWindow: number, history: AgentMessage[], liveHistory?: () => AgentMessage[]): void {
+    this.checkBacklog = liveHistory ? () => this.onTurnEnd(totalTokens, contextWindow, liveHistory(), liveHistory) : undefined;
     if (!this.ports.completeFn() || contextWindow <= 0) return;
+    if (this.ports.buffering.isObserverInFlight()) return;
     const config = this.ports.config();
     const buffering = this.ports.buffering;
 
@@ -90,6 +95,7 @@ export class BackgroundObservation {
       this.ports.observerConfig(),
       this.ports.logger() ?? undefined,
       trigger,
+      trigger === 'buffer' ? () => this.checkBacklog?.() : undefined,
     );
   }
 

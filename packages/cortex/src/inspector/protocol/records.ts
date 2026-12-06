@@ -244,7 +244,8 @@ export interface RecordDataMap {
     thresholds: MemoryThresholds;
     utilization?: number;
   };
-  'memory.observer_start': { runId: string; trigger: MemoryTrigger; inputRange?: [number, number]; inputTokens?: number };
+  'memory.observer_start': { runId: string; tracksAttempts?: boolean; trigger: MemoryTrigger; inputRange?: [number, number]; inputTokens?: number };
+  'memory.observer_retry': { runId: string; attempt: number; reason: string; messageCount: number };
   'memory.observer_end': {
     runId: string;
     outcome: 'ok' | 'error' | 'cancelled' | 'stale';

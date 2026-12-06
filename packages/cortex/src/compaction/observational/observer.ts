@@ -19,7 +19,7 @@ import type { ObserverOutput } from './types.js';
 import { OBSERVER_SYSTEM_PROMPT } from './constants.js';
 import { charsForTokens, estimateTokens } from '../../token-estimator.js';
 import { isSystemMessage } from '../../system-transcript.js';
-import { MemoryReplyError, readObservationsBlock } from './reply.js';
+import { MemoryReplyError, readObserverNotes } from './reply.js';
 import { applyBookend } from '../microcompaction.js';
 import { observableHistoryTokens } from '../message-tokens.js';
 import { callWithPolicy, SINGLE_ATTEMPT } from './calls.js';
@@ -301,17 +301,10 @@ function isToolResultText(msg: AgentMessage, part: LoosePart): boolean {
 /**
  * Parse the raw LLM output from the observer.
  *
- * Extracts content from `<observations>`, `<current-task>`, and
- * `<suggested-response>` XML blocks with simple string matching (not a DOM
- * parser). The `<observations>` block is required and must be closed; the
- * hints are optional and lenient. A well-formed but empty block is a valid
- * judgment that the span held nothing worth recording.
- *
- * @throws MemoryReplyError when the reply is empty, has no observations
- *   block, or ends inside it
+ * Read plain notes and optional legacy continuation hints.
  */
 export function parseObserverOutput(raw: string): ObserverOutput {
-  const observations = readObservationsBlock(raw, 'observer');
+  const observations = readObserverNotes(raw);
   const rawTask = extractTagContent(raw, 'current-task');
   const rawSuggested = extractTagContent(raw, 'suggested-response');
 
@@ -549,6 +542,17 @@ export async function runObserver(
   },
   call: { policy?: CallPolicy; signal?: AbortSignal } = {},
 ): Promise<ObserverOutput> {
+  return callWithPolicy(prepareObserverAttempt(complete, messages, previousObservations, config),
+    call.policy ?? SINGLE_ATTEMPT, call.signal);
+}
+
+/** Build a single request. Retries reuse it until a provider rejects its input size. */
+export function prepareObserverAttempt(
+  complete: CompleteFn,
+  messages: AgentMessage[],
+  previousObservations: string | null,
+  config: { previousObserverTokens: number; observerInstruction?: string; maxInputTokens?: number },
+): (signal: AbortSignal, onProgress?: () => void) => Promise<ObserverOutput> {
   const systemPrompt = buildObserverPrompt(
     previousObservations,
     config.previousObserverTokens,
@@ -563,12 +567,14 @@ export async function runObserver(
     config.previousObserverTokens,
   );
 
-  return callWithPolicy(async (signal) => {
-    const raw = await complete({ systemPrompt, messages: observerMessages }, { purpose: 'observer', signal });
+  return async (signal, onProgress) => {
+    const raw = await complete({ systemPrompt, messages: observerMessages }, {
+      purpose: 'observer', signal, ...(onProgress && { onProgress }),
+    });
     const output = parseObserverOutput(raw);
     if (detectDegenerateRepetition(output.observations)) {
       throw new MemoryReplyError('repetitive', 'The observer reply repeats one line over and over');
     }
     return output;
-  }, call.policy ?? SINGLE_ATTEMPT, call.signal);
+  };
 }

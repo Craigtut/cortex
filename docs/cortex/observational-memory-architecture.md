@@ -85,7 +85,7 @@ A swap keeps the most recent messages as they are: units (a tool call with its r
 
 ### 12. Failures are bounded and change nothing
 
-Every observer and reflector call runs under a policy: a timeout per attempt, quick retries for errors worth retrying, and the caller's abort ending the call at once. A call that fails after its attempts changes nothing it would have recorded: unobserved messages stay in context and a failed reflection keeps the current log. One failure puts memory into a degraded mode in which a request never waits on a memory call; background calls keep trying, and their first success recovers it. Memory failures never reach the loop's general `onError`.
+A background observer owns one range and its retry budget across turns. Appends accumulate behind it. A foreground wait can expire while the observer continues streaming. A failed batch leaves the source in place and emits a memory error. The next successful memory call reports recovery.
 
 ### 13. Explicit compaction and observation
 
@@ -208,15 +208,16 @@ interface ObservationalMemoryConfig {
   tailMaxTokens?: number;
 
   /**
-   * Wall-clock bound on each observer or reflector attempt.
+   * In-band and reflector attempt deadline. An explicit value also caps background attempts unless overridden.
    * @default 60_000
    */
   callTimeoutMs?: number;
+  backgroundObserverStartupMs?: number; // Default 600,000 ms until first text or thinking.
+  backgroundObserverStallMs?: number;   // Default 300,000 ms between output deltas.
+  backgroundObserverMaxMs?: number;     // Default unlimited. Optional total deadline.
 
   /**
-   * Attempts per observer or reflector call, the first included. Quick
-   * retries (1s, then 2s) for errors worth retrying; authentication and
-   * context-overflow errors are not retried.
+   * Maximum attempts, including the initial request.
    * @default 3
    */
   maxAttempts?: number;
@@ -441,41 +442,9 @@ When the latest user message is far back (a long autonomous run), the kept histo
 
 ### Observer prompt
 
-Adapted from Mastra's observer prompt. Key structure:
+The observer reads a timestamped history range and the configured tail of previously activated observations. It requests low effort from reasoning models. It writes plain bullet notes covering user decisions, exact details that matter later, outcomes, and unresolved work. It can explicitly return `NO_NEW_OBSERVATIONS` for an uneventful range.
 
-```
-System: "You are the memory consciousness of an AI assistant. Your
-observations will be the ONLY information the assistant has about
-past interactions."
-
-Input:
-  - Previous observations (tail-truncated to previousObserverTokens)
-  - Formatted message history (with timestamps, tool results)
-
-Output (XML):
-  <observations>
-  Date: Apr 10, 2026
-  * 🔴 (14:30) [high-priority observation]
-  * 🟡 (14:32) [medium-priority observation]
-    * -> [detail]
-    * ✅ [completed item]
-  </observations>
-
-  <current-task>
-  - Primary: What the agent is currently working on
-  - Secondary: Other pending tasks
-  </current-task>
-
-  <suggested-response>
-  Hint for the agent's next message after observation activates
-  </suggested-response>
-```
-
-Priority levels (inter-agent signaling, guides the reflector):
-- 🔴 Critical: user facts, preferences, assertions, key decisions
-- 🟡 Medium: project details, tool results, contextual information
-- 🟢 Low: background context, minor details
-- ✅ Completed: resolved tasks, answered questions
+Cortex also accepts legacy XML and reads optional continuation hints. A following hint section can delimit a missing observations closing tag. An interrupted stream, output-limit stop, empty reply, or unrecognizable answer leaves the history unobserved.
 
 The consumer can append domain-specific instructions via `observerInstruction`.
 
@@ -572,14 +541,15 @@ The consumer can append domain-specific instructions via `reflectorInstruction`.
 
 | Call | Policy | On failure |
 | --- | --- | --- |
-| Background observer (buffering, idle) | timeout, 3 attempts | its range stays unobserved; the next turn tries again |
-| In-band catch-up | timeout, 3 attempts, one shared pass budget, run abort | the swap brings in only what is already observed; the request goes out as it stands |
-| Reflector | timeout, 3 attempts | the current log stays |
-| `compactNow` / `observeNow` | full policy (the user asked) | history and the log are unchanged; the result says why |
+| Background observer (buffering, idle) | Startup and stall timers, up to three attempts per batch by default | The source stays in place. Ordinary turns and idle digestion respect the exhausted budget. |
+| In-band catch-up | Per-attempt timeout and shared foreground budget | The swap uses completed observations. A waiter reaching its deadline leaves the background job running. |
+| Reflector | Per-attempt timeout and bounded retries | The current observation log stays intact. |
+| Explicit `compactNow` / `observeNow` | Caller signal and bounded attempts | The result reports failure. |
 
-Quick retries wait 1s, then 2s. Authentication and context-overflow errors are not retried: the same request fails the same way. A reply that cannot be used (empty, unparseable, truncated, degenerate repetition, a reflection that is not smaller) counts as a failed attempt.
+The background observer counts text and reasoning deltas as progress. Its startup allowance includes cold local model loading. Transient provider failures back off, rate limits respect a stated reset, and a rejected input can shrink on whole message-group boundaries. An exhausted range stays paused across turns. After repairing a provider, call `memory.resumeBackgroundObservation()` on the loop's compaction manager to make it eligible at the next scheduling opportunity. Replacing the utility model or completion also re-arms it. Explicit observation can cover a paused range. Restoring a session restores completed chunks and starts a fresh retry budget.
 
-While memory is degraded (a call failed after all its attempts, and none has succeeded since), an in-band pass makes no memory calls: it merges what is buffered and sends the request. Background buffering keeps calling, and its first success fires `onMemoryRecovered`.
+Inspector records the batch start and end, with a `memory.observer_retry` record for each subsequent attempt, including its reason and message count.
+
 
 ---
 

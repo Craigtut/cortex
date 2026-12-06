@@ -9,7 +9,10 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 const mockComplete = vi.fn();
 
 vi.mock('../../../../src/model-runtime.js', () => ({
-  streamModel: (...args: unknown[]) => ({ result: () => mockComplete(...args) }),
+  streamModelSimple: (...args: unknown[]) => ({
+    async *[Symbol.asyncIterator]() { yield { type: 'text_delta', delta: '-' }; },
+    result: () => mockComplete(...args),
+  }),
 }));
 
 import { AgentLoop } from '../../../../src/agent-loop.js';
@@ -101,6 +104,15 @@ describe('memory call wiring', () => {
 
     const options = mockComplete.mock.calls[0]![2] as { signal?: unknown } | undefined;
     expect(options?.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it('leaves the batch unobserved when a provider cuts a valid-looking note off', async () => {
+    mockComplete.mockResolvedValue({ stopReason: 'length', content: [{ type: 'text', text: '- A plausible note' }] });
+    const { loop, piAgent } = createLoop();
+    seed(piAgent);
+    await loop.digestIdle();
+    expect(loop.getObservationalMemoryState()?.bufferWatermark).toBe(0);
+    expect(mockComplete.mock.calls[0]![2]).toMatchObject({ maxRetries: 0 });
   });
 
   it("ends the in-band pass when the run's abort fires", async () => {

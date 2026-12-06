@@ -12,7 +12,9 @@ import {
 } from '../cache-breakpoints.js';
 import type { CacheBreakpointIndices, DirectCompletionContext } from '../cache-breakpoints.js';
 import type { ClientIdentity, Context, ModelAuth } from '@earendil-works/pi-ai';
+import { MemoryReplyError } from '../compaction/observational/reply.js';
 import { toError } from '../error-classifier.js';
+import { completeObserver } from './observer-completion.js';
 import { streamModel } from '../model-runtime.js';
 import type { ModelRequestOptions } from '../model-runtime.js';
 import type { CortexModel } from '../model-wrapper.js';
@@ -80,6 +82,7 @@ interface CompletionSpec<T> {
   defaultUsageCategory: string;
   /** Extra request context and options, built once credentials resolved. */
   request?: (model: CortexModel) => { context: Record<string, unknown>; options: Record<string, unknown> };
+  observer?: { onProgress?: () => void };
   logFields?: Record<string, unknown>;
   read(result: unknown, model: CortexModel): T;
 }
@@ -135,6 +138,14 @@ export class DirectCompletions {
     }, context, options);
   }
 
+  /** Memory's plain-text request owns its retries and checks the final stop reason. */
+  observer(context: DirectCompletionContext, options: DirectCompletionOptions, onProgress?: () => void): Promise<string> {
+    return this.run({
+      entry: 'utilityComplete', target: 'utility', defaultUsageCategory: 'observer', read: assistantText,
+      observer: onProgress ? { onProgress } : {},
+    }, context, options);
+  }
+
   private async run<T>(
     spec: CompletionSpec<T>,
     context: DirectCompletionContext,
@@ -173,23 +184,18 @@ export class DirectCompletions {
     const startMs = Date.now();
     try {
       // Messages pass through as-is; pi-ai normalizes formats per provider.
-      const result = await streamModel(
-        piModel,
-        {
-          systemPrompt: resolved.systemPrompt,
-          messages: resolved.messages,
-          ...request?.context,
-        } as Context,
-        {
-          ...completeOptions,
-          ...request?.options,
-          ...(auth ? { auth } : {}),
-          ambientCredentials: this.ports.ambientCredentials,
-          inspect: this.ports.inspectScope?.(
-            purposeForUsageCategory(options?.usageCategory ?? spec.defaultUsageCategory),
-          ),
-        } as ModelRequestOptions,
-      ).result();
+      const providerContext = {
+        systemPrompt: resolved.systemPrompt, messages: resolved.messages, ...request?.context,
+      } as Context;
+      const providerOptions = {
+        ...completeOptions, ...request?.options,
+        ...(auth ? { auth } : {}),
+        ambientCredentials: this.ports.ambientCredentials,
+        inspect: this.ports.inspectScope?.(purposeForUsageCategory(options?.usageCategory ?? spec.defaultUsageCategory)),
+      } as ModelRequestOptions;
+      const result = spec.observer
+        ? await completeObserver(piModel, providerContext, providerOptions, spec.observer.onProgress)
+        : await streamModel(piModel, providerContext, providerOptions).result();
 
       // Caller-initiated cancellation takes precedence over error/usage handling.
       throwIfAborted(result, options?.signal);
@@ -207,6 +213,9 @@ export class DirectCompletions {
         usage,
       });
 
+      if (spec.observer && result.stopReason !== 'stop') {
+        throw new MemoryReplyError('truncated', `The observer stopped without a complete reply (${result.stopReason})`);
+      }
       return spec.read(result, model);
     } catch (err) {
       throw this.surfaceError(err, keyError, options?.signal);

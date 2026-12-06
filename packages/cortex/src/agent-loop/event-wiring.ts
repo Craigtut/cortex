@@ -126,6 +126,7 @@ export function wireLoopEvents(bridge: EventBridge, deps: LoopEventDeps): () => 
             deps.effectiveContextWindow(),
             deps.agentState().messages,
             deps.historyStart(),
+            () => deps.agentState().messages.slice(deps.historyStart()),
           );
         }
       }

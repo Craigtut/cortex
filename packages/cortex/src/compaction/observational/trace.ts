@@ -34,6 +34,14 @@ export type MemoryTraceEvent =
       sync: boolean;
     }
   | {
+      phase: 'retry';
+      operation: 'observe';
+      runId: number;
+      attempt: number;
+      reason: string;
+      messageCount: number;
+    }
+  | {
       phase: 'end';
       operation: 'observe' | 'reflect';
       runId: number;
@@ -51,10 +59,11 @@ type StartFields = StartEvent extends infer E ? (E extends StartEvent ? Omit<E, 
 
 /** The open call a {@link MemoryTrace.start} returns; end it exactly once. */
 export interface MemoryTraceSpan {
+  attempt(number: number, previous: Error | undefined, messageCount: number): void;
   end(outcome: MemoryCallOutcome, detail?: { output?: string; error?: unknown }): void;
 }
 
-const NOOP_SPAN: MemoryTraceSpan = { end: () => {} };
+const NOOP_SPAN: MemoryTraceSpan = { end: () => {}, attempt: () => {} };
 
 export class MemoryTrace {
   private readonly handlers: MemoryTraceHandler[] = [];
@@ -77,6 +86,9 @@ export class MemoryTrace {
     this.dispatch({ ...fields, phase: 'start', runId } as MemoryTraceEvent);
     let ended = false;
     return {
+      attempt: (attempt, previous, messageCount) => {
+        if (previous && !ended) this.dispatch({ phase: 'retry', operation: 'observe', runId, attempt, reason: previous.message, messageCount });
+      },
       end: (outcome, detail) => {
         if (ended) return;
         ended = true;

@@ -162,7 +162,7 @@ describe('parseObserverOutput', () => {
     expect(result.suggestedResponse).toContain('Continue with the next test file.');
   });
 
-  it('rejects output with no observations tag', () => {
+  it('rejects unstructured commentary', () => {
     expect(() => parseObserverOutput('Just some plain text output without tags')).toThrow(MemoryReplyError);
   });
 
@@ -332,7 +332,7 @@ describe('runObserver', () => {
     const callArgs = mockComplete.mock.calls[0]![0];
     expect(callArgs).toHaveProperty('systemPrompt');
     expect(callArgs).toHaveProperty('messages');
-    expect(callArgs.systemPrompt).toContain('memory consciousness');
+    expect(callArgs.systemPrompt).toContain('plain bullet list');
 
     expect(result.observations).toContain('Test observation');
     expect(result.currentTask).toContain('Writing tests');

@@ -28,7 +28,7 @@ export type CompleteFn = (
     systemPrompt: string;
     messages: unknown[];
   },
-  options?: { purpose?: string; signal?: AbortSignal },
+  options?: { purpose?: string; signal?: AbortSignal; onProgress?: () => void },
 ) => Promise<string>;
 
 // ---------------------------------------------------------------------------
@@ -121,10 +121,16 @@ export interface ObservationalMemoryConfig {
   tailMaxTokens: number;
 
   /**
-   * Wall-clock bound on each attempt of an observer or reflector call.
+   * Wall-clock bound for in-band calls and reflection. An explicit value also bounds background observation unless backgroundObserverMaxMs is set.
    * @default 60_000
    */
   callTimeoutMs: number;
+  /** Background observer time to first text or thinking delta, including local model loading. Default 10 minutes. */
+  backgroundObserverStartupMs?: number;
+  /** Permitted silence between output deltas. Default 5 minutes. */
+  backgroundObserverStallMs?: number;
+  /** Optional total duration per background attempt. Defaults to unlimited. */
+  backgroundObserverMaxMs?: number;
 
   /**
    * Attempts per observer or reflector call, the first included. Retries are
@@ -360,7 +366,7 @@ export interface MemoryErrorInfo {
   consecutiveFailures: number;
   /**
    * What the failure left behind:
-   * - 'retry-later': nothing changed; a later background call tries again.
+   * - 'retry-later': the range stays unobserved until background observation is re-armed or explicit observation covers it.
    * - 'partial-swap': the activation swapped in only what was already
    *   observed; the request went out as it stood.
    * - 'unchanged': the log and history are as they were (a failed
@@ -575,6 +581,7 @@ export interface BufferState {
 export type ObservationalMemory = Pick<
   ObservationalMemoryEngine,
   | 'setCompleteFn'
+  | 'resumeBackgroundObservation'
   | 'setUtilityModelContextWindow'
   | 'onObservation'
   | 'onReflection'

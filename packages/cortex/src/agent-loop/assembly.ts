@@ -518,17 +518,16 @@ export function assembleLoop(params: {
   // Observation and reflection run on the utility model, each tagged so its
   // spend lands in its own session-usage bucket (the engine's purpose is the
   // category).
-  compactionManager.memory.setCompleteFn(async (context, completeOptions) =>
-    memoryCompletions.utility(
-      {
-        systemPrompt: context.systemPrompt,
-        messages: context.messages as Array<{ role: string; content: string }>,
-      },
-      {
-        usageCategory: completeOptions?.purpose ?? 'observation',
-        ...(completeOptions?.signal ? { signal: completeOptions.signal } : {}),
-      },
-    ));
+  compactionManager.memory.setCompleteFn(async (context, options) => {
+    const input = {
+      systemPrompt: context.systemPrompt,
+      messages: context.messages as Array<{ role: string; content: string }>,
+    };
+    const call = { usageCategory: options?.purpose ?? 'observation', ...(options?.signal && { signal: options.signal }) };
+    return options?.purpose === 'observer'
+      ? memoryCompletions.observer(input, call, options.onProgress)
+      : memoryCompletions.utility(input, call);
+  });
   compactionManager.memory.onMemoryError((info) => eventBridge.emitMemory({ kind: 'error', info }));
   compactionManager.memory.onMemoryRecovered((info) => eventBridge.emitMemory({ kind: 'recovered', info }));
   compactionManager.memory.onMemoryGap((info) => eventBridge.emitMemory({ kind: 'gap', info }));

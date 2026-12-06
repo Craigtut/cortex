@@ -105,6 +105,11 @@ export class ObservationalMemoryEngine {
   constructor(config: Partial<ObservationalMemoryConfig>) {
     this.buffering = new BufferingCoordinator({
       policy: () => this.callPolicy(),
+      observerPolicy: () => ({
+        ...this.callPolicy(),
+        timeoutMs: this.config.backgroundObserverMaxMs,
+        progress: { startupMs: this.config.backgroundObserverStartupMs, stallMs: this.config.backgroundObserverStallMs },
+      }),
       outcomes: this.health,
       trace: new MemoryTrace((message) => this.logger?.warn(message)),
     });
@@ -114,6 +119,7 @@ export class ObservationalMemoryEngine {
     this.config = {
       ...OBSERVATIONAL_MEMORY_DEFAULTS,
       ...config,
+      backgroundObserverMaxMs: config.backgroundObserverMaxMs ?? config.callTimeoutMs ?? Infinity,
     };
     this.log = new ObservationLog(this.config.recall !== undefined);
     this.reflection = new Reflection({
@@ -162,7 +168,13 @@ export class ObservationalMemoryEngine {
    * Set the LLM completion function (wired to utilityComplete on AgentLoop).
    */
   setCompleteFn(fn: CompleteFn): void {
+    this.buffering.resumeObserver();
     this.completeFn = fn;
+  }
+
+  /** Re-arm an exhausted background range after repairing credentials or provider availability. */
+  resumeBackgroundObservation(): void {
+    this.buffering.resumeObserver();
   }
 
   /**
@@ -176,6 +188,7 @@ export class ObservationalMemoryEngine {
    * Update the utility model context window (for clamps).
    */
   setUtilityModelContextWindow(utilityModelContextWindow: number): void {
+    this.buffering.resumeObserver();
     this.utilityModelContextWindow = utilityModelContextWindow;
   }
 
@@ -438,8 +451,8 @@ export class ObservationalMemoryEngine {
    * @param messages - Current conversation messages (post-slot)
    * @param historyStart - Index of the first history message (past the system head and slots)
    */
-  onTurnEnd(totalTokens: number, contextWindow: number, messages: AgentMessage[], historyStart: number): void {
-    this.background.onTurnEnd(totalTokens, contextWindow, messages.slice(historyStart));
+  onTurnEnd(totalTokens: number, contextWindow: number, messages: AgentMessage[], historyStart: number, liveHistory?: () => AgentMessage[]): void {
+    this.background.onTurnEnd(totalTokens, contextWindow, messages.slice(historyStart), liveHistory);
   }
 
   /**

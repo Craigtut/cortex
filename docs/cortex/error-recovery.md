@@ -344,7 +344,7 @@ The `maxRetryDelayMs` option in pi-ai caps provider-requested retry delays. If a
 
 ### Memory model calls
 
-Observer and reflector calls retry quickly within their own policy (`compaction/observational/calls.ts`). They do not retry `authentication`, `billing`, `context_overflow` or `cancelled` failures, nor a limit with a stated reset, which quick retries cannot reach: the call fails at once and memory goes degraded until a background call succeeds.
+A background observer owns a range and its retry budget across turns. It respects provider resets and distinguishes startup, stalled generation, and foreground wait deadlines. In-band calls and reflection have separate time bounds. See [observational memory failure handling](./observational-memory-architecture.md#failure-handling).
 
 ## Consumer-Specific Rate Limit Handling
 

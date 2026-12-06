@@ -206,10 +206,14 @@ export function wireInspectorBridge(ports: InspectorBridgePorts): () => void {
   disposers.push(memory().onTrace((event) => {
     if (!inspectorProbe.active) return;
     const runId = `m${event.runId}`;
+    if (event.phase === 'retry') {
+      emit('memory.observer_retry', { runId, attempt: event.attempt, reason: event.reason, messageCount: event.messageCount });
+      return;
+    }
     if (event.phase === 'start') {
       if (event.operation === 'observe') {
         emit('memory.observer_start', {
-          runId,
+          runId, tracksAttempts: true,
           trigger: event.trigger,
           ...(event.range ? { inputRange: event.range } : {}),
         });

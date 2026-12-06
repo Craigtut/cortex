@@ -39,6 +39,18 @@ export class ObservationLedger {
   private chunks: RangedChunk[] = [];
   private pending: { token: number; start: number; end: number } | null = null;
   private nextToken = 1;
+  /** End of an exhausted batch beginning at the watermark. Appends preserve its retry budget. */
+  private pausedEnd: number | null = null;
+
+  get paused(): boolean { return this.pausedEnd !== null; }
+
+  resume(): void { this.pausedEnd = null; }
+
+  pause(token: number): void {
+    if (this.pending?.token !== token) return;
+    this.pausedEnd = this.pending.end;
+    this.pending = null;
+  }
 
   /** End of the observed region: the next observation starts here. */
   get watermark(): number {
@@ -85,9 +97,9 @@ export class ObservationLedger {
     return true;
   }
 
-  /** The pending call failed: its range is unobserved again. */
-  drop(token: number): void {
-    if (this.pending?.token === token) this.pending = null;
+  /** A provider overflow shortened the pending piece. Its start may have moved during the call. */
+  shorten(token: number, length: number): void {
+    if (this.pending?.token === token) this.pending.end = Math.min(this.pending.end, this.pending.start + length);
   }
 
   /** Forget the pending call: its result, whenever it arrives, lands nothing. */
@@ -101,6 +113,7 @@ export class ObservationLedger {
    */
   record(chunk: ObservationChunk, end: number): void {
     this.invalidatePending();
+    this.resume();
     this.chunks.push({ ...chunk, endIndex: Math.max(end, this.watermark) });
   }
 
@@ -137,6 +150,7 @@ export class ObservationLedger {
     }
     this.prefix = kept + Math.max(0, observedEnd - end);
     this.chunks = remaining;
+    if (this.pausedEnd !== null) this.pausedEnd -= shift;
     if (this.pending) {
       this.pending = this.pending.start >= end
         ? { ...this.pending, start: this.pending.start - shift, end: this.pending.end - shift }
@@ -166,6 +180,7 @@ export class ObservationLedger {
     const max = Math.max(0, length);
     this.prefix = Math.min(this.prefix, max);
     this.chunks = this.chunks.map((chunk) => ({ ...chunk, endIndex: Math.min(chunk.endIndex, max) }));
+    if (this.pausedEnd !== null && max < this.pausedEnd) this.resume();
     if (this.pending) {
       this.pending = { ...this.pending, start: Math.min(this.pending.start, max), end: Math.min(this.pending.end, max) };
     }
@@ -183,6 +198,10 @@ export class ObservationLedger {
    */
   onRemoved(indices: readonly number[]): boolean {
     const shifted = (index: number): number => index - indices.filter((removed) => removed < index).length;
+    if (this.pausedEnd !== null) {
+      const end = this.pausedEnd;
+      this.pausedEnd = indices.some(i => i >= this.watermark && i < end) ? null : shifted(end);
+    }
     this.prefix = shifted(this.prefix);
     this.chunks = this.chunks.map((chunk) => ({ ...chunk, endIndex: shifted(chunk.endIndex) }));
     if (!this.pending) return false;
@@ -218,6 +237,7 @@ export class ObservationLedger {
     historyLength: number = Number.POSITIVE_INFINITY,
   ): void {
     this.invalidatePending();
+    this.resume();
     const clamp = (index: number): number => Math.max(0, Math.min(index, historyLength));
     if (typeof state.watermark !== 'number') {
       this.prefix = 0;
@@ -246,6 +266,7 @@ export class ObservationLedger {
   /** Nothing observed, nothing buffered, nothing pending. */
   reset(): void {
     this.invalidatePending();
+    this.resume();
     this.prefix = 0;
     this.chunks = [];
   }

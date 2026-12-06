@@ -175,6 +175,11 @@ export class SessionModel {
       }
       case 'memory.state':
         return this.memoryState(record);
+      case 'memory.observer_retry': {
+        const run = this.memoryRuns.get(`${record.scope.loopPath ?? ''}:${record.data.runId}`);
+        run?.retries?.push(record.data);
+        return;
+      }
       case 'memory.observer_start':
       case 'memory.reflector_start':
       case 'memory.observer_end':
@@ -485,6 +490,7 @@ export class SessionModel {
         outcome: null,
         error: null,
         callId: null,
+        retries: d.tracksAttempts ? [] : null,
         inputRange: d.inputRange ?? null,
         inputTokens: d.inputTokens ?? null,
         generation: d.generation ?? null,
