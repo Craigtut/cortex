@@ -37,7 +37,7 @@ export function nestedScriptOf(command: ParsedCommand): NestedScript | null {
       : null;
   }
   if (base === 'find') return fromFind(args);
-  if (base !== null && SCHEDULERS.has(base)) return fromStdin(command, base, true);
+  if (base !== null && SCHEDULERS.has(base)) return fromScheduler(command, base, args);
   if (base !== null && INTERPRETERS.test(base)) return fromPipeToInterpreter(command, base, args);
   if (base === null || !SHELLS.has(base)) return null;
   return fromShell(command, base, args);
@@ -63,6 +63,18 @@ function fromShell(command: ParsedCommand, base: string, args: Word[]): NestedSc
   }
 
   return fromStdin(command, base, readsStdin);
+}
+
+/**
+ * `at` and `batch` run shell commands later, outside this command and this
+ * session. Text piped in from a literal `echo` is read like any script; a job
+ * from a file or anywhere else is reported as unread. Listing, showing and
+ * removing jobs (`-l`, `-c`, `-r`, `-d`) schedule nothing.
+ */
+function fromScheduler(command: ParsedCommand, base: string, args: Word[]): NestedScript | null {
+  if (args.some(arg => /^-[A-Za-z]*[lcrd]/.test(literalValue(arg) ?? ''))) return null;
+  return fromStdin(command, base, true)
+    ?? { text: null, dynamic: `${base} schedules commands that are not in the command` };
 }
 
 /** `find … -exec sh -c '…' …`: the shell text runs once per match. */
