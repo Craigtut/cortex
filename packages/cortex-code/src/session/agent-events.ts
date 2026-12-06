@@ -106,11 +106,20 @@ export function wireAgentEvents(agent: CortexAgent, app: AgentEventApp, ports: A
   // A loop finished. Not "the agent is idle": this callback is registered
   // on every resident loop and carries no origin, so under duplex the
   // talker's sub-second turn fires it while the reasoner is minutes from
-  // done. Only the cheap per-loop refresh happens here; the end-of-work
-  // UI waits for the facade's settlement predicate.
+  // done. Only the cheap footer refresh happens here (it also recomputes
+  // the degraded marker, whose notes can appear during a run); the
+  // end-of-work UI waits for the facade's settlement predicate.
   agent.onLoopComplete(() => {
     ports.status.refreshContextUsage();
     ports.work.watchForSettled();
+  });
+
+  // The footer's context figure is Cortex's: the work loop publishes its
+  // usage whenever it changes (a request sent, a measurement, a history
+  // rewrite, a window change), so the footer follows it rather than
+  // guessing which events might have moved it.
+  agent.onContextUsage(() => {
+    ports.status.refreshContextUsage();
   });
 
   // Error handling with per-category display
@@ -188,13 +197,12 @@ export function wireAgentEvents(agent: CortexAgent, app: AgentEventApp, ports: A
     ports.retry.clearFor(origin.loopPath);
   });
 
-  // Observational memory events. The work loop's only: the footer they
-  // refresh reads the reasoner's context window and compaction manager, so
-  // a talker swap would announce numbers that do not correspond to anything
-  // the user can see, about a context they do not own.
-  agent.onObservation((event: ObservationEvent, origin: LoopOriginContext) => {
+  // Observational memory events. The work loop's only: the footer's memory
+  // state reads the reasoner's compaction manager, so a talker swap would
+  // announce numbers that do not correspond to anything the user can see,
+  // about a context they do not own.
+  agent.onObservation((_event: ObservationEvent, origin: LoopOriginContext) => {
     if (!ports.routing.isWorkLoop(origin)) return;
-    if (event.removedMessages.length > 0) ports.status.refreshContextUsage();
     ports.status.refreshObservationalMemory();
   });
   agent.onReflection((_event, origin: LoopOriginContext) => {
@@ -261,13 +269,12 @@ export function wireAgentEvents(agent: CortexAgent, app: AgentEventApp, ports: A
     void ports.activity.recordWorking();
   });
 
-  // Update tokens on turn_end (fires after each LLM turn, including
+  // Memory state on turn_end (fires after each LLM turn, including
   // mid-loop turns between tool calls).
   bridge.on('turn_end', (event: CortexEvent) => {
     if (event.childTaskId && event.textOutput?.userFacing) {
       app.transcript.noteSubAgentResponse(event.childTaskId, event.textOutput.userFacing);
     }
-    ports.status.refreshContextUsage();
     ports.status.refreshObservationalMemory();
   });
 }

@@ -10,7 +10,7 @@ it.each([
   const notify = vi.fn();
   const session = {
     getAgent: () => ({
-      currentContextTokenCount: 0, effectiveContextWindow: 1000, estimateCurrentContextTokens: () => 0,
+      contextUsage: { tokens: 0, window: 1000 }, effectiveContextWindow: 1000,
       getSessionUsage: () => ({ tokens: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 }, totalCost: 1, totalTurns: 1, providerReportedCost }),
     }),
     getApp: () => ({ transcript: { addNotification: notify } }),

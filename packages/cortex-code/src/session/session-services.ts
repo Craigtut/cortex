@@ -144,7 +144,7 @@ export function createSessionServices(options: SessionServicesOptions): SessionS
       provider: models.provider,
       model: models.modelId,
       cwd,
-      contextTokenCount: statusView.displayedContextTokens(),
+      contextTokenCount: statusView.contextTokens(),
     }),
   });
   // One prompt on screen at a time: tool, network and MCP elicitation asks.

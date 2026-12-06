@@ -15,11 +15,7 @@ export const costCommand: Command = {
     const app = session.getApp();
     if (!agent || !app) return;
 
-    const currentContextTokens = Math.max(
-      agent.currentContextTokenCount,
-      agent.estimateCurrentContextTokens(),
-    );
-    const contextWindow = agent.effectiveContextWindow;
+    const { tokens: currentContextTokens, window: contextWindow } = agent.contextUsage;
     const ctxUsage = (currentContextTokens / 1000).toFixed(1);
     const limit = (contextWindow / 1000).toFixed(0);
     const percentage = contextWindow > 0 ? ((currentContextTokens / contextWindow) * 100).toFixed(1) : '0';

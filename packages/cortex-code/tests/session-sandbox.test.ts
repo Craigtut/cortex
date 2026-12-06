@@ -94,8 +94,7 @@ function attachAgent(session: Session, initial: SandboxRung = 'workspace') {
     destroy: vi.fn(async () => {}),
     getContextManager: () => ({ setEphemeral }),
     effectiveContextWindow: 200_000,
-    currentContextTokenCount: 0,
-    estimateCurrentContextTokens: () => 0,
+    contextUsage: { tokens: 0, window: 200_000 },
   };
   Object.assign(session, { agent });
   // The same path start() takes once the agent exists: adopt Cortex's state.

@@ -250,10 +250,7 @@ async function showModelPicker(
 
       // Check context window warning
       const selectedModel = models.find(m => m.id === item.value);
-      const currentTokens = Math.max(
-        agent.currentContextTokenCount,
-        agent.estimateCurrentContextTokens(),
-      );
+      const currentTokens = agent.contextUsage.tokens;
 
       if (selectedModel && selectedModel.contextWindow > 0 && currentTokens > selectedModel.contextWindow) {
         await showModelSwitchWarning(session, provider, item.value, currentTokens, selectedModel.contextWindow);

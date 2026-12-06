@@ -18,8 +18,7 @@ const execFileAsync = promisify(execFile);
 export type StatusAgent = Pick<
   CortexAgent,
   | 'effectiveContextWindow'
-  | 'currentContextTokenCount'
-  | 'estimateCurrentContextTokens'
+  | 'contextUsage'
   | 'getResolutionReport'
   | 'getCompactionManager'
   | 'getContextManager'
@@ -74,7 +73,7 @@ export class SessionStatusView {
     if (!agent) return;
 
     const branch = await readGitBranch(this.cwd);
-    const currentContextTokens = this.displayedContextTokens();
+    const usage = agent.contextUsage;
     // The rung is stated so the model can adapt to denials instead of blindly
     // retrying; changing it stays human-only (there is no tool for it).
     const enforcementLabel = {
@@ -91,8 +90,8 @@ export class SessionStatusView {
       this.sandbox.getRung() !== 'off'
         ? `Sandbox: ${this.sandbox.getRung()} rung, ${enforcementLabel}`
         : '',
-      currentContextTokens > 0
-        ? `Current context usage: ${(currentContextTokens / 1000).toFixed(1)}k / ${(agent.effectiveContextWindow / 1000).toFixed(0)}k`
+      usage.tokens > 0
+        ? `Current context usage: ${(usage.tokens / 1000).toFixed(1)}k / ${(usage.window / 1000).toFixed(0)}k`
         : '',
     ].filter(Boolean);
 
@@ -117,8 +116,8 @@ export class SessionStatusView {
       agentMode: this.agentMode,
       provider: this.models.provider,
       model: this.models.modelId,
-      contextTokenCount: this.displayedContextTokens(),
-      contextTokenLimit: agent.effectiveContextWindow,
+      contextTokenCount: agent.contextUsage.tokens,
+      contextTokenLimit: agent.contextUsage.window,
       gitBranch: branch,
       yoloMode: this.getYoloMode(),
       effortLevel,
@@ -131,9 +130,10 @@ export class SessionStatusView {
     const agent = this.getAgent();
     const app = this.getApp();
     if (!agent || !app) return;
+    const usage = agent.contextUsage;
     app.updateStatus({
-      contextTokenCount: this.displayedContextTokens(),
-      contextTokenLimit: agent.effectiveContextWindow,
+      contextTokenCount: usage.tokens,
+      contextTokenLimit: usage.window,
       ...this.resolutionIndicatorState(),
     });
   }
@@ -166,13 +166,9 @@ export class SessionStatusView {
     });
   }
 
-  displayedContextTokens(): number {
-    const agent = this.getAgent();
-    if (!agent) return 0;
-    return Math.max(
-      agent.currentContextTokenCount,
-      agent.estimateCurrentContextTokens(),
-    );
+  /** Cortex's figure for the work loop's next request (0 before the agent exists). */
+  contextTokens(): number {
+    return this.getAgent()?.contextUsage.tokens ?? 0;
   }
 }
 
