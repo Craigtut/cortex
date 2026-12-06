@@ -980,7 +980,7 @@ describe('ProviderManager', () => {
       expect(mockCompleteSimple).toHaveBeenCalledWith(
         mockModel,
         { messages: [{ role: 'user', content: 'hi', timestamp: expect.any(Number) }] },
-        { apiKey: 'sk-ant-test-key', maxTokens: 1 },
+        { apiKey: 'sk-ant-test-key', maxTokens: 1, inspect: { agentId: null, purpose: 'key_validation' } },
       );
     });
 
