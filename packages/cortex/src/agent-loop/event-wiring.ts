@@ -10,6 +10,7 @@
 import type { AgentMessage } from '../context-manager.js';
 import type { CompactionManager } from '../compaction/index.js';
 import { payloadOf } from '../event-bridge.js';
+import { inspectorProbe } from '../inspector/probe.js';
 import type { EventBridge } from '../event-bridge.js';
 import { turnInputTokens } from '../pi-message.js';
 import type { PromptWatchdogDiagnostics } from '../prompt-diagnostics.js';
@@ -105,6 +106,8 @@ export function wireLoopEvents(bridge: EventBridge, deps: LoopEventDeps): () => 
           const msg = messages[i];
           if (msg && msg.timestamp == null) {
             msg.timestamp = now;
+            // Mutated in place: a hash the inspector cached for it is stale.
+            inspectorProbe.invalidate(msg);
           }
         }
       }

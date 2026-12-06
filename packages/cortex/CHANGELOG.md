@@ -18,6 +18,7 @@ All notable changes to `@animus-labs/cortex` are documented here.
 - Inspector: API key validation calls are recorded with purpose `key_validation` instead of `other`.
 - Inspector: the Bash safety classifier's and WebFetch summary's model calls carry `parentToolCallId`, the tool call they serve. `DirectCompletionOptions` gains `parentToolCallId` (attribution only), and the `utilityComplete` option of `createBashTool` and `createWebFetchTool` receives `{ toolCallId }` as an optional second argument.
 - Inspector: new attach snapshot domains `subagents` (running and recently ended sub-agents), `queues` (parked, silent and pi-queued deliveries, pending background results, dead letters) and `resolution` (the resolution report). The `context` snapshot adds the live transcript, the system prompt sections it declares, tool names and thinking level; the `duplex` snapshot adds pending permission asks. The protocol module exports `ContextSnapshot`, `SubagentsSnapshot`, `QueuesSnapshot`, `DuplexSnapshot` and `ResolutionSnapshot`.
+- Fix the inspector recording a stale blob for a transcript message that arrived without a timestamp: the loop stamps it in place at turn end, and later requests named the unstamped content. The stamp now invalidates the recorder's cached hash.
 
 ## 0.7.0
 

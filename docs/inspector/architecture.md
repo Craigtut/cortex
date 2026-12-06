@@ -15,9 +15,11 @@ How the probe captures data inside Cortex, how it reaches the hub, and how the h
 | `recorder.ts` | Envelope stamping (seq, time), blob hashing and per-connection dedupe, redaction, fan-out to sinks |
 | `connection.ts` | Dialing, backoff, HMAC handshake, the send buffer, gap records, command dispatch |
 | `disk-sink.ts` | JSONL plus blob files for `CORTEX_INSPECT=record` |
-| `snapshots.ts` | Builds `state.snapshot` replies from each registered agent's existing getters |
-| `cache-fingerprint.ts` | Canonical hashing of messages, system prompt and tool declarations |
-| `protocol/` | Record and wire message types, version constant. Exported as `@animus-labs/cortex/inspector` |
+| `llm-tap.ts` | Records each model request and its response at the model runtime |
+| `logger-tap.ts` | Wraps a `CortexLogger` so its lines become `log.line` records |
+| `protocol/` | Record and wire message types, version constant, canonical JSON and its hash (`canonical.ts`). Exported as `@animus-labs/cortex/inspector` |
+
+Snapshot content is built by its owners, not the probe: each agent and loop registers a snapshot provider, and the probe asks each one on attach. A loop's parts are read by `agent-loop/inspector-snapshots.ts`, a `CortexAgent`'s (duplex, resolution, usage) by `facade/inspector-registration.ts`. Fingerprints need no module of their own: a message's, system prompt's or tool declaration's fingerprint is its blob ref, the canonical hash the recorder computes and caches.
 
 Instrumentation sites import `probe` and call one typed function each. They never build envelopes, hash, or talk to sinks.
 
@@ -158,7 +160,7 @@ Every record gets `{ v, seq, ts, kind, scope, data }`. `seq` is per process and 
 
 Large content travels as blobs. A blob is the canonical JSON of a message, system prompt, tool declaration, payload or response, hashed with SHA-256 (truncated to 128 bits, base64url). Records hold refs. Canonical JSON means stable key order, so the same message always hashes the same.
 
-Hashing every message on every request would cost O(context) per call. The recorder caches hashes in a `WeakMap<object, string>` keyed on the message object. This is only safe if message objects aren't mutated in place after first hashing. Microcompaction and the insertion cap must be checked during implementation: if they mutate in place, they must invalidate the cache entry (one call at each mutation site) or produce new objects.
+Hashing every message on every request would cost O(context) per call. The recorder caches hashes in a `WeakMap<object, string>` keyed on the message object. This is only safe if message objects aren't mutated in place after first hashing; a site that does mutates calls `probe.invalidate(object)`. Audited: microcompaction, the insertion cap, swaps, the failsafe view cut and system-prompt patches all produce new message objects. The one in-place write is the turn-end timestamp stamp in `agent-loop/event-wiring.ts` (messages that arrived without a timestamp), which invalidates. Cache breakpoint stamping writes the provider payload, not transcript messages.
 
 ### Per-connection dedupe and backpressure
 
