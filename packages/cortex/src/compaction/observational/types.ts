@@ -105,8 +105,8 @@ export interface ObservationalMemoryConfig {
 
   /**
    * Token budget for previous observations sent to the Observer as context.
-   * Provides continuity between observation cycles so the observer does not
-   * duplicate already-captured information.
+   * Uses the newest buffered observations when any chunks are pending,
+   * otherwise the tail of the activated log.
    * @default 2_000
    */
   previousObserverTokens: number;

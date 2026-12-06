@@ -28,8 +28,8 @@ export interface InBandPorts {
   buffering: BufferingCoordinator;
   health: MemoryHealth;
   completeFn(): CompleteFn | null;
-  /** The log the observer continues from. */
-  logText(): string;
+  /** Recent buffered notes, or the activated log when the buffer is empty. */
+  previousNotes(): string;
   /** The observer's config; `maxInputTokens` also bounds each piece. */
   observerConfig(): { previousObserverTokens: number; observerInstruction?: string; maxInputTokens: number };
   policy(): CallPolicy;
@@ -111,7 +111,7 @@ export class InBandObserver {
       const output = await runObserver(
         span.traced(completeFn),
         messages,
-        this.ports.logText() || null,
+        this.ports.previousNotes() || null,
         this.ports.observerConfig(),
         { policy: { ...this.ports.policy(), onAttempt: (n, error) => span.attempt(n, error, messages.length) }, ...(signal ? { signal } : {}) },
       );

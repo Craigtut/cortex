@@ -67,6 +67,21 @@ export class ObservationLedger {
     return this.chunks.map((chunk) => ({ ...chunk }));
   }
 
+  /** Newest buffered notes for the observer. Only an empty buffer yields null. */
+  bufferedNotes(maxChars: number): string | null {
+    if (!this.chunks.length) return null;
+    const notes: string[] = [];
+    let chars = 0;
+    // Include the chunk crossing the limit so the prompt builder can mark truncation.
+    for (let i = this.chunks.length - 1; i >= 0 && chars <= maxChars; i--) {
+      const text = this.chunks[i]!.observations;
+      if (!text) continue;
+      chars += text.length + (notes.length ? 2 : 0);
+      notes.push(text);
+    }
+    return notes.reverse().join('\n\n');
+  }
+
   /** The range of the pending observer call, if one is pending. */
   pendingRange(): { start: number; end: number } | null {
     return this.pending ? { start: this.pending.start, end: this.pending.end } : null;

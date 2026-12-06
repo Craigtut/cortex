@@ -269,7 +269,11 @@ describe('buildObserverMessages', () => {
     expect(first.content.length).toBeLessThan(longObs.length);
     // What is kept fits the budget, as the estimator counts it.
     const marker = '[...truncated...]\n';
-    expect(estimateTokens(first.content.slice(first.content.indexOf(marker) + marker.length))).toBeLessThanOrEqual(500);
+    expect(estimateTokens(first.content.slice(first.content.indexOf(marker)))).toBeLessThanOrEqual(500);
+  });
+
+  it('omits the prior notes message when its budget is zero', () => {
+    expect(buildObserverMessages([userMsg('Hello')], 'Prior notes', 0)).toHaveLength(2);
   });
 });
 
@@ -332,9 +336,14 @@ describe('runObserver', () => {
     const callArgs = mockComplete.mock.calls[0]![0];
     expect(callArgs).toHaveProperty('systemPrompt');
     expect(callArgs).toHaveProperty('messages');
-    expect(callArgs.systemPrompt).toContain('source date headers');
+    expect(callArgs.systemPrompt).toContain('group observations by date');
     expect(callArgs.systemPrompt).toContain('time of the source message');
     expect(callArgs.systemPrompt).toContain('Message N');
+    expect(callArgs.systemPrompt).toContain('Assertion vs Question');
+    expect(callArgs.systemPrompt).toContain('Two-Level Bulleted Lists');
+    expect(callArgs.systemPrompt).toContain('Track state transitions');
+    expect(callArgs.systemPrompt).toContain('Distinguish facts from speculation');
+    expect(callArgs.systemPrompt).not.toContain('<observations>');
     for (const marker of ['🔴', '🟡', '🟢', '✅']) {
       expect(callArgs.systemPrompt).toContain(marker);
     }

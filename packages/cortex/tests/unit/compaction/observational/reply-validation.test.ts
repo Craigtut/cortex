@@ -78,6 +78,14 @@ describe('reflector replies', () => {
 });
 
 describe('observer replies', () => {
+  it('extracts plain continuation sections even when notes omit the time and priority marker', () => {
+    expect(parseObserverOutput('- Keep the local model.\n\nCurrent task:\nTesting on the laptop.\n\nSuggested response: Report the timings.')).toEqual({
+      observations: '- Keep the local model.',
+      currentTask: 'Testing on the laptop.',
+      suggestedResponse: 'Report the timings.',
+    });
+  });
+
   it.each(['', '<observations>\n'])('reads dated notes before legacy hints with wrapper %j', prefix => {
     const notes = 'Date: Dec 5, 2026\n\n* (18:30) User selected low effort.';
     const parsed = parseObserverOutput(prefix + notes + '\n<current-task>Checking the build</current-task>');

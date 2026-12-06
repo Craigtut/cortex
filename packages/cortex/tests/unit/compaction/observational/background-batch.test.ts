@@ -40,9 +40,45 @@ describe('background observer batches', () => {
     finish(note);
     await vi.advanceTimersByTimeAsync(0);
     expect(complete).toHaveBeenCalledTimes(2);
+    expect(complete.mock.calls[1]![0].messages[0]).toMatchObject({ content: expect.stringContaining(note) });
     expect(JSON.stringify(complete.mock.calls[1]![0].messages)).not.toContain('first first');
     expect(engine.getState().bufferedChunks.map(c => c.endIndex)).toEqual([1, 2]);
     expect(engine.getObservations()).toBe('');
+  });
+
+  it('uses buffered notes exclusively, then uses the activated log once the buffer is empty', async () => {
+    const complete = vi.fn<CompleteFn>().mockResolvedValue(note);
+    const engine = setup(complete);
+    const history = [message('first'), message('second'), message('third')];
+    engine.restoreState({
+      ...engine.getState(),
+      observations: 'Activated fact',
+      bufferedChunks: ['First pending fact', 'Second pending fact'].map((observations, i) => ({
+        observations, endIndex: i + 1, createdAt: new Date(), messageTokensObserved: 1,
+      })),
+      bufferWatermark: 2,
+    });
+    await engine.observeNow(() => history, { tokensBefore: 100 });
+    const bufferedContext = complete.mock.calls[0]![0].messages[0];
+    expect(bufferedContext).toMatchObject({ content: expect.stringContaining('First pending fact\n\nSecond pending fact') });
+    expect(bufferedContext).toMatchObject({ content: expect.not.stringContaining('Activated fact') });
+
+    history.push(message('fourth'));
+    await engine.observeNow(() => history, { tokensBefore: 100 });
+    expect(complete.mock.calls[1]![0].messages[0]).toMatchObject({ content: expect.stringContaining('Activated fact') });
+  });
+
+  it('does not fill unused budget from the log when a buffered chunk has no new notes', async () => {
+    const complete = vi.fn<CompleteFn>().mockResolvedValue(note);
+    const engine = setup(complete);
+    engine.restoreState({
+      ...engine.getState(), observations: 'Activated fact', bufferWatermark: 1,
+      bufferedChunks: [{ observations: '', endIndex: 1, createdAt: new Date(), messageTokensObserved: 1 }],
+    });
+    const history = [message('old'), message('new')];
+    const result = await engine.observeNow(() => history, { tokensBefore: 100 });
+    expect(result.status).toBe('observed');
+    expect(complete.mock.calls[0]![0].messages).toHaveLength(2);
   });
 
   it('honors a provider reset across turns and stops after exhausting the batch budget', async () => {

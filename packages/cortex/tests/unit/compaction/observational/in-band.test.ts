@@ -22,7 +22,7 @@ function setup(complete: CompleteFn): { buffering: BufferingCoordinator; health:
     buffering,
     health,
     completeFn: () => complete,
-    logText: () => '',
+    previousNotes: () => '',
     observerConfig: () => CONFIG,
     policy: () => SINGLE_ATTEMPT,
     logger: () => null,

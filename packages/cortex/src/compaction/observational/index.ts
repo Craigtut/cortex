@@ -36,7 +36,7 @@ import type {
 import { OBSERVATIONAL_MEMORY_DEFAULTS } from './constants.js';
 import { Reflection } from './reflection.js';
 import { BufferingCoordinator } from './buffering.js';
-import { estimateTokens } from '../../token-estimator.js';
+import { charsForTokens, estimateTokens } from '../../token-estimator.js';
 import { RETRY_BACKOFF_MS, deadlineSignal, reasonOf } from './calls.js';
 import type { CallPolicy } from './calls.js';
 import { MemoryHealth } from './health.js';
@@ -132,11 +132,13 @@ export class ObservationalMemoryEngine {
       config: () => this.config,
       logger: () => this.logger,
     });
+    const previousNotes = () =>
+      this.buffering.ledger.bufferedNotes(charsForTokens(this.config.previousObserverTokens)) ?? this.log.text;
     this.inBand = new InBandObserver({
       buffering: this.buffering,
       health: this.health,
       completeFn: () => this.completeFn,
-      logText: () => this.log.text,
+      previousNotes,
       observerConfig: () => this.buildObserverConfig(),
       policy: () => this.callPolicy(),
       logger: () => this.logger,
@@ -144,7 +146,7 @@ export class ObservationalMemoryEngine {
     this.background = new BackgroundObservation({
       buffering: this.buffering,
       completeFn: () => this.completeFn,
-      logText: () => this.log.text,
+      previousNotes,
       observerConfig: () => this.buildObserverConfig(),
       inputCap: () => this.observerInputCap(),
       config: () => this.config,

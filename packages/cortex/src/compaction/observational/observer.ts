@@ -301,24 +301,22 @@ function isToolResultText(msg: AgentMessage, part: LoosePart): boolean {
 /**
  * Parse the raw LLM output from the observer.
  *
- * Read plain notes and optional legacy continuation hints.
+ * Read dated notes and continuation hints, including legacy XML replies.
  */
 export function parseObserverOutput(raw: string): ObserverOutput {
-  const observations = readObserverNotes(raw);
-  const rawTask = extractTagContent(raw, 'current-task');
-  const rawSuggested = extractTagContent(raw, 'suggested-response');
-
-  const result: ObserverOutput = { observations };
-
-  const trimmedTask = rawTask?.trim();
-  if (trimmedTask && hasMeaningfulContent(trimmedTask)) {
-    result.currentTask = trimmedTask;
+  // Keep legacy blocks intact, even when their contents mention a plain heading.
+  const sections = /^\s*<(?:observations|current-task|suggested-response)>/im.test(raw)
+    ? [raw]
+    : raw.split(/^(Current task|Suggested response):[ \t]*/im);
+  const result: ObserverOutput = { observations: readObserverNotes(sections[0]!) };
+  let task = extractTagContent(raw, 'current-task');
+  let suggested = extractTagContent(raw, 'suggested-response');
+  for (let i = 1; i < sections.length; i += 2) {
+    if (sections[i]!.toLowerCase() === 'current task') task = sections[i + 1]!;
+    else suggested = sections[i + 1]!;
   }
-
-  const trimmedSuggested = rawSuggested?.trim();
-  if (trimmedSuggested && hasMeaningfulContent(trimmedSuggested)) {
-    result.suggestedResponse = trimmedSuggested;
-  }
+  if (task && hasMeaningfulContent(task)) result.currentTask = task.trim();
+  if (suggested && hasMeaningfulContent(suggested)) result.suggestedResponse = suggested.trim();
 
   return result;
 }
@@ -423,7 +421,7 @@ export function buildObserverMessages(
   const result: Array<{ role: string; content: string }> = [];
 
   // 1. Previous observations context (if available)
-  if (previousObservations && previousObservations.trim().length > 0) {
+  if (previousObserverTokens > 0 && previousObservations && previousObservations.trim().length > 0) {
     const preamble =
       'These are the observations that have already been captured. Do not repeat them. Only add NEW observations from the messages below.\n\n';
     const truncated = tailTruncateToTokenBudget(previousObservations, previousObserverTokens);
@@ -456,15 +454,17 @@ function tailTruncateToTokenBudget(text: string, tokenBudget: number): string {
   const charsToKeep = charsForTokens(tokenBudget);
   if (charsToKeep >= text.length) return text;
 
-  const truncated = text.slice(text.length - charsToKeep);
+  const marker = '[...truncated...]\n';
+  if (charsToKeep <= marker.length) return text.slice(text.length - charsToKeep);
+  const truncated = text.slice(text.length - charsToKeep + marker.length);
 
   // Try to start at a line boundary for cleaner output
   const firstNewline = truncated.indexOf('\n');
   if (firstNewline > 0 && firstNewline < truncated.length * 0.2) {
-    return '[...truncated...]\n' + truncated.slice(firstNewline + 1);
+    return marker + truncated.slice(firstNewline + 1);
   }
 
-  return '[...truncated...]\n' + truncated;
+  return marker + truncated;
 }
 
 // ---------------------------------------------------------------------------

@@ -442,9 +442,9 @@ When the latest user message is far back (a long autonomous run), the kept histo
 
 ### Observer prompt
 
-The observer reads a timestamped history range and the configured tail of previously activated observations. Pending chunks stay in the buffer until activation. The observer requests low effort from reasoning models. It groups notes by source date and labels each observation with the source message time and a priority or completion marker. Messages without a time use their sequential label. When the state of work changes, the observer records the correction or resolution at the time it became known. It can return `NO_NEW_OBSERVATIONS` for an uneventful range.
+The observer reads a timestamped history range. Its prior-notes budget (2,000 tokens by default) draws from the newest buffered chunks in chronological order. Only an empty buffer selects the activated log. The observer requests low effort from reasoning models. It groups notes by source date and labels each observation with the source message time and a priority or completion marker. Messages without a time use their sequential label. When the state of work changes, the observer records the correction or resolution at the time it became known. It can return `NO_NEW_OBSERVATIONS` for an uneventful range.
 
-Cortex also accepts legacy XML and reads optional continuation hints. A following hint section can delimit a missing observations closing tag. An interrupted stream, output-limit stop, empty reply, or unrecognizable answer leaves the history unobserved.
+The prompt requests two-level bullets, rationale and state changes, followed by plain “Current task:” and “Suggested response:” sections. Cortex accepts notes missing either hint, priority markers, or timestamps. It also reads legacy XML. A following hint section can delimit a missing observations closing tag. An interrupted stream, output-limit stop, empty reply, or unrecognizable answer leaves the history unobserved.
 
 The consumer can append domain-specific instructions via `observerInstruction`.
 

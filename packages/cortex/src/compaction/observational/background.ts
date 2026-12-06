@@ -24,8 +24,8 @@ export const DEFAULT_IDLE_DIGESTION_OBSERVER_TIMEOUT_MS = 60_000;
 export interface BackgroundObservationPorts {
   buffering: BufferingCoordinator;
   completeFn(): CompleteFn | null;
-  /** The observation log's text, for the observer's context. */
-  logText(): string;
+  /** Recent buffered notes, or the activated log when the buffer is empty. */
+  previousNotes(): string;
   observerConfig(): { previousObserverTokens: number; observerInstruction?: string; maxInputTokens: number };
   /** Most tokens of history one observer call takes. */
   inputCap(): number;
@@ -103,7 +103,7 @@ export class BackgroundObservation {
       complete,
       history.slice(watermark, end),
       end,
-      this.ports.logText() || null,
+      this.ports.previousNotes() || null,
       this.ports.observerConfig(),
       this.ports.logger() ?? undefined,
       trigger,
