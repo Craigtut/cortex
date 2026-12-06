@@ -14,3 +14,9 @@ it('keeps retried HTTP responses with their call, including records from older p
     { attempt: 1, status: 429, retryAfter: '5' }, { attempt: 2, status: 200 },
   ]);
 });
+
+it('raises an alert when the app reports that its own instrumentation failed', () => {
+  const model = new SessionModel({ blob: () => undefined });
+  model.ingest([{ v: 1, ts: 100, hr: 0, seq: 1, scope: { agentId: 'a1', loopPath: 'main' }, kind: 'probe.error', data: { site: 'emit:llm.payload', message: 'circular structure' } }]);
+  expect(new SessionQueries(model).alerts()).toMatchObject([{ kind: 'probe_error', severity: 'warning', loopPath: 'main', message: expect.stringContaining('emit:llm.payload: circular structure') }]);
+});

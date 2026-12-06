@@ -83,7 +83,8 @@ export type AlertSeverity = 'warning' | 'serious' | 'critical';
 export interface Alert {
   id: string;
   severity: AlertSeverity;
-  kind: 'cache_break' | 'error' | 'retry' | 'memory_error' | 'safety_block' | 'sandbox_denial' | 'stream_gap' | 'dead_letter' | 'permission_denied';
+  /** `probe_error`: Cortex's own instrumentation failed, so records around it may be missing. */
+  kind: 'cache_break' | 'error' | 'retry' | 'memory_error' | 'safety_block' | 'sandbox_denial' | 'stream_gap' | 'dead_letter' | 'permission_denied' | 'probe_error';
   message: string;
   ts: number;
   loopPath: string | null;

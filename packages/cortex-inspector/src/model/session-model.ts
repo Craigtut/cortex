@@ -257,6 +257,10 @@ export class SessionModel {
       case 'retry.scheduled':
         this.alert(record, 'retry', 'warning', `Retry ${record.data.attempt} in ${record.data.delayMs} ms${record.data.category ? ` (${record.data.category})` : ''}`, null);
         return;
+      case 'probe.error':
+        // The probe reports its own failures through the stream; the session's data may be incomplete near here.
+        this.alert(record, 'probe_error', 'warning', `Inspector instrumentation failed at ${record.data.site}: ${record.data.message}. Records near this point may be missing.`, null);
+        return;
       case 'retry.exhausted':
         this.alert(record, 'error', 'critical', `Retries exhausted after ${record.data.attempts} attempts`, null);
         return;

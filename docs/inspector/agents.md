@@ -91,7 +91,7 @@ Call ids like `c44` are numbered per session. Omit `sessionId` and the tools use
 | `get_tool` | A tool call's arguments, result, outcome, and permission and safety decisions |
 | `get_memory` | A loop's observational memory state and per-turn context split |
 | `list_memory_events` / `get_memory_event` | Observer and reflector runs, swaps, activations; observations written, or a reflection's diff |
-| `list_alerts` | Cache breaks, errors, retries, blocks and gaps, grouped |
+| `list_alerts` | Cache breaks, errors, retries, blocks, gaps and instrumentation failures, grouped |
 | `get_logs` | The app's log lines, filtered by level, loop or text |
 | `list_decisions` | Permission rulings, Bash safety checks and sandbox denials in order, optionally only refusals |
 | `get_state` | The state snapshots the app reported (budget, MCP, skills, duplex router, sub-agents, queues, usage). Without `domain`, what's available |
