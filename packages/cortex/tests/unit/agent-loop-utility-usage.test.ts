@@ -178,6 +178,61 @@ describe('utility usage accounting', () => {
     expect(usage.totalCost).toBeCloseTo(usage.utility!['observer']!.cost);
   });
 
+  it('counts what a failed completion streamed before it failed', async () => {
+    mockComplete.mockResolvedValue({ ...completionResult(0.002), stopReason: 'error', errorMessage: 'stream reset' });
+    const loop = createLoop();
+
+    await expect(
+      loop.utilityComplete({ systemPrompt: 's', messages: [{ role: 'user', content: 'x' }] }, { usageCategory: 'webfetch' }),
+    ).rejects.toThrow(/stream reset/);
+
+    const usage = loop.getSessionUsage();
+    expect(usage.utility!['webfetch']).toEqual({ calls: 1, cost: 0.002, tokens: { input: 100, output: 50, cacheRead: 10, cacheWrite: 5 } });
+    expect(usage.totalCost).toBeCloseTo(0.002);
+  });
+
+  it('counts what a cancelled completion streamed before it stopped', async () => {
+    mockComplete.mockResolvedValue({ ...completionResult(0.001), stopReason: 'aborted' });
+    const loop = createLoop();
+
+    await expect(
+      loop.utilityComplete({ systemPrompt: 's', messages: [{ role: 'user', content: 'x' }] }, { usageCategory: 'reflector' }),
+    ).rejects.toThrow(/aborted/);
+
+    expect(loop.getSessionUsage().utility!['reflector']?.cost).toBeCloseTo(0.001);
+  });
+
+  it('does not count a failed completion that never produced tokens as a call', async () => {
+    const zero = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+    mockComplete.mockResolvedValue({ stopReason: 'error', errorMessage: '401', content: [], usage: zero });
+    const loop = createLoop();
+
+    await expect(loop.utilityComplete({ systemPrompt: 's', messages: [{ role: 'user', content: 'x' }] })).rejects.toThrow(/401/);
+
+    expect(loop.getSessionUsage().utility).toBeUndefined();
+    expect(loop.getSessionUsage().totalCost).toBe(0);
+  });
+
+  it('counts an interrupted observer attempt alongside the retry that succeeded', async () => {
+    const OBSERVER_OUTPUT =
+      '<observations>\n* seen\n</observations>\n\n' +
+      '<current-task>\nt\n</current-task>\n\n<suggested-response>\nr\n</suggested-response>';
+    mockComplete.mockReset();
+    mockComplete
+      .mockResolvedValueOnce({ ...completionResult(0.003), stopReason: 'error', errorMessage: 'socket hang up' })
+      .mockResolvedValue({ ...completionResult(0.004), content: OBSERVER_OUTPUT });
+    const loop = createLoop();
+    const piAgent = (loop as unknown as { agent: PiAgent }).agent;
+    piAgent.state.messages.push({ role: 'user', content: 'work happened', timestamp: 1 } as never);
+
+    await loop.observeNow();
+
+    const observer = loop.getSessionUsage().utility!['observer']!;
+    expect(mockComplete.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(observer.calls).toBe(mockComplete.mock.calls.length);
+    expect(observer.cost).toBeCloseTo(0.003 + 0.004 * (observer.calls - 1));
+  });
+
   it('accumulates forwarded child utility spend into the parent totals', async () => {
     mockComplete.mockResolvedValue(completionResult(0.005));
     const parent = createLoop();

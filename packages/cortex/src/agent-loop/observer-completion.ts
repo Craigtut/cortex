@@ -34,7 +34,7 @@ export async function completeObserver(
   const result = await stream.result();
   if (!options.signal?.aborted && (result.stopReason === 'error' || result.stopReason === 'aborted')) {
     const delay = response && retryAfter(new Headers(response.headers));
-    throw new ObserverTransportError(result.errorMessage ?? 'Observer stream interrupted', response?.status, delay);
+    throw new ObserverTransportError(result.errorMessage ?? 'Observer stream interrupted', response?.status, delay, result);
   }
   return result;
 }

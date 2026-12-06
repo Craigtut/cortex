@@ -63,9 +63,13 @@ export function readObserverNotes(raw: string): string {
   throw new MemoryReplyError('unparseable', 'The observer returned no recognizable notes');
 }
 
-/** An interrupted stream or a provider HTTP error carrying its retry instructions. */
+/**
+ * An interrupted stream or a provider HTTP error carrying its retry
+ * instructions. `partial` is the assistant message as far as it streamed, so
+ * the usage it was billed for still reaches session accounting.
+ */
 export class ObserverTransportError extends Error {
-  constructor(message: string, readonly status?: number, readonly retryAfterMs?: number) {
+  constructor(message: string, readonly status?: number, readonly retryAfterMs?: number, readonly partial?: unknown) {
     super(message);
     this.name = 'ObserverTransportError';
   }

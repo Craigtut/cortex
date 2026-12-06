@@ -12,7 +12,7 @@ import {
 } from '../cache-breakpoints.js';
 import type { CacheBreakpointIndices, DirectCompletionContext } from '../cache-breakpoints.js';
 import type { ClientIdentity, Context, ModelAuth } from '@earendil-works/pi-ai';
-import { MemoryReplyError } from '../compaction/observational/reply.js';
+import { MemoryReplyError, ObserverTransportError } from '../compaction/observational/reply.js';
 import { toError } from '../error-classifier.js';
 import { completeObserver } from './observer-completion.js';
 import { streamModel } from '../model-runtime.js';
@@ -182,6 +182,7 @@ export class DirectCompletions {
     const request = spec.request?.(model);
 
     const startMs = Date.now();
+    const category = options?.usageCategory ?? spec.defaultUsageCategory;
     try {
       // Messages pass through as-is; pi-ai normalizes formats per provider.
       const providerContext = {
@@ -191,12 +192,23 @@ export class DirectCompletions {
         ...completeOptions, ...request?.options,
         ...(auth ? { auth } : {}),
         ambientCredentials: this.ports.ambientCredentials,
-        inspect: this.ports.inspectScope?.(purposeForUsageCategory(options?.usageCategory ?? spec.defaultUsageCategory)),
+        inspect: this.ports.inspectScope?.(purposeForUsageCategory(category)),
       } as ModelRequestOptions;
-      const result = spec.observer
-        ? await completeObserver(piModel, providerContext, providerOptions, spec.observer.onProgress)
-        : await streamModel(piModel, providerContext, providerOptions).result();
+      let result: Awaited<ReturnType<typeof completeObserver>>;
+      try {
+        result = spec.observer
+          ? await completeObserver(piModel, providerContext, providerOptions, spec.observer.onProgress)
+          : await streamModel(piModel, providerContext, providerOptions).result();
+      } catch (err) {
+        // An interrupted observer stream still billed what it streamed.
+        if (err instanceof ObserverTransportError) this.recordFailedUsage(err.partial, category);
+        throw err;
+      }
 
+      if (result.stopReason === 'aborted' || result.stopReason === 'error' || options?.signal?.aborted) {
+        // A failed or cancelled call is billed for what it streamed before stopping.
+        this.recordFailedUsage(result, category);
+      }
       // Caller-initiated cancellation takes precedence over error/usage handling.
       throwIfAborted(result, options?.signal);
       checkForSilentError(result);
@@ -204,7 +216,7 @@ export class DirectCompletions {
       const usage = assistantUsage(result);
       this.ports.ledger.lastDirect = usage;
       if (usage) {
-        this.ports.emitUtilityUsage(options?.usageCategory ?? spec.defaultUsageCategory, usage);
+        this.ports.emitUtilityUsage(category, usage);
       }
 
       this.ports.logger.debug(spec.entry, {
@@ -220,6 +232,16 @@ export class DirectCompletions {
     } catch (err) {
       throw this.surfaceError(err, keyError, options?.signal);
     }
+  }
+
+  /**
+   * Session usage for a call that failed or was cancelled after the provider
+   * started billing it. Calls that never produced tokens record nothing, so
+   * a request refused up front is not counted as a call.
+   */
+  private recordFailedUsage(message: unknown, category: string): void {
+    const usage = assistantUsage(message, { requireNonZero: true });
+    if (usage) this.ports.emitUtilityUsage(category, usage);
   }
 
   /**
