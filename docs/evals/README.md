@@ -43,7 +43,7 @@ Harbor runs CLI agents as installed agents: a Python subclass of `BaseInstalledA
 
 | Hook | Does |
 |---|---|
-| `install()` | Installs Node 24 (nvm) and the Cortex and Cortex Code tarballs that `evals/scripts/pack.sh` builds, into one project under `$HOME/.cortex-eval` so Cortex Code resolves the packed Cortex. `--ak version=<v>` installs from npm instead. Skipped with `--ak skip_install=true` |
+| `install()` | Unpacks the bundle `evals/scripts/pack.sh` builds (Node 24, Cortex and Cortex Code with every dependency, prebuilt for linux/amd64) into `$HOME/.cortex-eval`. No package manager or download runs in the container, so setup takes seconds whatever the image's mirrors are doing. Node is called by path, never put on `PATH`, so the agent sees the task image's own tools. Skipped with `--ak skip_install=true` |
 | `configure()` | Runs every trial. Writes `~/.cortex/credentials.json` (one API-key provider, from `CORTEX_EVAL_<PROVIDER>_API_KEY` on the host) and `~/.cortex/config.json` (`updateCheck: false`) |
 | `run()` | `cortex exec --json --yolo --sandbox off --provider <p> --model <m>`, the instruction on stdin (one argument is capped at 128 KiB on Linux). Stream appended to `/logs/agent/cortex-exec.jsonl`, progress to `cortex-exec.stderr.txt`. The container is the isolation boundary, so the OS sandbox is redundant inside it |
 | `populate_context_post_run()` | Reads the last `exec.completed`: tokens (Harbor's convention, cached input included), cost including memory spend, and metadata (status, error category, mode, loops, per-loop and utility usage, session id, and the packed build's git SHA) |

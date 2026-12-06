@@ -140,3 +140,25 @@ def test_the_provider_key_wins_over_the_fallback(tmp_path: Path, monkeypatch):
     assert agent._get_env(*key_env_names("anthropic")) == "specific"
     monkeypatch.delenv("CORTEX_EVAL_ANTHROPIC_API_KEY")
     assert agent._get_env(*key_env_names("anthropic")) == "generic"
+
+
+def test_install_needs_the_bundle_and_refuses_an_npm_version(tmp_path: Path):
+    import asyncio
+
+    agent = CortexCode(logs_dir=tmp_path, model_name="anthropic/claude-opus-5-5", package_dir=str(tmp_path))
+    with pytest.raises(FileNotFoundError, match="pack.sh"):
+        agent._bundle()
+    (tmp_path / "cortex-eval-linux-amd64.tgz").write_bytes(b"")
+    assert agent._bundle().name == "cortex-eval-linux-amd64.tgz"
+
+    pinned = CortexCode(logs_dir=tmp_path, model_name="anthropic/claude-opus-5-5", version="0.7.0")
+    with pytest.raises(ValueError, match="pack.sh --npm 0.7.0"):
+        asyncio.run(pinned.install(None))  # refuses before touching the environment
+
+
+def test_the_cli_runs_with_the_bundled_node_not_path():
+    from harbor_agents.cortex_code import CORTEX_CLI
+
+    agent_cmd = CortexCode(logs_dir=Path("/tmp"), model_name="anthropic/claude-opus-5-5").get_version_command()
+    assert agent_cmd == f"{CORTEX_CLI} --version"
+    assert CORTEX_CLI.startswith('"$HOME/.cortex-eval/node/bin/node" ')

@@ -13,12 +13,12 @@ Keys go in `evals/.env` (ignored by git; copy `.env.example` to start). One per 
 ```bash
 cd evals
 uv sync
-./scripts/pack.sh                        # build and pack Cortex + Cortex Code into .dist/
+./scripts/pack.sh                        # build the linux/amd64 install bundle into .dist/ (needs Docker)
 uv run harbor run --env-file .env -c configs/tb2-smoke.yaml
 uv run harbor view jobs
 ```
 
-`pack.sh` records the git SHA it built from in `.dist/build.json`, and each trial's metadata carries it. Commit before packing for a run you mean to keep.
+`pack.sh` builds Cortex and Cortex Code, installs them with their dependencies and Node into one bundle inside a `node:24` Linux container, and records the git SHA and Node version in `.dist/build.json`; each trial's metadata carries it. Commit before packing for a run you mean to keep. `pack.sh --npm <version>` bundles a published version instead.
 
 Ad hoc runs take the same agent by import path:
 

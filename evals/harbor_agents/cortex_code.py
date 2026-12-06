@@ -8,10 +8,12 @@ and is loaded by import path::
 
 Install
 -------
-Installs Node 24 with nvm, then Cortex and Cortex Code from the tarballs that
-``evals/scripts/pack.sh`` builds (or from npm when ``version`` is given) into
-``$HOME/.cortex-eval``. Both packages go into one project so Cortex Code
-resolves the packed Cortex, not whatever version npm has published.
+Unpacks the bundle ``evals/scripts/pack.sh`` builds into ``$HOME/.cortex-eval``:
+Node plus Cortex and Cortex Code with every dependency, prebuilt for
+linux/amd64. Nothing is downloaded and no package manager runs, so setup takes
+seconds and doesn't depend on the task image's mirrors or the network. Node is
+called by path and never put on ``PATH``, so the task environment's own tools
+are what the agent sees.
 
 Credentials
 -----------
@@ -46,16 +48,16 @@ from pydantic import Field
 
 from harbor.agents.capabilities import AgentCapabilities
 from harbor.agents.installed.base import BaseInstalledAgent, with_prompt_template
-from harbor.agents.installed.node_install import nvm_node_install_snippet
 from harbor.agents.options import InstalledAgentOptions
 from harbor.environments.base import BaseEnvironment
 from harbor.models.agent.context import AgentContext
 
 AGENT_NAME = "animus-cortex-code"
 FALLBACK_KEY_ENV = "CORTEX_EVAL_API_KEY"
-NODE_MAJOR = 24
 INSTALL_DIR = "$HOME/.cortex-eval"
-PACKAGES = ("@animus-labs/cortex", "@animus-labs/cortex-code")
+BUNDLE_FILE = "cortex-eval-linux-amd64.tgz"
+# Cortex Code, run with the bundled Node.
+CORTEX_CLI = f'"{INSTALL_DIR}/node/bin/node" "{INSTALL_DIR}/node_modules/@animus-labs/cortex-code/dist/index.js"'
 DEFAULT_PACKAGE_DIR = Path(__file__).resolve().parent.parent / ".dist"
 STREAM_FILE = "cortex-exec.jsonl"
 STDERR_FILE = "cortex-exec.stderr.txt"
@@ -249,15 +251,9 @@ class CortexCode(BaseInstalledAgent):
             raise ValueError(f"{AGENT_NAME}: use --ak effort=<level> instead of reasoning_effort")
         split_model(self.model_name)
 
-    def _shell_prelude(self) -> str:
-        return (
-            'export NVM_DIR="$HOME/.nvm"; . "$NVM_DIR/nvm.sh" >/dev/null 2>&1; '
-            f'export PATH="{INSTALL_DIR}/node_modules/.bin:$PATH"; '
-        )
-
     @override
     def get_version_command(self) -> str | None:
-        return f"{self._shell_prelude()}cortex --version"
+        return f"{CORTEX_CLI} --version"
 
     @override
     def parse_version(self, stdout: str) -> str:
@@ -270,48 +266,28 @@ class CortexCode(BaseInstalledAgent):
     def _package_dir(self) -> Path:
         return Path(self._options.package_dir) if self._options.package_dir else DEFAULT_PACKAGE_DIR
 
-    def _tarballs(self) -> list[Path]:
-        package_dir = self._package_dir()
-        found = []
-        for package in PACKAGES:
-            stem = package.lstrip("@").replace("/", "-")
-            matches = sorted(package_dir.glob(f"{stem}-[0-9]*.tgz"))
-            if len(matches) != 1:
-                raise FileNotFoundError(
-                    f"{AGENT_NAME}: expected one {stem}-<version>.tgz in {package_dir}, found {len(matches)}. "
-                    "Run evals/scripts/pack.sh, or pass --ak version=<npm version>."
-                )
-            found.append(matches[0])
-        return found
+    def _bundle(self) -> Path:
+        bundle = self._package_dir() / BUNDLE_FILE
+        if not bundle.is_file():
+            raise FileNotFoundError(f"{AGENT_NAME}: no {BUNDLE_FILE} in {bundle.parent}. Run evals/scripts/pack.sh.")
+        return bundle
 
     @override
     async def install(self, environment: BaseEnvironment) -> None:
         self._validate()
-        await self.ensure_system_dependencies(environment, ("curl", "git", "bash"))
-        await self.exec_as_agent(environment, command=f"set -euo pipefail; {nvm_node_install_snippet(NODE_MAJOR)}")
-
         if self._version:
-            specs = " ".join(shlex.quote(f"{p}@{self._version}") for p in PACKAGES)
-            self._build = {"npm": self._version}
-        else:
-            build_file = self._package_dir() / "build.json"
-            self._build = json.loads(build_file.read_text()) if build_file.is_file() else None
-            remote = []
-            for tarball in self._tarballs():
-                target = f"/tmp/{tarball.name}"
-                await self._upload_agent_owned_file(environment, tarball, target)
-                remote.append(target)
-            specs = " ".join(shlex.quote(r) for r in remote)
-
+            raise ValueError(f"{AGENT_NAME}: bundle a published version with `pack.sh --npm {self._version}` instead")
+        build_file = self._package_dir() / "build.json"
+        self._build = json.loads(build_file.read_text()) if build_file.is_file() else None
+        await self.ensure_system_dependencies(environment, ("bash",))
+        remote = f"/tmp/{BUNDLE_FILE}"
+        await self._upload_agent_owned_file(environment, self._bundle(), remote)
         await self.exec_as_agent(
             environment,
             command=(
                 "set -euo pipefail; "
-                'export NVM_DIR="$HOME/.nvm"; . "$NVM_DIR/nvm.sh"; '
-                f'mkdir -p "{INSTALL_DIR}" && cd "{INSTALL_DIR}" && '
-                "{ [ -f package.json ] || echo '{\"name\":\"cortex-eval\",\"private\":true}' > package.json; } && "
-                f"npm install --no-audit --no-fund --loglevel=error {specs} && "
-                "./node_modules/.bin/cortex --version"
+                f'mkdir -p "{INSTALL_DIR}" && tar -xzf {remote} -C "{INSTALL_DIR}" && rm -f {remote} && '
+                f"{CORTEX_CLI} --version"
             ),
         )
 
@@ -363,10 +339,9 @@ class CortexCode(BaseInstalledAgent):
         await self.exec_as_agent(
             environment,
             command=(
-                f"{self._shell_prelude()}"
                 f"mkdir -p {shlex.quote(logs.as_posix())}; "
                 f"{{ rm -f {instruction_path}; "
-                f"cortex exec {flags} 2>>{shlex.quote((logs / STDERR_FILE).as_posix())}; }} "
+                f"{CORTEX_CLI} exec {flags} 2>>{shlex.quote((logs / STDERR_FILE).as_posix())}; }} "
                 f"<{instruction_path} | tee -a {shlex.quote((logs / STREAM_FILE).as_posix())}"
             ),
             env=env,
