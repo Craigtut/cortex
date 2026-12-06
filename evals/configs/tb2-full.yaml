@@ -1,0 +1,14 @@
+# Terminal-Bench 2.0, all 89 tasks, under the conditions published runs use.
+# Check n_samples and timeouts against the leaderboard's submission rules
+# before a run whose number we intend to compare.
+# From evals/:  uv run harbor run -c configs/tb2-full.yaml
+job_name: tb2-full
+jobs_dir: jobs
+n_samples: 5
+n_concurrent_trials: 4
+agents:
+  - import_path: harbor_agents.cortex_code:CortexCode
+    model_name: anthropic/claude-opus-5-5
+datasets:
+  - name: terminal-bench
+    version: "2.0"

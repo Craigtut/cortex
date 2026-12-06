@@ -1,0 +1,15 @@
+# A few Terminal-Bench 2.0 tasks to shake out the plumbing before a full run.
+# From evals/:  uv run harbor run -c configs/tb2-smoke.yaml
+job_name: tb2-smoke
+jobs_dir: jobs
+n_samples: 1
+n_concurrent_trials: 2
+agents:
+  - import_path: harbor_agents.cortex_code:CortexCode
+    model_name: anthropic/claude-opus-5-5
+    kwargs:
+      max_cost_usd: 10
+datasets:
+  - name: terminal-bench
+    version: "2.0"
+    n_tasks: 5
