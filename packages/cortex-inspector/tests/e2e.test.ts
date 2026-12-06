@@ -1,0 +1,101 @@
+/**
+ * End to end against real Cortex: a CortexAgent (passthrough, a fake Ollama
+ * server for the model) streams to a real hub, and the same run recorded to
+ * disk imports to the same derived session. This is the "a live session and
+ * an imported recording end up identical" promise in store.ts.
+ */
+import { afterEach, describe, expect, it } from 'vitest';
+import { mkdtempSync, readdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { CortexAgent } from '../../cortex/src/cortex-agent.js';
+import { ProviderManager } from '../../cortex/src/provider-manager.js';
+import { inspectorProbe } from '../../cortex/src/inspector/probe.js';
+import { ollamaServer } from '../../cortex/tests/helpers/ollama.js';
+import { bareLoopOptions } from '../../cortex/tests/helpers/inspector-session.js';
+import { startHub, type Hub } from '../src/hub.js';
+import { Store } from '../src/store/store.js';
+import { Sessions } from '../src/model/sessions.js';
+import { importRecording } from '../src/recording/import.js';
+
+const cleanup: Array<() => Promise<void> | void> = [];
+afterEach(async () => {
+  for (const fn of cleanup.splice(0).reverse()) await fn();
+  inspectorProbe.resetForTesting();
+});
+
+async function waitFor(predicate: () => boolean, timeoutMs = 8000): Promise<void> {
+  const start = Date.now();
+  while (!predicate()) {
+    if (Date.now() - start > timeoutMs) throw new Error('timed out');
+    await new Promise((r) => setTimeout(r, 15));
+  }
+}
+
+/** A hub, a probe pointed at it (optionally recording), and an attached CortexAgent. */
+async function attachedAgent(env: Record<string, string> = {}): Promise<{ hub: Hub; agent: CortexAgent; sessionId: string }> {
+  const hub = await startHub({ home: mkdtempSync(join(tmpdir(), 'cortex-inspector-e2e-')), port: 0, storePath: ':memory:' });
+  cleanup.push(() => hub.close());
+  inspectorProbe.resetForTesting({ paths: hub.paths, env, appName: 'e2e', connection: { dialIntervalMs: 20, maxBackoffMs: 40 } });
+  const server = ollamaServer();
+  const model = await new ProviderManager().createOllamaModel({ modelId: 'test', fetch: server.fetch });
+  const agent = await CortexAgent.create({ model, ...bareLoopOptions, mode: 'passthrough', inspector: { label: 'e2e agent' } });
+  cleanup.push(() => agent.destroy());
+  await waitFor(() => hub.connections().some((c) => c.ready));
+  const connection = hub.connections().find((c) => c.ready)!;
+  expect(await connection.attach()).toBe(true);
+  await waitFor(() => inspectorProbe.isAttached);
+  return { hub, agent, sessionId: connection.sessionId! };
+}
+
+describe('inspector end to end', () => {
+  it('folds a real CortexAgent session into calls, exchanges, cost and the agent label', async () => {
+    const { hub, agent, sessionId } = await attachedAgent();
+    await agent.prompt('first question');
+    await agent.prompt('second question');
+    await waitFor(() => (hub.sessions.get(sessionId)?.queries.calls() ?? []).filter((c) => c.purpose === 'turn' && !c.inFlight).length === 2);
+
+    const { queries } = hub.sessions.get(sessionId)!;
+    const summary = hub.sessions.summary(sessionId)!;
+    expect(summary.agents.map((a) => a.label)).toEqual(['e2e agent']);
+    expect(summary.loops.map((l) => l.loopPath)).toEqual(['main']);
+    const turns = queries.calls().filter((c) => c.purpose === 'turn');
+    expect(turns.map((c) => c.usage?.input)).toEqual([100, 100]);
+    // Each prompt is its own exchange in passthrough (no session log), carrying its call.
+    const exchanges = queries.exchanges();
+    expect(exchanges).toHaveLength(2);
+    expect(exchanges.every((x) => x.stats.calls === 1)).toBe(true);
+    // The second call's cache analysis compares against the first of its stream.
+    expect(queries.call(turns[1]!.callId)!.cache.previousCallId).toBe(turns[0]!.callId);
+    // The usage snapshot at attach gives a lifetime total.
+    expect(queries.cost().lifetime).not.toBeNull();
+  }, 30_000);
+
+  it('imports a recording of a run to the same calls, exchanges and tools as the live session', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cortex-inspector-rec-'));
+    const { hub, agent, sessionId } = await attachedAgent({ CORTEX_INSPECT: 'record', CORTEX_INSPECT_DIR: dir });
+    await agent.prompt('recorded question');
+    await agent.prompt('another one');
+    await waitFor(() => (hub.sessions.get(sessionId)?.queries.calls() ?? []).filter((c) => c.purpose === 'turn' && !c.inFlight).length === 2);
+    // Closing the probe flushes the recording.
+    inspectorProbe.resetForTesting();
+
+    const [recording] = readdirSync(dir);
+    expect(recording).toBeDefined();
+    const store = new Store(':memory:');
+    const sessions = new Sessions(store);
+    const imported = importRecording(join(dir, recording!), store, sessions);
+    const live = hub.sessions.get(sessionId)!.queries;
+    const replay = sessions.get(imported.sessionId)!.queries;
+
+    const shape = (q: typeof live) => ({
+      calls: q.calls().map((c) => ({ callId: c.callId, purpose: c.purpose, loopPath: c.loopPath, usage: c.usage, verdict: c.verdict, parts: c.parts, exchangeId: c.exchangeId })),
+      exchanges: q.exchanges().map((x) => ({ id: x.id, calls: x.stats.calls, userText: x.userText, replyText: x.replyText })),
+      tools: q.tools().map((t) => t.toolCallId),
+      recordedUsd: q.cost().recordedUsd,
+    });
+    // Positive precondition: there is something to compare.
+    expect(shape(live).calls.length).toBeGreaterThanOrEqual(2);
+    expect(shape(replay)).toEqual(shape(live));
+  }, 30_000);
+});
