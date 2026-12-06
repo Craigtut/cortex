@@ -17,8 +17,8 @@ import { payloadOf } from '../event-payloads.js';
 import { inspectorProbe } from '../inspector/probe.js';
 import type { SnapshotPart } from '../inspector/probe.js';
 import type { BlobFn } from '../inspector/recorder.js';
-import type { RecordDataMap, SnapshotDomain } from '../inspector/protocol/records.js';
-import type { ClassifiedError, LoopOriginContext } from '../types.js';
+import type { RecordDataMap, SnapshotDomain, UsageSnapshot } from '../inspector/protocol/records.js';
+import type { ClassifiedError, LoopOriginContext, SessionUsage } from '../types.js';
 import type { McpClientManager } from '../mcp-client.js';
 import type { SkillRegistry } from '../skill-registry.js';
 import type { BudgetGuard } from '../budget-guard.js';
@@ -46,6 +46,8 @@ export interface InspectorBridgePorts {
   budget: Pick<BudgetGuard, 'getTurnCount' | 'getTotalCost' | 'getMaxTurns' | 'getMaxCost' | 'isBreached'>;
   mcp(): Pick<McpClientManager, 'getConnectionStates' | 'getServerToolNames'>;
   skills: Pick<SkillRegistry, 'getAll'>;
+  /** The loop's lifetime usage, for the usage snapshot. */
+  usage(): SessionUsage;
 }
 
 /** Wire the bridge; returns the unsubscribe for everything it registered. */
@@ -347,6 +349,7 @@ export function wireInspectorBridge(ports: InspectorBridgePorts): () => void {
         }),
       });
     }
+    if (wants('usage')) parts.push({ domain: 'usage', build: () => usageSnapshot(ports.usage()) });
     if (wants('memory')) parts.push({ domain: 'memory', build: memoryState });
     if (wants('context')) {
       parts.push({
@@ -377,4 +380,15 @@ function tagText(tag: unknown): string {
   } catch {
     return String(tag);
   }
+}
+
+/** Cortex's session usage in the protocol's shape. */
+export function usageSnapshot(usage: SessionUsage): UsageSnapshot {
+  return {
+    totalCostUsd: usage.totalCost,
+    ...(usage.providerReportedCost !== undefined ? { providerReportedCostUsd: usage.providerReportedCost } : {}),
+    turns: usage.totalTurns,
+    tokens: { ...usage.tokens },
+    byCategory: Object.fromEntries(Object.entries(usage.utility ?? {}).map(([category, bucket]) => [category, { calls: bucket.calls, costUsd: bucket.cost }])),
+  };
 }

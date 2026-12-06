@@ -161,6 +161,8 @@ Budget, MCP connections and available skills are snapshot domains (`budget`, `mc
 
 Domains: `topology`, `context` (per loop), `memory` (per loop), `duplex`, `subagents`, `queues`, `mcp`, `skills`, `budget`, `usage`, `resolution`.
 
+`usage` is Cortex's own lifetime spend accounting (`UsageSnapshot`: `totalCostUsd, providerReportedCostUsd?, turns, tokens, byCategory { calls, costUsd }`), sent per loop and, for a `CortexAgent`, once at agent level (no `loopPath`) with both loops and quick lookups counted once. It is the only record of spend from before the hub attached: the hub adds calls recorded after the snapshot to it for a lifetime total.
+
 ## Wire messages
 
 All messages are single-line JSON objects with a `t` field, one per line, on the upgraded `/app` socket.

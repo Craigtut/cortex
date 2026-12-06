@@ -146,6 +146,21 @@ export interface SessionLogEntryData {
   data?: Record<string, unknown>;
 }
 
+/**
+ * The `usage` snapshot: Cortex's own lifetime spend accounting, read at
+ * attach. Agent-level for a CortexAgent (both loops and quick lookups,
+ * children counted once); loop-level for each loop. Calls made before the
+ * hub attached are in here and nowhere else.
+ */
+export interface UsageSnapshot {
+  totalCostUsd: number;
+  providerReportedCostUsd?: number;
+  turns: number;
+  tokens: { input: number; output: number; cacheRead: number; cacheWrite: number };
+  /** Direct and utility spend by category ('observer', 'reflector', 'webfetch', ...). */
+  byCategory: Record<string, { calls: number; costUsd: number }>;
+}
+
 export type SnapshotDomain =
   | 'topology'
   | 'context'

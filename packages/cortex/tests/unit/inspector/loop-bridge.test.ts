@@ -123,6 +123,12 @@ describe('loop inspector bridge', () => {
     expect(budget.turns).toBeGreaterThan(0);
     expect(snapshots.find((r) => r.data.domain === 'mcp')!.data.data).toEqual({ servers: [] });
     expect(snapshots.some((r) => r.data.domain === 'skills')).toBe(true);
+    // Usage made before the hub attached reaches it only through this snapshot.
+    const usage = snapshots.find((r) => r.data.domain === 'usage')!.data.data as { turns: number; tokens: { input: number }; byCategory: object };
+    expect(usage.turns).toBe(loop.getSessionUsage().totalTurns);
+    expect(usage.turns).toBeGreaterThan(0);
+    expect(usage.tokens.input).toBe(loop.getSessionUsage().tokens.input);
+    expect(usage.byCategory).toEqual({});
   });
 
   it('records a sub-agent from spawn to completion, with the child under its own loop path', async () => {

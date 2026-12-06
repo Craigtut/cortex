@@ -8,11 +8,12 @@
  */
 
 import type { AgentLoop } from '../agent-loop.js';
-import { inspectorProbe, type AgentHandle, type InspectorState } from '../inspector/probe.js';
+import { inspectorProbe, type AgentHandle, type InspectorState, type SnapshotPart } from '../inspector/probe.js';
+import { usageSnapshot } from '../agent-loop/inspector-bridge.js';
 import type { BlobFn } from '../inspector/recorder.js';
 import type { RecordDataMap } from '../inspector/protocol/records.js';
 import type { SessionLog, SessionLogEntry } from '../session-log.js';
-import type { CortexLogger, InspectorConfig } from '../types.js';
+import type { CortexLogger, InspectorConfig, SessionUsage } from '../types.js';
 
 /** Entry content longer than this travels as a blob. */
 const INLINE_CONTENT_MAX = 2_000;
@@ -33,6 +34,8 @@ export function registerFacadeInspector(params: {
   log: SessionLog;
   /** Router state for the duplex snapshot, read at attach (null in passthrough). */
   routerState(): unknown;
+  /** The agent's lifetime usage across its loops, read at attach. Null before the session exists. */
+  sessionUsage(): SessionUsage | null;
 }): FacadeInspector {
   const { config, mode, reasoner, talker, logger, log } = params;
   if (config?.enabled === false) inspectorProbe.disable();
@@ -59,14 +62,19 @@ export function registerFacadeInspector(params: {
   });
 
   handle.setSnapshotProvider((domains) => {
-    if (domains && !domains.includes('duplex')) return [];
-    return [{
-      domain: 'duplex',
-      build: (blob) => ({
-        log: blob(log.getLogEvents()),
-        router: params.routerState() ?? null,
-      }),
-    }];
+    const parts: SnapshotPart[] = [];
+    if (!domains || domains.includes('duplex')) {
+      parts.push({
+        domain: 'duplex',
+        build: (blob) => ({
+          log: blob(log.getLogEvents()),
+          router: params.routerState() ?? null,
+        }),
+      });
+    }
+    const usage = !domains || domains.includes('usage') ? params.sessionUsage() : null;
+    if (usage) parts.push({ domain: 'usage', build: () => usageSnapshot(usage) });
+    return parts;
   });
 
   return {

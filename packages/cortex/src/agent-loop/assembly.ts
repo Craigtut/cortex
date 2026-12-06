@@ -545,6 +545,7 @@ export function assembleLoop(params: {
     budget: budgetGuard,
     mcp: () => mcp.manager,
     skills: skills.registry,
+    usage: () => usage.snapshot(),
   }));
 
   parts = {

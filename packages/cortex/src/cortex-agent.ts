@@ -211,6 +211,7 @@ export class CortexAgent extends LoopSurface {
       log: this.recorder.log,
       // The session is assigned below; the snapshot reads it at attach.
       routerState: () => this.session?.captureState().router ?? null,
+      sessionUsage: () => (this.session ? this.getSessionUsage() : null),
     });
     this.session = mode === 'duplex'
       ? new DuplexSession(reasoner, talker!, config, services)

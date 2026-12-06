@@ -167,6 +167,24 @@ describe('LLM tap', () => {
     expect(states).toEqual(['attached']);
   });
 
+  it('reports a CortexAgent\'s lifetime usage at attach, including calls made before it', async () => {
+    const hub = await attachedHub();
+    const server = ollamaServer();
+    const model = await new ProviderManager().createOllamaModel({ modelId: 'test', fetch: server.fetch });
+    const agent = await CortexAgent.create({ model, ...loopOptions, mode: 'passthrough' });
+    cleanup.push(() => agent.destroy());
+    await agent.prompt('before attach');
+    expect(agent.getSessionUsage().totalTurns).toBeGreaterThan(0);
+
+    await attach(hub);
+    await hub.waitFor(() => hub.records().some((r) => r.kind === 'state.snapshot' && r.data.domain === 'usage' && r.scope.loopPath === undefined));
+    const agentUsage = hub.records().find((r) => r.kind === 'state.snapshot' && r.data.domain === 'usage' && r.scope.loopPath === undefined)!;
+    expect((agentUsage.data as { data: { turns: number; tokens: { input: number } } }).data).toMatchObject({
+      turns: agent.getSessionUsage().totalTurns,
+      tokens: { input: agent.getSessionUsage().tokens.input },
+    });
+  });
+
   it('inspector.enabled false turns the probe off for the process', async () => {
     const hub = await attachedHub();
     const server = ollamaServer();
