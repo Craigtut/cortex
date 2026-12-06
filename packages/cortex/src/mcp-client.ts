@@ -278,6 +278,7 @@ function transportConfigsEqual(a: McpTransportConfig, b: McpTransportConfig): bo
   if ((a.protocol ?? 'legacy') !== (b.protocol ?? 'legacy')) return false;
   if (a.protocolProbeTimeoutMs !== b.protocolProbeTimeoutMs) return false;
   if ((a.serverInstructions ?? true) !== (b.serverInstructions ?? true)) return false;
+  if ((a.liveToolUpdates ?? true) !== (b.liveToolUpdates ?? true)) return false;
   if (a.transport === 'stdio' && b.transport === 'stdio') {
     if (a.command !== b.command) return false;
     if (a.cwd !== b.cwd) return false;
@@ -751,7 +752,7 @@ export class McpClientManager {
 
   private createClient(serverName: string, config: McpTransportConfig): Client {
     const canElicit = this.elicitationHandler !== undefined;
-    const client = new Client(
+    const client: Client = new Client(
       { name: `cortex-${serverName}`, version: cortexPackageVersion() },
       {
         capabilities: canElicit ? { elicitation: { form: {}, url: {} } } : {},
@@ -759,6 +760,16 @@ export class McpClientManager {
           mode: versionNegotiationMode(config.protocol ?? 'legacy'),
           probe: { timeoutMs: config.protocolProbeTimeoutMs ?? DEFAULT_MCP_PROTOCOL_PROBE_TIMEOUT_MS },
         },
+        // The SDK re-fetches the list (debounced) on tools/list_changed, and on
+        // 2026-07-28 opens the subscriptions/listen stream that carries it.
+        // Active only when the server advertises tools.listChanged.
+        ...(config.liveToolUpdates === false ? {} : {
+          listChanged: {
+            tools: {
+              onChanged: (error, tools) => this.applyToolListChange(serverName, client, error, tools),
+            },
+          },
+        }),
       },
     );
     if (canElicit) {
@@ -885,6 +896,54 @@ export class McpClientManager {
     client: Client,
   ): Promise<AgentTool[]> {
     const response = await client.listTools();
+    return this.wrapServerTools(serverName, config, client, response.tools);
+  }
+
+  /**
+   * Apply a server's re-fetched tool list (`notifications/tools/list_changed`).
+   * Ignores lists from a client that is no longer the server's live one (a
+   * reconnect replaced it), and keeps the current tools when the refresh
+   * failed, as a dropped list would strand the model mid-task.
+   */
+  private applyToolListChange(
+    serverName: string,
+    client: Client,
+    error: Error | null,
+    listed: Array<{ name: string; description?: string | undefined; inputSchema?: unknown }> | null,
+  ): void {
+    const connection = this.connections.get(serverName);
+    if (!connection || connection.client !== client || !connection.connected) return;
+    if (error || !listed) {
+      this.logger.warn('[MCP] tool list refresh failed; keeping the current tools', {
+        serverName,
+        error: error?.message,
+      });
+      return;
+    }
+    const before = new Set(connection.tools.map((tool) => tool.name));
+    const tools = this.wrapServerTools(serverName, connection.config, client, listed);
+    const after = new Set(tools.map((tool) => tool.name));
+    const added = [...after].filter((name) => !before.has(name));
+    const removed = [...before].filter((name) => !after.has(name));
+    const redefined = tools.some((tool) => {
+      const old = connection.tools.find((candidate) => candidate.name === tool.name);
+      return old !== undefined && (old.description !== tool.description
+        || JSON.stringify(old.parameters) !== JSON.stringify(tool.parameters));
+    });
+    if (added.length === 0 && removed.length === 0 && !redefined) return;
+    connection.tools = tools;
+    this.logger.info('[MCP] tool list changed', { serverName, added, removed, redefined });
+    this.emitToolsChanged();
+  }
+
+  /** Wrap a server's MCP tool definitions, applying namespacing and collision rules. */
+  private wrapServerTools(
+    serverName: string,
+    config: McpTransportConfig,
+    client: Client,
+    listed: Array<{ name: string; description?: string | undefined; inputSchema?: unknown }>,
+  ): AgentTool[] {
+    const response = { tools: listed };
     const tools: AgentTool[] = [];
 
     // Seed the used-name set with names already claimed by OTHER connected

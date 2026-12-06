@@ -190,6 +190,10 @@ mcpClientManager.connect('browser', {
 });
 ```
 
+## Live Tool Updates
+
+A server that advertises `tools.listChanged` can add or remove tools at runtime. The manager follows `notifications/tools/list_changed` (on 2026-07-28, through the `subscriptions/listen` stream the SDK opens), re-wraps the server's tools with the same naming rules as discovery, and fires tools-changed. The loop applies the change at once, including mid-turn, so a new tool is callable on the model's next request. pi declares the change at the end of the conversation; on models with native tool changes the prompt cache is kept, on others the tool list is rebuilt and the cache breaks. A failed refresh keeps the current tools. Set `liveToolUpdates: false` on a server's config to ignore its changes. Design: [mcp-live-tool-updates.md](./mcp-live-tool-updates.md).
+
 ## Server Instructions
 
 A server may send usage guidance (`instructions`) in its handshake: in the `initialize` result on the 2025 revisions, in the `server/discover` result on 2026-07-28. It is sent once per connection, so the manager reads it on connect and again on every reconnect (a restarted server may say something different).

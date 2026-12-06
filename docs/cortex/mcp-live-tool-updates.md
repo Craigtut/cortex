@@ -1,6 +1,6 @@
 # Live MCP tool-list updates
 
-> **STATUS: DESIGN, decided.** Rewritten December 6, 2026 after tracing the tool path through Cortex, pi-agent-core and pi-ai, and checking how Anthropic, OpenAI, Claude Code and Codex handle tools that appear mid-session. Nothing here is built.
+> **STATUS: PARTLY IMPLEMENTED** (December 6, 2026). Build steps 1 to 3 are done; step 4 (the `tool_updates` injection for deferred-tool names) is not built. Rewritten after tracing the tool path through Cortex, pi-agent-core and pi-ai, and checking how Anthropic, OpenAI, Claude Code and Codex handle tools that appear mid-session.
 
 ## Goal
 
@@ -24,8 +24,8 @@ So on current frontier models, "append the change at the end right away" is alre
 
 ## Defects found along the way (fix first, independent of the design)
 
-1. **Mid-run tool changes are dropped when deferred tools are off.** `syncActiveLoopTools` returns early unless deferred tools are on (`tool-registry.ts:158`), so a change during a turn waits for the next `prompt()`. With deferred tools on it is only picked up after a tool call finishes.
-2. **The inline-tools beta can be silently dropped.** An explicit `anthropic-beta` header on the model or request replaces pi's automatic list (`anthropic-messages.js:946-963`), so tool changes quietly fall back to collapsing. Detect and warn, or merge the beta in.
+1. **Mid-run tool changes are dropped when deferred tools are off.** `syncActiveLoopTools` returned early unless deferred tools were on, so a change during a turn waited for the next `prompt()`. **Fixed:** the sync always runs, from `afterToolCall` and from pi's `prepareNextTurnWithContext` (which also covers turns continued by steering), before pi declares tool changes.
+2. **An explicit `anthropic-beta` header drops the inline-tools beta.** A header on the model replaces pi's automatic list (`anthropic-messages.js:946-963`), but pi still renders `tool_addition` blocks on a native-tool-change model, so tool changes would fail on the request. **Fixed (warning):** the loop logs a warning once per model when its headers set `anthropic-beta` without `inline-tools-2026-09-15`. Nothing in Cortex or pi's catalog sets the header; only a consumer's custom model can.
 3. **The `_available_tools` slot costs a near-full cache miss on every model** when its name list changes, because it sits right after the head.
 
 ## Decision: apply every change immediately, through pi
@@ -36,7 +36,7 @@ Decided December 6, 2026: **no model-specific workarounds.** Cortex does not det
 
 ### Receiving changes
 
-The manager passes `listChanged: { tools: { onChanged } }` to each `Client` (the SDK opens the `subscriptions/listen` stream on 2026-07-28 and debounces). On a change it re-wraps that server's tools with the discovery naming and collision rules, re-fetches with `cacheMode: 'refresh'`, keeps the old list if the refresh fails (Claude Code and Codex both do), and fires tools-changed with the added and removed names. Per-server opt-out: `liveToolUpdates: false`.
+Built. The manager passes `listChanged: { tools: { onChanged } }` to each `Client`. The SDK re-fetches the full list (debounced 300 ms) on `notifications/tools/list_changed`, and on 2026-07-28 opens the `subscriptions/listen` stream that carries it; it is active only for servers that advertise `tools.listChanged`. On a change the manager re-wraps that server's tools with the discovery naming and collision rules, keeps the old list if the refresh failed (Claude Code and Codex both do), ignores lists from a client a reconnect has replaced, skips no-op refreshes, logs the added and removed names, and fires tools-changed. Per-server opt-out: `liveToolUpdates: false`. Tested against real servers on both protocol eras (`mcp-client-compat.test.ts`).
 
 ### Applying changes
 
@@ -65,9 +65,9 @@ liveToolUpdates?: boolean; // default true
 
 ## Build order
 
-1. Defects 1 and 2, with tests.
-2. Receiving `list_changed` in the manager (real-server test: the legacy fixture's `add_tool` already sends it), applied immediately end to end.
-3. Event-bridge and inspector label: `mcp.tools.changed` (server, added, removed), so a cache break caused by a tool change is attributed.
+1. ~~Defects 1 and 2, with tests.~~ Done.
+2. ~~Receiving `list_changed` in the manager, applied immediately end to end.~~ Done.
+3. ~~Inspector attribution.~~ Already covered: on collapsing transports a tool change rewrites the head, which the inspector attributes as "The tool list changed"; on native transports nothing breaks. Naming the server in that cause would need a new probe record; not built.
 4. Defect 3: the `tool_updates` injection for the `_available_tools` slot, folded at cache-lost points, with the inspector labeling the fold.
 
 ## Sources

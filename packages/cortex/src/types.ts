@@ -1314,6 +1314,12 @@ export interface McpServerOptions extends McpProtocolOptions {
    * framed as server-supplied and capped at 4,096 characters. Default true.
    */
   serverInstructions?: boolean;
+  /**
+   * Follow the server's tool list as it changes (`notifications/tools/list_changed`,
+   * for servers that advertise `tools.listChanged`). Changes reach the model
+   * on its next request, including mid-turn. Default true.
+   */
+  liveToolUpdates?: boolean;
 }
 
 /**

@@ -36,6 +36,19 @@ function createServer() {
       return { content: [{ type: 'text', text: `city:${answer.content?.city}` }] };
     },
   );
+  // Registering a tool on a connected McpServer announces tools/list_changed.
+  server.registerTool(
+    'add_tool',
+    { description: 'Adds a tool and announces it', inputSchema: z.object({}) },
+    async () => {
+      server.registerTool(
+        'added',
+        { description: 'Added at runtime', inputSchema: z.object({}) },
+        async () => ({ content: [{ type: 'text', text: 'added ran' }] }),
+      );
+      return { content: [{ type: 'text', text: 'added' }] };
+    },
+  );
   return server;
 }
 

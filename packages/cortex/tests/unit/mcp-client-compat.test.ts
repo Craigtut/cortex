@@ -184,6 +184,44 @@ describe('McpClientManager against real servers', () => {
     });
   });
 
+  describe('live tool-list updates', () => {
+    async function waitForTool(manager: McpClientManager, name: string, timeoutMs = 5_000): Promise<void> {
+      const start = Date.now();
+      while (!manager.getTools().some((t) => t.name === name)) {
+        if (Date.now() - start > timeoutMs) throw new Error(`timed out waiting for ${name}`);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+    }
+
+    for (const [label, script, protocol] of [
+      ['2025 server', LEGACY_SERVER, 'legacy'],
+      ['v2 server on 2025', MODERN_SERVER, 'legacy'],
+      ['v2 server on 2026-07-28', MODERN_SERVER, 'auto'],
+    ] as const) {
+      it(`picks up a tool the server adds at runtime (${label})`, async () => {
+        const manager = createManager();
+        const server = script === LEGACY_SERVER ? 'legacy' : 'modern';
+        await manager.connect(server, stdio(script, { protocol, protocolProbeTimeoutMs: 2_000 }));
+        let changes = 0;
+        manager.addToolsChangedListener(() => { changes += 1; });
+
+        await tool(manager, `${server}__add_tool`).execute({});
+        await waitForTool(manager, `${server}__added`);
+
+        expect(changes).toBe(1);
+        expect(textOf(await tool(manager, `${server}__added`).execute({}))).toMatch(/added/);
+      });
+    }
+
+    it('ignores the change when liveToolUpdates is false', async () => {
+      const manager = createManager();
+      await manager.connect('legacy', stdio(LEGACY_SERVER, { liveToolUpdates: false }));
+      await tool(manager, 'legacy__add_tool').execute({});
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      expect(manager.getTools().some((t) => t.name === 'legacy__added')).toBe(false);
+    });
+  });
+
   describe('server instructions', () => {
     it('reads guidance from both protocol eras', async () => {
       const manager = createManager();

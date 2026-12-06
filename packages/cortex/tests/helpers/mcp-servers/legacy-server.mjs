@@ -67,6 +67,8 @@ server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
       }
       await server.sendToolListChanged();
       return { content: [{ type: 'text', text: 'added' }] };
+    case 'added':
+      return { content: [{ type: 'text', text: 'added ran' }] };
     default:
       throw new Error(`unknown tool ${name}`);
   }
