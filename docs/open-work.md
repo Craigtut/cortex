@@ -4,7 +4,7 @@ Work we've decided to do later, in one place. Each item says what it is, what wo
 
 ## In progress
 
-- **Evals: first Terminal-Bench run.** A live smoke run of `cortex exec`, then the Harbor adapter under `evals/`, then a small task subset before a full run. See [evals/README.md](./evals/README.md).
+- **Evals: first Terminal-Bench run.** `cortex exec` has run live in both modes and the Harbor adapter in `evals/` has run a trial in Docker. Next: `tb2-smoke` (5 tasks), then `tb2-full`. See [evals/README.md](./evals/README.md).
 
 ## Headless and embedding (Cortex Code)
 
@@ -21,6 +21,9 @@ Work we've decided to do later, in one place. Each item says what it is, what wo
 - **`--max-turns`** for exec, once a turn cap has a clear meaning across talker and reasoner.
 
 ## Evals (after the first run)
+
+- **Tool switches for exec.** Harbor's `disable_web_search` (benchmark integrity: an agent with web access can look up a task's reference solution) needs a way to turn off Cortex Code's WebFetch from `cortex exec` or config. The adapter refuses the option until then.
+- **ATIF trajectories.** Convert the exec stream to Harbor's `trajectory.json` so `harbor view` can show Cortex Code trials like other agents'.
 
 See [evals/README.md](./evals/README.md#later) for each:
 

@@ -2,7 +2,7 @@
 
 How we tell whether Cortex is getting better: against other harnesses, and against its own earlier versions.
 
-> **STATUS: STRATEGY AGREED, NOTHING BUILT.** Researched and agreed with Craig 2026-12-05. Current scope is the prerequisite only: [`cortex exec`](../cortex-code/exec-mode.md) and the [session stream](../cortex/session-stream.md). Everything under [Later](#later) is recorded so the approach isn't lost, not planned work.
+> **STATUS: ADAPTER BUILT, NO BENCHMARK RUN YET.** Strategy agreed with Craig 2026-12-05. [`cortex exec`](../cortex-code/exec-mode.md), the [session stream](../cortex/session-stream.md) and the Harbor adapter in [`evals/`](../../evals/README.md) are built. The adapter has run a full trial in local Docker (install, credentials, run, logs, scoring) against an invalid key; no trial has run against a live model. Everything under [Later](#later) is recorded so the approach isn't lost, not planned work.
 
 ## The gap
 
@@ -39,16 +39,20 @@ Rejected:
 
 ### The Cortex Code adapter
 
-Harbor runs CLI agents as installed agents: a Python subclass of `BaseInstalledAgent` ([docs](https://docs.harborframework.com/agents/custom-agents)).
+Harbor runs CLI agents as installed agents: a Python subclass of `BaseInstalledAgent` ([docs](https://docs.harborframework.com/agents/custom-agents)). Ours is `evals/harbor_agents/cortex_code.py`, loaded by import path (`-a harbor_agents.cortex_code:CortexCode`). It registers as `animus-cortex-code`: Harbor already bundles a `cortex-code` agent, which is Snowflake's unrelated CLI of the same name (it also installs a `cortex` binary).
 
 | Hook | Does |
 |---|---|
-| `install()` | Installs Node 24 and a packed Cortex Code tarball. Can be baked into an image, since `--ak skip_install=true` skips it |
-| `configure()` | Runs every trial. Writes `~/.cortex/credentials.json` and `~/.cortex/config.json` (no env-var auth, same as the product) |
-| `run()` | `cortex exec --json --yolo --sandbox off "<instruction>"`, stdout teed into the agent log directory. The container is the isolation boundary, so the OS sandbox is redundant inside it |
-| `populate_context_post_run()` | Reads `exec.completed` for status, tokens, cost and turns |
+| `install()` | Installs Node 24 (nvm) and the Cortex and Cortex Code tarballs that `evals/scripts/pack.sh` builds, into one project under `$HOME/.cortex-eval` so Cortex Code resolves the packed Cortex. `--ak version=<v>` installs from npm instead. Skipped with `--ak skip_install=true` |
+| `configure()` | Runs every trial. Writes `~/.cortex/credentials.json` (one API-key provider, from `CORTEX_EVAL_API_KEY` on the host) and `~/.cortex/config.json` (`updateCheck: false`) |
+| `run()` | `cortex exec --json --yolo --sandbox off --provider <p> --model <m>`, the instruction on stdin (one argument is capped at 128 KiB on Linux). Stream appended to `/logs/agent/cortex-exec.jsonl`, progress to `cortex-exec.stderr.txt`. The container is the isolation boundary, so the OS sandbox is redundant inside it |
+| `populate_context_post_run()` | Reads the last `exec.completed`: tokens (Harbor's convention, cached input included), cost including memory spend, and metadata (status, error category, mode, loops, per-loop and utility usage, session id, and the packed build's git SHA) |
 
-For multi-step tasks the adapter keeps `sessionId` from `exec.started` and runs each later step with `--resume <id>`, so memory carries across steps as it does for a user.
+Credentials: Cortex Code never reads provider keys from the environment, and the adapter keeps that path. `CORTEX_EVAL_API_KEY` is read on the host only, by the adapter, and written into the container's credential store, where Cortex Code reads it as it does for a user. The variable is ours alone, so a key exported for another tool is never picked up. Use an API key: concurrent trials refreshing one OAuth login would invalidate each other.
+
+Options (`--ak`): `duplex`, `effort`, `max_cost_usd`, `include_reasoning`, `inspector` (default on), `package_dir`, `version`. Harbor's `disable_web_search` is refused, since Cortex Code has no switch for it yet.
+
+For multi-step tasks Harbor calls `resume()`, and the adapter adds `--continue` (the latest session in the task's directory, which is the previous step's), so memory carries across steps as it does for a user. Not yet exercised on a real multi-step task.
 
 Converting our stream to Harbor's ATIF `trajectory.json` (for its trajectory viewer) is optional and comes later.
 
@@ -65,9 +69,9 @@ Cortex Code must never set `inspector: { enabled: false }` in exec mode, or it o
 
 ## First run: Terminal-Bench
 
-Terminal-Bench 2.x (89 tasks in 2.1) with Cortex Code on a model the leaderboard already has entries for. Match the published run conditions (dataset version, trial count, timeouts) so the number sits on the same scale as the listed harnesses. Record the result with its full configuration (see Reading the results).
+Terminal-Bench 2.0 (`terminal-bench@2.0` in Harbor's registry, 89 tasks) with Cortex Code on a model the leaderboard already has entries for. Match the published run conditions (dataset version, trial count, timeouts) so the number sits on the same scale as the listed harnesses. Record the result with its full configuration (see Reading the results).
 
-This needs only `cortex exec` and the Harbor adapter. No live runs of other harnesses.
+This needs only `cortex exec` and the Harbor adapter. No live runs of other harnesses. `evals/configs/tb2-smoke.yaml` runs 5 tasks once; `tb2-full.yaml` runs all 89 five times (445 trials). Check its sample count and timeouts against the leaderboard's submission rules before a run we mean to compare.
 
 ## Reading the results
 
@@ -78,14 +82,11 @@ This needs only `cortex exec` and the Harbor adapter. No live runs of other harn
 
 ## Build order
 
-1. Shared agent setup extracted from `Session.start()`.
-2. The session stream in Cortex.
-3. `cortex exec`.
-
-That's the current scope. After it, when we choose to:
-
-4. `evals/` at the repo root: the Harbor adapter, a run script, and the job configs. Outside `packages/` because it targets the Cortex Code CLI and isn't published.
-5. The first Terminal-Bench run.
+1. Shared agent setup extracted from `Session.start()`. Done.
+2. The session stream in Cortex. Done.
+3. `cortex exec`. Done.
+4. `evals/` at the repo root: the Harbor adapter, the pack script and the job configs. Outside `packages/` because it targets the Cortex Code CLI and isn't published. Done.
+5. The first Terminal-Bench run: the smoke config, then the full one.
 
 ## Later
 
