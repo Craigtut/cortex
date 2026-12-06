@@ -361,7 +361,10 @@ export class SessionModel {
       previousCallId: null,
       nextCallId: null,
       toolCallIds: [],
+      parentToolCallId: d.parentToolCallId ?? null,
     };
+    // The tool call may not have been seen yet (a classifier runs before the tool starts).
+    if (call.parentToolCallId) this.toolFor(call.parentToolCallId, record).sideCallIds.push(call.callId);
     const stream = streamKey(call);
     const previous = this.streamTail.get(stream);
     if (previous) {
@@ -460,6 +463,7 @@ export class SessionModel {
         argsRef: null,
         resultRef: null,
         isError: false,
+        sideCallIds: [],
         permission: null,
         safety: null,
         sandbox: null,

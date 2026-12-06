@@ -30,6 +30,7 @@ export function callRow(c: CallListItem) {
     verdict: c.verdict,
     error: c.error,
     exchangeId: c.exchangeId,
+    ...(c.parentToolCallId ? { madeByTool: c.parentToolCallId } : {}),
     sentence: c.sentence,
   };
 }

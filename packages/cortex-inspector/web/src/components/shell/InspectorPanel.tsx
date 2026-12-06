@@ -83,6 +83,19 @@ function ToolPanel({ sessionId, toolCallId }: { sessionId: string; toolCallId: s
           {t.callId ? <EntityLink onClick={() => select({ type: 'call', id: t.callId! })}>{t.callId}</EntityLink> : <span className={mono}>·</span>}
         </div>
       </div>
+      {t.sideCalls.length > 0 && (
+        <div>
+          <SectionLabel right={<span className={cx(mono, css({ fontSize: '11px', color: 'faint' }))}>{usd(t.sideCalls.reduce((sum, c) => sum + (c.costUsd ?? 0), 0))}</span>}>model calls it made</SectionLabel>
+          <div className={css({ display: 'flex', gap: '3', flexWrap: 'wrap' })}>
+            {t.sideCalls.map((c) => (
+              <EntityLink key={c.callId} onClick={() => select({ type: 'call', id: c.callId })}>
+                {c.callId} · {c.purpose}
+                {c.costUsd !== null ? ` · ${usd(c.costUsd)}` : ''}
+              </EntityLink>
+            ))}
+          </div>
+        </div>
+      )}
       <div>
         <SectionLabel>gates</SectionLabel>
         <div className={css({ display: 'flex', alignItems: 'center', gap: '1.5', flexWrap: 'wrap' })}>

@@ -10,7 +10,7 @@ import type { CallDetail } from '../../../../src/api/types';
 import { useCall, useBlob } from '../../api/client';
 import { duration, tokens, usd } from '../../lib/format';
 import { useSelection } from '../../state/selection';
-import { Chip, Empty, Readout, SectionLabel, Tabs, mono } from '../common/primitives';
+import { Chip, Empty, EntityLink, Readout, SectionLabel, Tabs, mono } from '../common/primitives';
 import { ContextBar, PartLegend } from '../viz/ContextBar';
 import { ChangesTab } from './ChangesTab';
 import { BlobTree, MessageContent } from './content';
@@ -58,6 +58,11 @@ export function CallInspector({ sessionId, callId }: { sessionId: string; callId
           <span className={css({ color: 'faint' })}>
             {d.loopPath ?? 'no loop'} · {d.purpose} · {d.modelId}
           </span>
+          {d.parentToolCallId && (
+            <EntityLink onClick={() => select({ type: 'tool', id: d.parentToolCallId! })} title="the tool call that made this model call">
+              made by tool
+            </EntityLink>
+          )}
           <span className={css({ flex: 1 })} />
           <NavButton dir="previous" target={d.previousCallId} />
           <NavButton dir="next" target={d.nextCallId} />

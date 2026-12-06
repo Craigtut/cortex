@@ -201,6 +201,7 @@ export class SessionQueries {
       verdict: call.cache?.verdict ?? 'none',
       exchangeId,
       toolCallIds: call.toolCallIds,
+      parentToolCallId: call.parentToolCallId,
       sentence: this.callSentence(call),
     };
   }
@@ -318,6 +319,10 @@ export class SessionQueries {
       permission: tool.permission ? { decision: tool.permission.decision, decidedBy: tool.permission.decidedBy, waitMs: tool.permission.waitMs } : null,
       safety: tool.safety ? { decision: tool.safety.decision, layer: tool.safety.layer, reason: tool.safety.reason } : null,
       persisted: tool.persisted,
+      sideCalls: tool.sideCallIds.flatMap((id) => {
+        const c = this.model.calls.get(id);
+        return c ? [{ callId: id, purpose: c.purpose, costUsd: c.usage?.costUsd ?? null }] : [];
+      }),
       summary: bits.join(', ') + '.',
     };
   }

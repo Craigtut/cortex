@@ -56,6 +56,8 @@ export interface CallState {
   previousCallId: string | null;
   nextCallId: string | null;
   toolCallIds: string[];
+  /** For a call a tool made (Bash classifier, WebFetch summary): that tool call. */
+  parentToolCallId: string | null;
 }
 
 export interface ToolState {
@@ -75,6 +77,8 @@ export interface ToolState {
   safety: { decision: 'allow' | 'block'; layer: string | null; reason: string | null; command: string } | null;
   sandbox: { kind: string; detail: string } | null;
   persisted: { mode: string; originalSize: number; keptSize: number } | null;
+  /** Model calls this tool made itself (a Bash safety classifier, a WebFetch summary). */
+  sideCallIds: string[];
 }
 
 export interface AskState {

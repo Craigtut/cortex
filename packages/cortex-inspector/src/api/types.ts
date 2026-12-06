@@ -156,6 +156,8 @@ export interface CallListItem {
   verdict: CacheVerdict;
   exchangeId: string | null;
   toolCallIds: string[];
+  /** For a call a tool made (Bash classifier, WebFetch summary): that tool call. */
+  parentToolCallId: string | null;
   sentence: string;
 }
 
@@ -245,6 +247,8 @@ export interface ToolCallItem {
   permission: { decision: 'allow' | 'deny'; decidedBy: string; waitMs: number | null } | null;
   safety: { decision: 'allow' | 'block'; layer: string | null; reason: string | null } | null;
   persisted: { mode: string; originalSize: number; keptSize: number } | null;
+  /** Model calls the tool made itself, with what they cost. */
+  sideCalls: Array<{ callId: string; purpose: string; costUsd: number | null }>;
   summary: string;
 }
 
