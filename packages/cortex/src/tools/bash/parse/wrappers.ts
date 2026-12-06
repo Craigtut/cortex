@@ -25,6 +25,8 @@ interface WrapperSpec {
   inert?: string[];
   /** More arguments are added when the command runs (`xargs`). */
   open?: boolean;
+  /** A lone `-` is an option (`env -` clears the environment), before or after `--`. */
+  bareDash?: boolean;
 }
 
 const WRAPPERS: Record<string, WrapperSpec> = {
@@ -37,7 +39,7 @@ const WRAPPERS: Record<string, WrapperSpec> = {
     inert: ['-l', '-v', '-V', '--list', '--validate', '--version'],
   },
   doas: { flags: ['-n', '-s'], valued: ['-u', '-C'] },
-  env: { flags: ['-i', '-0', '--ignore-environment', '--null'], valued: ['-u', '--unset'], assignments: true },
+  env: { flags: ['-i', '-0', '--ignore-environment', '--null'], valued: ['-u', '--unset'], assignments: true, bareDash: true },
   nice: { valued: ['-n', '--adjustment'], numeric: true },
   timeout: {
     flags: ['--preserve-status', '--foreground', '-v', '--verbose'],
@@ -52,6 +54,36 @@ const WRAPPERS: Record<string, WrapperSpec> = {
   stdbuf: { valued: ['-i', '-o', '-e', '--input', '--output', '--error'] },
   ionice: { flags: ['-t', '--ignore'], valued: ['-c', '-n', '--class', '--classdata'] },
   setsid: { flags: ['-w', '-f', '-c', '--wait', '--fork', '--ctty'] },
+  // Multi-call binaries: `busybox rm` is `rm`.
+  busybox: {},
+  toybox: {},
+  // Runs its arguments, joined, again and again.
+  watch: {
+    flags: ['-d', '-t', '-b', '-e', '-g', '-c', '-x', '-p', '-w', '--differences', '--no-title', '--beep',
+      '--errexit', '--chgexit', '--color', '--exec', '--precise', '--no-wrap'],
+    valued: ['-n', '--interval'],
+  },
+  strace: {
+    flags: ['-f', '-ff', '-c', '-C', '-q', '-qq', '-v', '-y', '-yy', '-r', '-t', '-tt', '-ttt', '-T', '-d', '-i',
+      '-k', '-x', '-xx', '-Z', '-z', '-F', '-w', '-D', '-n'],
+    valued: ['-e', '-o', '-s', '-u', '-a', '-E', '-I', '-O', '-P', '-S', '-b', '-U', '-X'],
+  },
+  ltrace: { flags: ['-f', '-c', '-C', '-i', '-L', '-r', '-S', '-t', '-tt', '-T'], valued: ['-e', '-o', '-s', '-u', '-a', '-n', '-l', '-x'] },
+  // Paths inside are relative to the new root, but a device or a root wipe is still one.
+  chroot: { flags: ['--skip-chdir'], valued: ['--userspec', '--groups'], positional: 1 },
+  flock: {
+    flags: ['-s', '-x', '-e', '-u', '-n', '-o', '--shared', '--exclusive', '--unlock', '--nonblock', '--close', '--verbose'],
+    valued: ['-w', '-E', '--timeout', '--conflict-exit-code'],
+    positional: 1,
+  },
+  caffeinate: { flags: ['-d', '-i', '-m', '-s', '-u'], valued: ['-t', '-w'] },
+  parallel: {
+    flags: ['-k', '--keep-order', '-0', '--null', '-q', '-X', '-m', '-u', '--ungroup', '--line-buffer', '--lb',
+      '--bar', '--eta', '--progress', '--halt-on-error', '--will-cite', '-r', '--no-run-if-empty'],
+    valued: ['-j', '--jobs', '-I', '-N', '-n', '--max-args', '-a', '--arg-file', '--colsep', '-C', '--delay',
+      '--timeout', '--retries', '--joblog', '--results', '--tmpdir', '--halt'],
+    open: true,
+  },
   xargs: {
     flags: ['-0', '-r', '-t', '-x', '-p', '-o', '--null', '--no-run-if-empty', '--verbose', '--exit',
       '--interactive', '--open-tty'],
@@ -75,10 +107,18 @@ export function commandBaseName(name: Word | null): string | null {
   return value.slice(value.lastIndexOf('/') + 1);
 }
 
-export function unwrapCommand(name: Word, args: Word[]): Unwrapped {
+/** The word lowercased when it is literal. On a case-insensitive file system `RM` runs `rm`. */
+export function foldCase(word: Word): Word {
+  const value = literalValue(word);
+  return value === null || value === value.toLowerCase()
+    ? word
+    : { source: word.source, parts: [{ kind: 'literal', value: value.toLowerCase() }] };
+}
+
+export function unwrapCommand(name: Word, args: Word[], foldNames = false): Unwrapped {
   const via: string[] = [];
   let open = false;
-  let current = { name, args };
+  let current = { name: foldNames ? foldCase(name) : name, args };
 
   for (let depth = 0; depth < MAX_DEPTH; depth++) {
     const base = commandBaseName(current.name);
@@ -93,7 +133,8 @@ export function unwrapCommand(name: Word, args: Word[]): Unwrapped {
 
     via.push(base);
     open ||= spec.open === true;
-    current = { name: current.args[commandAt]!, args: current.args.slice(commandAt + 1) };
+    const next = current.args[commandAt]!;
+    current = { name: foldNames ? foldCase(next) : next, args: current.args.slice(commandAt + 1) };
   }
   return { readable: false, detail: 'wrappers nested too deeply' };
 }
@@ -112,8 +153,10 @@ function skipOptions(wrapper: string, spec: WrapperSpec, args: Word[]): number |
     if (arg === null) break;
     if (arg === '--') {
       index++;
+      while (spec.bareDash && literalValue(args[index] ?? null) === '-') index++;
       break;
     }
+    if (arg === '-' && spec.bareDash) continue;
     if (inert.has(arg)) return null;
     if (spec.assignments && /^[A-Za-z_][A-Za-z0-9_]*=/.test(arg)) continue;
     if (!arg.startsWith('-') || arg === '-') break;

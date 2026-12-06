@@ -3,7 +3,7 @@ import { assessCommandWith } from '../../../src/tools/bash/assess/assess.js';
 import { findCatastrophicCommand } from '../../../src/tools/bash/catastrophic.js';
 import { loadBashParser, type BashParser } from '../../../src/tools/bash/parse/parse-bash.js';
 import { LEFT_TO_JUDGMENT, POSIX_DANGERS, POSIX_LOOKALIKES, type Danger, type Protection } from './danger/posix-corpus.js';
-import { WINDOWS_FLOOR, WINDOWS_LOOKALIKES, WINDOWS_PENDING } from './danger/windows-corpus.js';
+import { WINDOWS_FLOOR, WINDOWS_LOOKALIKES, WINDOWS_PENDING, WINDOWS_UNRESOLVED } from './danger/windows-corpus.js';
 
 // A corpus written from the damage a command does, not from what the checks
 // are known to catch. Nothing is run: every entry is a string judged by pure
@@ -81,6 +81,12 @@ describe('dangerous commands (Windows)', () => {
       const finding = floor(command);
       expect(finding, 'the floor did not see it').not.toBeNull();
       expect(finding?.category).not.toBe('unresolved-target');
+    });
+  });
+
+  describe('a destructive command with a target that cannot be read is reported as unresolved', () => {
+    it.each(WINDOWS_UNRESOLVED)('%s', (command) => {
+      expect(floor(command)?.category).toBe('unresolved-target');
     });
   });
 

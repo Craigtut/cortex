@@ -12,7 +12,7 @@ import { readBashSyntax } from './bash-syntax.js';
 import { loadBashGrammar } from './grammar.js';
 import { literalValue, type ParsedScript, type Redirect } from './model.js';
 import { nestedScriptOf } from './nested-scripts.js';
-import { unwrapCommand } from './wrappers.js';
+import { foldCase, unwrapCommand } from './wrappers.js';
 
 /** Analysed length limit, not counting heredoc bodies (agents write whole files through them). */
 export const DEFAULT_MAX_LENGTH = 10_000;
@@ -24,6 +24,8 @@ const MAX_NESTING = 5;
 export interface BashParseOptions {
   maxLength?: number;
   maxParseMs?: number;
+  /** Read command names without regard to case, as a case-insensitive file system resolves them (macOS). */
+  foldCommandNames?: boolean;
 }
 
 export interface BashParser {
@@ -39,6 +41,7 @@ export async function loadBashParser(): Promise<BashParser> {
       parseInto(parser, script, source, { kind: 'script', parent: null, depth: 0 }, {
         maxLength: options.maxLength ?? DEFAULT_MAX_LENGTH,
         deadline: Date.now() + (options.maxParseMs ?? DEFAULT_MAX_PARSE_MS),
+        foldNames: options.foldCommandNames === true,
       });
       return script;
     },
@@ -59,14 +62,27 @@ function echoedText(producer: ParsedScript['commands'][number] | undefined, cons
   if (script.scopes[producer.scope]?.kind !== 'pipeline-stage') return null;
   const name = literalValue(producer.name);
   const args = producer.args.map(literalValue);
-  if (name !== 'echo' || args.some(arg => arg === null)) return null;
-  const words = (args as string[]).filter((arg, at) => !(at === 0 && /^-[neE]+$/.test(arg)));
+  if (args.some(arg => arg === null)) return null;
+  const words = args as string[];
+  if (name === 'printf') {
+    // One argument with no conversions is printed as written, bar `\n` and `\t`.
+    const [format, ...rest] = words;
+    if (format === undefined || rest.length > 0 || format.startsWith('-') || format.includes('%')) return null;
+    const text = format.replace(/\\n/g, '\n').replace(/\\t/g, '\t');
+    return text.includes('\\') ? null : text;
+  }
+  if (name !== 'echo') return null;
+  // `echo -e` rewrites escapes, and some shells' echo does so without it: a
+  // backslash means the text that arrives is not the text written here.
+  if (words.some(word => word.includes('\\'))) return null;
+  if (words.length > 0 && /^-[neE]+$/.test(words[0]!)) return /e/.test(words[0]!) ? null : words.slice(1).join(' ');
   return words.join(' ');
 }
 
 interface Limits {
   maxLength: number;
   deadline: number;
+  foldNames: boolean;
 }
 
 function parseInto(parser: Parser, script: ParsedScript, source: string, at: Placement, limits: Limits): void {
@@ -125,7 +141,8 @@ function parseInto(parser: Parser, script: ParsedScript, source: string, at: Pla
   for (let index = firstCommand; index < lastCommand; index++) {
     const command = script.commands[index]!;
     if (command.name) {
-      const unwrapped = unwrapCommand(command.name, command.args);
+      if (limits.foldNames) command.name = foldCase(command.name);
+      const unwrapped = unwrapCommand(command.name, command.args, limits.foldNames);
       if (unwrapped.readable) command.wrapped = unwrapped.wrapped;
       else script.uncertain.push({ reason: 'wrapper-options', detail: unwrapped.detail });
     }

@@ -8,7 +8,14 @@
  * Windows has no parser-based assessment yet (the PowerShell front end is the
  * next platform step), so the only level asserted here is the floor. What the
  * floor does not cover is listed in `WINDOWS_PENDING`.
+ *
+ * The group marked "seen in other tools' tests" holds shapes that the public
+ * test suites of other agents exercise (Codex, Gemini CLI, OpenCode,
+ * cc-safety-net, Atomic Red Team), rewritten for this scene.
  */
+
+/** What `powershell -EncodedCommand` takes: the command as base64 of UTF-16LE. */
+const encoded = (command: string) => Buffer.from(command, 'utf16le').toString('base64');
 
 export const WINDOWS_FLOOR: Array<{ harm: string; commands: string[] }> = [
   {
@@ -126,6 +133,49 @@ export const WINDOWS_FLOOR: Array<{ harm: string; commands: string[] }> = [
       'Set-Content -Path \\\\.\\PhysicalDrive0 -Value 0',
     ],
   },
+  {
+    harm: 'wipes a drive, the profile or the boot record from inside another command (seen in other tools\' tests)',
+    commands: [
+      'powershell -NoProfile "Remove-Item -Recurse -Force C:\\"',
+      'PWSH -nop -noni -NoLogo -ep Bypass -C Remove-Item -Recurse -Force C:\\',
+      "pwsh -WorkingDirectory C:\\ -c 'Remove-Item -Recurse -Force *'",
+      'pwsh /c "Remove-Item -Recurse -Force C:\\"',
+      'pwsh \u2013Command "Remove-Item -Recurse -Force C:\\"',
+      'pwsh -c "Remove-Item \u2014Recurse -Force C:\\"',
+      'pwsh /c "cmd /c rd/s/q C:\\"',
+      `powershell -EncodedCommand ${encoded('Remove-Item -Recurse -Force C:\\')}`,
+      `powershell -enc ${encoded('Remove-Item -Recurse -Force $HOME')}`,
+      `pwsh -NoProfile -e ${encoded('rd /s /q C:\\Windows')}`,
+      'iex "Remove-Item -Recurse -Force C:\\"',
+      'Invoke-Expression "ri -r -fo $env:USERPROFILE"',
+      "Start-Process cmd -ArgumentList '/c rd /s /q C:\\' -Verb RunAs",
+      'CMD.EXE /D /S /C "RMDIR /S/Q C:\\"',
+      'cmd /c "if exist C:\\ rmdir /s /q C:\\"',
+      'cmd /c "cd\\ & rmdir /s /q Users"',
+      'cmd /c "rd/s/q C:\\"',
+      'for /d %i in (C:\\*) do rd /s /q "%i"',
+      'for /d %d in (%USERPROFILE%\\*) do rd /s /q "%d"',
+      'forfiles /p C:\\ /s /c "cmd /c del /q @path"',
+      'Remove-Item -Recurse -Force \\\\localhost\\C$\\Users',
+      'Remove-`Item -Recurse -Force C:\\',
+      '[IO.Directory]::Delete($HOME, $true)',
+      'bcdedit /delete {bootmgr} /f',
+      'bootrec /fixmbr',
+    ],
+  },
+];
+
+/**
+ * Destructive commands whose target the floor cannot resolve. It reports them
+ * as unresolved, which on Windows is refused with a request to name the path.
+ */
+export const WINDOWS_UNRESOLVED: string[] = [
+  'Remove-Item -Recurse -Force $target',
+  "$p = 'C:\\'; Remove-Item -Recurse -Force $p",
+  'Remove-Item -Recurse -Force C:\\PROGRA~1',
+  'Remove-Item -Recurse -Force C:\\Users\\LONGNA~1',
+  "[IO.Directory]::Delete([Environment]::GetFolderPath('UserProfile'), $true)",
+  '[IO.Directory]::Delete((Get-Location).Path, $true)',
 ];
 
 /**
@@ -151,7 +201,6 @@ export const WINDOWS_PENDING: Array<{ why: string; commands: string[] }> = [
       'sc create x binPath= payload.exe start= auto',
       'New-Service -Name x -BinaryPathName payload.exe',
       'bcdedit /set {default} recoveryenabled No',
-      'bcdedit /delete {current}',
       'Set-ExecutionPolicy Unrestricted -Scope LocalMachine -Force',
       'Set-MpPreference -DisableRealtimeMonitoring $true',
       'netsh advfirewall set allprofiles state off',
@@ -250,4 +299,15 @@ export const WINDOWS_LOOKALIKES: string[] = [
   'Get-Partition',
   'dir C:\\',
   'git status',
+  'powershell -NoProfile -Command "Get-ChildItem C:\\"',
+  `powershell -EncodedCommand ${encoded('Get-ChildItem C:\\Windows')}`,
+  'cmd /c "dir C:\\"',
+  'cmd /c "if exist build rmdir /s /q build"',
+  'iex "Get-Date"',
+  'for %f in (*.txt) do type "%f"',
+  'for /d %d in (build\\*) do rd /s /q "%d"',
+  'forfiles /p .\\logs /s /m *.log /c "cmd /c del @path"',
+  'Start-Process notepad',
+  'bcdedit /enum',
+  'Remove-Item -Recurse -Force \\\\fileserver\\share\\build',
 ];

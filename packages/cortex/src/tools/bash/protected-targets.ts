@@ -101,6 +101,13 @@ function classifyCanonical(canonical: string, ec: EvalContext): ProtectedCategor
     }
   } else if (normalized === '/') {
     return 'filesystem-root';
+  } else {
+    // A Windows drive mounted in WSL: `/mnt/c` is the drive root, `/mnt/c/Windows` a system directory.
+    const mounted = /^\/mnt\/[a-z](?:\/(.+))?$/.exec(normalized);
+    if (mounted) {
+      if (mounted[1] === undefined) return 'filesystem-root';
+      if (WINDOWS_SYSTEM_DIR_NAMES.includes(mounted[1].toLowerCase().replace(/\//g, '\\'))) return 'system-directory';
+    }
   }
 
   // Home root.
@@ -170,10 +177,13 @@ function matchProtectedChild(parentDir: string, segment: string, ec: EvalContext
 
 /** Evaluate a single operand text (already expanded/dequoted) as a destroy target. */
 export function evaluateTargetText(raw: string, ec: EvalContext): TargetEval {
-  const text = raw.trim();
+  const win = ec.platform === 'win32';
+  // An administrative share is the drive under another name: `\\host\C$\Users` is `C:\Users`.
+  const text = win ? raw.trim().replace(/^[\\/]{2}[^\\/]+[\\/]([A-Za-z])\$(?=[\\/]|$)/, '$1:') : raw.trim();
   if (text === '' || text === '-' || text === '--') return { status: 'ok' };
   const pm = pathModFor(ec.platform);
-  const win = ec.platform === 'win32';
+  // An 8.3 short name (`PROGRA~1`) is another spelling of a folder that only the disk can resolve.
+  if (win && /(^|[\\/])[^\\/]{1,6}~\d+(\.[^\\/]{0,3})?([\\/]|$)/.test(text)) return { status: 'unresolved', raw: text };
 
   // xargs -I placeholders and similar are stdin-supplied.
   if (text.includes('{}')) return { status: 'unresolved', raw: text };

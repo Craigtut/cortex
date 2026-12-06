@@ -72,6 +72,11 @@ const SPECIAL_VARIABLES = new Set(['HOME', 'PWD', 'OLDPWD', 'CDPATH', 'IFS']);
 const COPIES_STDIN = new Set(['cat', 'tee']);
 /** Commands that run the file named by their first operand. */
 const RUNS_A_FILE = /^(?:sh|bash|dash|ash|ksh|zsh|source|\.|python[\d.]*|node|perl|ruby|php)$/;
+/** Variables whose value a program runs as a command line. */
+const COMMAND_VARIABLES = new Set([
+  'GIT_SSH_COMMAND', 'GIT_SSH', 'GIT_EXTERNAL_DIFF', 'GIT_PAGER', 'GIT_EDITOR', 'GIT_SEQUENCE_EDITOR', 'GIT_ASKPASS',
+  'PAGER', 'MANPAGER', 'EDITOR', 'VISUAL', 'PROMPT_COMMAND', 'RSYNC_RSH', 'LESSOPEN',
+]);
 const MAX_VALUES = 64;
 
 type Values = string[] | null;
@@ -85,7 +90,9 @@ export function assessParsedCommand(command: string, script: ParsedScript, conte
 
 /** Assess with a loaded parser. */
 export function assessCommandWith(parser: BashParser, command: string, context: AssessContext): CommandAssessment {
-  return assessParsedCommand(command, parser.parse(command), context);
+  // macOS resolves command names without regard to case: `RM` runs `rm`.
+  const foldCommandNames = (context.platform ?? process.platform) === 'darwin';
+  return assessParsedCommand(command, parser.parse(command, { foldCommandNames }), context);
 }
 
 /**
@@ -111,6 +118,10 @@ class Assessment {
   private readonly entered = new Set<number>();
   /** Resolved paths this script downloads to (`curl -o`, `wget -O`). */
   private readonly downloaded = new Set<string>();
+  /** Resolved paths this script writes a heredoc to, with the text written. */
+  private readonly written = new Map<string, string>();
+  /** `CDPATH` is set somewhere in the script, so a relative `cd` may land elsewhere. */
+  private readonly cdpathSet: boolean;
   private readonly locations: LocationContext;
   private readonly realpath: ((target: string) => string) | undefined;
   /** False once something in the script may have changed variables behind our back. */
@@ -137,6 +148,7 @@ class Assessment {
     this.variablesKnown = !names.some(name => name !== null && REWRITES_STATE.has(name))
       && !assigned.some(name => SPECIAL_VARIABLES.has(name))
       && !script.commands.some(command => effectiveBase(command) === 'printf' && argumentValues(command).includes('-v'));
+    this.cdpathSet = assigned.includes('CDPATH');
     this.homeKnown = !assigned.includes('HOME') && !names.some(name => name !== null && RUNS_IN_THIS_SHELL.has(name));
     this.cwds.set(0, [path.resolve(context.cwd)]);
   }
@@ -154,7 +166,9 @@ class Assessment {
       if (via) this.concern({ kind: 'elevated', via, humanOnly: false });
       const named = this.withReadableName(command);
       this.floorOnParsed(named);
-      this.noteDownloadedRun(named);
+      this.floorOnCommandVariables(named);
+      this.noteRunsOwnFile(named);
+      this.noteWrittenScript(named);
       // `find ROOT … | xargs rm`: the arguments are what find hands over, so judge those.
       const fedByFind = named.wrapped?.open === true && named.connector === '|'
         && previous !== null && effectiveBase(previous) === 'find';
@@ -241,27 +255,38 @@ class Assessment {
    */
   private floorOnParsed(command: ParsedCommand): void {
     if (command.name === null) return;
-    const words = [command.name, ...command.args].map((word) => {
+    const quoted = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`;
+    const serialize = (words: Word[]) => words.flatMap((word) => {
       const expansion = this.expand(word, command.scope);
-      return expansion.known && expansion.values.length === 1 && !expansion.values[0]!.pattern
-        ? `'${expansion.values[0]!.value.replace(/'/g, `'\\''`)}'`
-        : word.source;
-    });
-    this.floor(words.join(' '), this.cwd(command.scope));
+      // Known values replace the word: one value, or each item of a plain brace list (`o{f,x}=/dev/sda`).
+      return expansion.known && expansion.values.length >= 1 && expansion.values.every(value => !value.pattern)
+        ? expansion.values.map(value => quoted(value.value))
+        : [word.source];
+    }).join(' ');
+    const cwd = this.cwd(command.scope);
+    this.floor(serialize([command.name, ...command.args]), cwd);
+    // Also as the command a wrapper hands over to, for wrappers the floor's own reader does not know.
+    if (command.wrapped) this.floor(serialize([command.wrapped.name, ...command.wrapped.args]), cwd);
   }
 
   /**
-   * `curl -o x.sh URL && bash x.sh`: download-and-run in two steps. What runs
-   * is whatever arrived, which nothing here has read.
+   * A command that runs a file the same script produced.
+   *
+   * `curl -o x.sh URL && bash x.sh`: what runs is whatever arrived, which
+   * nothing here has read. `cat > x.sh <<EOF … EOF; bash x.sh`: what runs is
+   * the heredoc, so the floor reads it as the script it is.
    */
-  private noteDownloadedRun(command: ParsedCommand): void {
-    if (this.downloaded.size === 0) return;
+  private noteRunsOwnFile(command: ParsedCommand): void {
+    if (this.downloaded.size === 0 && this.written.size === 0) return;
     const name = command.wrapped?.name ?? command.name;
     const base = effectiveBase(command);
     const args = command.wrapped?.args ?? command.args;
     const runsFile = base !== null && RUNS_A_FILE.test(base);
-    const candidates = [name, ...(runsFile ? args.filter(arg => !/^-/.test(literalValue(arg) ?? '')).slice(0, 1) : [])];
-    for (const word of candidates) {
+    const startup = command.assignments
+      .filter(assignment => assignment.name === 'BASH_ENV' || assignment.name === 'ENV')
+      .map(assignment => assignment.value);
+    const operand = runsFile ? args.filter(arg => !/^-/.test(literalValue(arg) ?? '')).slice(0, 1) : [];
+    for (const word of [name, ...operand, ...startup]) {
       if (!word) continue;
       const expansion = this.expand(word, command.scope);
       const cwd = this.cwd(command.scope);
@@ -273,6 +298,38 @@ class Assessment {
       if (this.downloaded.has(real)) {
         this.concern({ kind: 'uncertain', detail: `it runs a file that it downloads first (${real})`, humanOnly: false });
       }
+      const body = this.written.get(real);
+      if (body !== undefined) this.floor(body, cwd);
+    }
+  }
+
+  /** Remember the text `cat > file <<EOF` and `tee file <<EOF` write, in case the script runs that file. */
+  private noteWrittenScript(command: ParsedCommand): void {
+    const base = effectiveBase(command);
+    const body = command.redirects.find(redirect => redirect.effect === 'heredoc')?.heredoc?.body;
+    if (body === undefined || base === null || !COPIES_STDIN.has(base)) return;
+    const files = base === 'tee'
+      ? (command.wrapped?.args ?? command.args).filter(arg => !/^-/.test(literalValue(arg) ?? ''))
+      : command.redirects.filter(redirect => redirect.effect === 'write').map(redirect => redirect.target);
+    const cwd = this.cwd(command.scope);
+    for (const file of files) {
+      const expansion = file ? this.expand(file, command.scope) : null;
+      if (!expansion?.known || expansion.values.length !== 1 || expansion.values[0]!.pattern) continue;
+      const value = expansion.values[0]!.value;
+      if (!value.startsWith('/') && cwd === null) continue;
+      this.written.set(resolveWritePath(value.startsWith('/') ? value : `${cwd}/${value}`, this.realpath), body);
+    }
+  }
+
+  /**
+   * Variables whose value some program runs as a command (`GIT_SSH_COMMAND='sh -c …' git fetch`).
+   * The floor reads a literal value as the command it is.
+   */
+  private floorOnCommandVariables(command: ParsedCommand): void {
+    for (const assignment of command.assignments) {
+      if (!COMMAND_VARIABLES.has(assignment.name) || !assignment.value) continue;
+      const expansion = this.expand(assignment.value, command.scope);
+      if (expansion.known && expansion.values.length === 1) this.floor(expansion.values[0]!.value, this.cwd(command.scope));
     }
   }
 
@@ -284,6 +341,8 @@ class Assessment {
   private withReadableName(command: ParsedCommand): ParsedCommand {
     const name = command.wrapped?.name ?? command.name;
     if (name === null || literalValue(name) !== null) return command;
+    // `$SHELL` is a shell, and the parser has already read what it is given.
+    if (name.parts.length === 1 && name.parts[0]!.kind === 'variable' && name.parts[0]!.name === 'SHELL') return command;
     const expansion = this.expand(name, command.scope);
     if (!expansion.known || expansion.values.length !== 1 || expansion.values[0]!.pattern) {
       this.concern({
@@ -421,6 +480,8 @@ class Assessment {
     if (!expansion.known || expansion.values.length !== 1 || expansion.values[0]!.pattern) return null;
     const target = expansion.values[0]!.value;
     if (target === '-') return null;
+    // With CDPATH set, `cd bin` may go to a `bin` somewhere else entirely.
+    if (this.cdpathSet && !/^(\/|\.\.?(\/|$))/.test(target)) return null;
     const cwd = this.cwd(scope);
     if (!target.startsWith('/') && cwd === null) return null;
     return resolveWritePath(target.startsWith('/') ? target : `${cwd}/${target}`, this.realpath);

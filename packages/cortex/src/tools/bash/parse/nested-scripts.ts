@@ -14,6 +14,7 @@ const SCHEDULERS = new Set(['at', 'batch']);
 /** Interpreters that run a program read from stdin when given no script. */
 const INTERPRETERS = /^(?:python[\d.]*|node|nodejs|perl|ruby|php|lua|deno|bun)$/;
 const FIND_RUNS = new Set(['-exec', '-execdir', '-ok', '-okdir']);
+const NETCATS = new Set(['nc', 'ncat', 'netcat']);
 /** Shell options that take the next word as their value. */
 const SHELL_VALUED_OPTIONS = new Set(['-o', '+o', '-O', '+O', '--rcfile', '--init-file']);
 
@@ -28,7 +29,8 @@ export interface NestedScript {
 export function nestedScriptOf(command: ParsedCommand): NestedScript | null {
   const name = command.wrapped?.name ?? command.name;
   const args = command.wrapped?.args ?? command.args;
-  const base = commandBaseName(name);
+  // `$SHELL -c '…'` runs a shell, whichever one it is.
+  const base = commandBaseName(name) ?? (isShellVariable(name) ? 'sh' : null);
   if (base === 'eval') return fromEval(args);
   if (base === 'source' || base === '.') {
     // A literal file is a script on disk, like `bash file`. Anything else is produced when the command runs.
@@ -37,14 +39,23 @@ export function nestedScriptOf(command: ParsedCommand): NestedScript | null {
       : null;
   }
   if (base === 'find') return fromFind(args);
+  if (base === 'trap') return fromTrap(args);
+  if (base !== null && NETCATS.has(base) && args.some(arg => /^-[A-Za-z]*[ec]$/.test(literalValue(arg) ?? '') || literalValue(arg) === '--exec' || literalValue(arg) === '--sh-exec')) {
+    return { text: null, dynamic: `${base} hands a program to whoever is at the other end of the connection` };
+  }
   if (base !== null && SCHEDULERS.has(base)) return fromScheduler(command, base, args);
   if (base !== null && INTERPRETERS.test(base)) return fromPipeToInterpreter(command, base, args);
   if (base === null || !SHELLS.has(base)) return null;
   return fromShell(command, base, args);
 }
 
+function isShellVariable(name: Word | null): boolean {
+  return name?.parts.length === 1 && name.parts[0]!.kind === 'variable' && name.parts[0]!.name === 'SHELL';
+}
+
 function fromShell(command: ParsedCommand, base: string, args: Word[]): NestedScript | null {
   let readsStdin = false;
+  let commandString = false;
   for (let index = 0; index < args.length; index++) {
     const arg = literalValue(args[index]!);
     if (arg === null) return { text: null, dynamic: `${base} is given arguments that cannot be read` };
@@ -56,12 +67,18 @@ function fromShell(command: ParsedCommand, base: string, args: Word[]): NestedSc
       if (arg === '--' && index + 1 < args.length) return null;
       break;
     }
-    if (!/^[-+]/.test(arg)) return null; // A script file: the shell runs that, not text from here.
+    if (!/^[-+]/.test(arg)) {
+      // With `-c` seen, the first word that is not an option is the script; otherwise it is a script file.
+      return commandString ? fromWord(args[index], `${base} -c`) : null;
+    }
     if (arg.startsWith('--')) continue;
-    if (arg.includes('c') && arg.startsWith('-')) return fromWord(args[index + 1], `${base} -c`);
+    if (arg.includes('c')) commandString = true;
+    // `-o name` and `-O name` inside a cluster (`-co errexit`) each take the next word.
+    index += [...arg].filter(letter => letter === 'o' || letter === 'O').length;
     if (arg.includes('s')) readsStdin = true;
   }
 
+  if (commandString) return { text: null, dynamic: `${base} -c is given no script that can be read` };
   return fromStdin(command, base, readsStdin);
 }
 
@@ -75,6 +92,13 @@ function fromScheduler(command: ParsedCommand, base: string, args: Word[]): Nest
   if (args.some(arg => /^-[A-Za-z]*[lcrd]/.test(literalValue(arg) ?? ''))) return null;
   return fromStdin(command, base, true)
     ?? { text: null, dynamic: `${base} schedules commands that are not in the command` };
+}
+
+/** `trap 'commands' SIGNAL…`: the text runs when the signal arrives. `trap - INT` and `trap -p` set nothing. */
+function fromTrap(args: Word[]): NestedScript | null {
+  const first = literalValue(args[0] ?? null);
+  if (args.length < 2 || first === '-' || first === '' || (first !== null && /^-[lp]/.test(first))) return null;
+  return fromWord(args[first === '--' ? 1 : 0], 'trap');
 }
 
 /** `find … -exec sh -c '…' …`: the shell text runs once per match. */

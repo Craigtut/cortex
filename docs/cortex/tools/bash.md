@@ -168,7 +168,7 @@ Before spawning any command, build the child process environment by inheriting `
 
 ### Layer 2: Command assessment (macOS and Linux)
 
-The command is parsed (tree-sitter-bash, `src/tools/bash/parse/`) and assessed (`src/tools/bash/assess/`). The assessment follows `cd`, simple variables, loops, wrappers such as `sudo` and `env`, links, and scripts handed to a shell (`bash -c '...'`, a heredoc on a shell's stdin, `find -exec sh -c '...'`, a literal `echo '...' | sh`). It reports two things.
+The command is parsed (tree-sitter-bash, `src/tools/bash/parse/`) and assessed (`src/tools/bash/assess/`). The assessment follows `cd`, simple variables, loops, wrappers such as `sudo` and `env`, links, and scripts handed to a shell (`bash -c '...'`, `$SHELL -c '...'`, a heredoc on a shell's stdin, `find -exec sh -c '...'`, a literal `echo '...' | sh`, `trap '...' EXIT`). It reads through `busybox`, `watch`, `strace`, `parallel`, `flock` and `chroot` as it does `sudo`, reads a heredoc as a script when the same command writes it to a file and then runs that file, and on macOS reads command names without regard to case. It reports two things.
 
 **A refusal.** Final in every mode, with no approval path:
 

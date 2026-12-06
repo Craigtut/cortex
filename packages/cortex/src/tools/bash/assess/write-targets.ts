@@ -9,7 +9,7 @@
  */
 
 import { literalValue, type ParsedCommand, type Redirect, type Word } from '../parse/model.js';
-import { commandBaseName } from '../parse/wrappers.js';
+import { commandBaseName, unwrapCommand } from '../parse/wrappers.js';
 
 export type WriteEffect =
   | 'write'
@@ -242,6 +242,12 @@ const EXTRACTORS: Record<string, Extractor> = {
       const paths = clean.operands.length > 0 ? clean.operands : [valueOf(scanned, '-C') ?? literalWord('.')];
       for (const path of paths) add(path, 'delete', true);
     }
+    if (name === 'rm') {
+      // Removes the files from the working tree as well as the index, unless `--cached`.
+      const removed = scan(args.slice(args.indexOf(subcommand!) + 1), ['--pathspec-from-file']);
+      if (has(removed, '--cached', '-n', '--dry-run')) return;
+      for (const path of removed.operands) add(path, 'delete', has(removed, '-r'));
+    }
     if (name === 'clone' || name === 'init') {
       const operands = scan(rest, ['-b', '--branch', '-o', '--origin', '--depth', '--reference', '--template',
         '-c', '--config', '-j', '--jobs', '--separate-git-dir', '--initial-branch']).operands;
@@ -266,7 +272,12 @@ const EXTRACTORS: Record<string, Extractor> = {
       if (firstAction === -1 || index < firstAction) firstAction = index;
       let end = index + 1;
       while (end < texts.length && texts[end] !== ';' && texts[end] !== '+') end++;
-      const [name, ...rest] = expression.slice(index + 1, end);
+      const ran = expression.slice(index + 1, end);
+      // `-exec sudo rm {} +` runs `rm`.
+      const unwrapped = ran[0] ? unwrapCommand(ran[0], ran.slice(1)) : null;
+      const [name, ...rest] = unwrapped?.readable && unwrapped.wrapped
+        ? [unwrapped.wrapped.name, ...unwrapped.wrapped.args]
+        : ran;
       const base = commandBaseName(name ?? null);
       // A shell can do anything with the match; any other unknown command makes no claim.
       if (base !== null && FIND_SHELLS.has(base)) onMatches ??= 'write';
@@ -292,6 +303,15 @@ const EXTRACTORS: Record<string, Extractor> = {
   },
 };
 EXTRACTORS['chgrp'] = EXTRACTORS['chown']!;
+// `7z x archive -o/dir`: the output directory is attached to its option.
+for (const name of ['7z', '7za', '7zr']) {
+  EXTRACTORS[name] = (args, add) => {
+    const texts = args.map(literalValue);
+    if (!texts.some(text => text === 'x' || text === 'e')) return;
+    const at = texts.findIndex(text => text !== null && /^-o./.test(text));
+    if (at !== -1) add(literalWord(texts[at]!.slice(2)));
+  };
+}
 // These replace each file they are given, unless told to write to stdout or only test.
 for (const name of ['gzip', 'gunzip', 'bzip2', 'bunzip2', 'xz', 'unxz']) {
   EXTRACTORS[name] = (args, add) => {

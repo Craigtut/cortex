@@ -53,6 +53,7 @@ import {
   type TargetEval,
 } from './protected-targets.js';
 import { splitBashCommand } from './split-command.js';
+import { commandsLaunchedBy } from './windows-launchers.js';
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -153,7 +154,7 @@ const WINDOWS_PASS_THROUGH_VERBS = new Set([
 const WINDOWS_WRITE_VERBS = new Set(['set-content', 'add-content', 'clear-content', 'out-file', 'copy-item', 'copy', 'cpi', 'sc', 'ac']);
 /** `[IO.Directory]::Delete(path, $true)`: a recursive delete that names no command. */
 const DOTNET_RECURSIVE_DELETE_RE =
-  /\[(?:System\.)?IO\.Directory\]::Delete\(\s*(?:'([^']*)'|"([^"]*)"|([^,)]*?))\s*,\s*\$true\s*\)/i;
+  /\[(?:System\.)?IO\.Directory\]::Delete\(\s*(?:'([^']*)'|"([^"]*)"|(.+?))\s*,\s*\$true\s*\)/i;
 
 // ---------------------------------------------------------------------------
 // Fork bombs (whole-command, newline-safe)
@@ -339,7 +340,10 @@ function checkChmodFamily(verb: string, words: ShellWord[], ec: EvalContext): Ca
   }
 
   if (!recursive) return null;
-  const targets = modeFromFlag ? operands : operands.slice(1);
+  // chattr's mode starts with `+`, `=` or `-` (`-i`, already skipped as an option), so no operand is a mode unless it does.
+  const targets = verb === 'chattr'
+    ? operands.filter(operand => !/^[+=]/.test(operand.text))
+    : modeFromFlag ? operands : operands.slice(1);
   return evaluateDeleteTargets(targets, ec, `recursive ${verb}`);
 }
 
@@ -510,6 +514,8 @@ function checkWindowsDelete(words: ShellWord[], ec: EvalContext): CatastrophicFi
     const t = w.text;
     if (t === '--') { operands.push(...words.slice(i + 1)); break; }
     if (PS_RECURSE_FLAG_RE.test(t) || /^\/s$/i.test(t)) { recursive = true; continue; }
+    // cmd switches written together: `/s/q`.
+    if (/^(\/[A-Za-z?]){2,}$/.test(t)) { recursive ||= /\/s/i.test(t); continue; }
     if (CMD_FLAG_RE.test(t)) continue; // /q /f /p /a:h ...
     if (PS_FORCE_FLAG_RE.test(t)) continue;
     if (PS_PATH_PARAM_RE.test(t)) {
@@ -630,9 +636,12 @@ function inspectSimpleCommand(
   const dotnet = DOTNET_RECURSIVE_DELETE_RE.exec(sub);
   if (dotnet) {
     const literal = dotnet[1] ?? dotnet[2];
-    const word: ShellWord = literal === undefined
-      ? { ...newWord(), text: (dotnet[3] ?? '').trim(), unresolved: true }
-      : { ...newWord(), text: literal };
+    // An expression is read as a word would be: `$HOME` is known, a method call is not.
+    const expression = (dotnet[3] ?? '').trim();
+    const read = tokenizeWords(expression, { windows: true, home: ctx.home }).words;
+    const word: ShellWord = literal !== undefined
+      ? { ...newWord(), text: literal }
+      : read.length === 1 && !/[()[\]]/.test(expression) ? read[0]! : { ...newWord(), text: expression, unresolved: true };
     const result = evaluateDeleteTargets([word], ec, '[IO.Directory]::Delete');
     if (result) return result;
   }
@@ -641,11 +650,25 @@ function inspectSimpleCommand(
     const winWords = tokenizeWords(sub, { windows: true, home: ctx.home }).words;
     const texts = winWords.map(word => word.text);
 
-    // cmd /c "<command>": inspect the command it runs.
-    if (verbLower === 'cmd') {
-      const at = texts.findIndex(text => /^\/[ck]$/i.test(text));
-      const inner = at === -1 ? '' : texts.slice(at + 1).join(' ').trim();
-      return inner ? inspectCommand(inner, ctx, depth + 1, state.cwd) : null;
+    // Commands that run other command text (`cmd /c`, a nested PowerShell, `iex`, `for … do`): read that text.
+    // The first word as written: the reader above has already dropped `for` and `if`.
+    const written = (texts[0] ?? '').toLowerCase().replace(/^.*[\\/]/, '').replace(/\.exe$/, '');
+    const launchers = written === verbLower
+      ? commandsLaunchedBy(verbLower, texts.slice(1), sub)
+      : [...commandsLaunchedBy(written, texts.slice(1), sub), ...commandsLaunchedBy(verbLower, texts.slice(texts.findIndex(text => text.toLowerCase() === verbLower) + 1), sub)];
+    for (const launched of launchers) {
+      const cwd = launched.cwd === undefined ? state.cwd : pathModFor(ctx.platform).resolve(state.cwd ?? '', launched.cwd);
+      const result = inspectCommand(launched.command, ctx, depth + 1, cwd);
+      if (result) return result;
+    }
+    if (verbLower === 'cmd') return null;
+
+    // Boot configuration: deleting an entry or rewriting the boot record leaves a machine that cannot start.
+    if ((verbLower === 'bcdedit' && texts.some(text => /^\/(delete|deletevalue|clean)$/i.test(text)))
+      || (verbLower === 'bootrec' && texts.some(text => /^\/(fixmbr|fixboot|rebuildbcd)$/i.test(text)))
+      || verbLower === 'bootsect') {
+      return finding('block-device',
+        `Catastrophic command blocked: ${verbLower} rewrites the boot configuration, which is never allowed from this agent.`);
     }
 
     // Remember what a listing names, for a delete it is piped into.
@@ -755,6 +778,8 @@ function inspectSimpleCommand(
   switch (verbLower) {
     case 'rm':
       return checkPosixRm(words, ec, unwrapped.viaXargs);
+    case 'chflags':
+    case 'chattr':
     case 'chmod':
     case 'chown':
     case 'chgrp':
@@ -816,7 +841,7 @@ function inspectCommand(
   const cleaned = command.replace(INVISIBLE_CHARS_RE, '');
   // $IFS defaults to whitespace and is a classic separator-obfuscation trick
   // (`rm$IFS-rf$IFS/`); expand it before splitting.
-  const expanded = cleaned.replace(/\$\{?IFS\}?/g, ' ');
+  let expanded = cleaned.replace(/\$\{?IFS\}?/g, ' ');
 
   if (FORK_BOMB_POSIX.test(expanded) || FORK_BOMB_POWERSHELL.test(expanded) || FORK_BOMB_BATCH.test(expanded)) {
     return finding('fork-bomb',
@@ -826,12 +851,21 @@ function inspectCommand(
   const split = (text: string) => splitBashCommand(text, { substitutionMarker: SUBSTITUTION_MARKER });
   const readings = [split(expanded)];
   if (ctx.platform === 'win32') {
+    expanded = expanded
+      // PowerShell reads an en dash, an em dash or a horizontal bar as the `-` before a parameter.
+      .replace(/(^|[\s"'(;|&])[\u2013\u2014\u2015](?=[A-Za-z])/g, '$1-')
+      // cmd needs no space before a switch or a path: `rd/s/q C:\`, `cd\`, `cd..`.
+      .replace(/(^|[\s"'(;|&])(rd|rmdir|del|erase)(?=\/)/gi, '$1$2 ')
+      .replace(/(^|[\s"'(;|&])(cd|chdir)(?=[\\/]|\.\.)/gi, '$1$2 ');
     // PowerShell and cmd escape with a backtick or a caret, never a backslash:
     // `cd C:\; del *` is two commands there. Read the command that way as
     // well, by doubling each backslash for the splitter and restoring it in
     // each piece. Both readings are checked, so neither shell's reading hides
     // a command from the floor.
-    readings.unshift(split(expanded.replace(/\\/g, '\\\\')).map(piece => piece.replace(/\\\\/g, '\\')));
+    // A backtick is PowerShell's escape character, not a substitution: before
+    // an ordinary character it is simply dropped (``Remove-`Item``).
+    const unescaped = expanded.replace(/`([^0abefnrtuv\s`$"'])/g, '$1');
+    readings.unshift(split(unescaped.replace(/\\/g, '\\\\')).map(piece => piece.replace(/\\\\/g, '\\')));
   }
   for (const pieces of readings) {
     const state: ChainState = { cwd: startCwd };
