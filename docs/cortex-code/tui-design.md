@@ -129,46 +129,29 @@ A thin horizontal rule with "Cortex" label in teal, followed by streaming markdo
 
 ### Tool Calls
 
-Tool calls render inline within the assistant message flow:
+Tool calls do not get rows of their own. Every call between two pieces of agent prose folds into one **work block** (`tui/renderers/work-block.ts`), a single line that says the agent is busy and roughly what it has done. Agent narration between calls stays visible as ordinary text, and closes the block; the next call starts a new one.
 
-**In-progress:**
-```
-  ⠋ Bash(git status)
-```
-
-The braille spinner (pi-tui's Loader component) animates at 80ms intervals. Tool name in bold, args in parentheses as a short summary.
-
-**Completed (success):**
-```
-  Read src/auth/index.ts ✓
-  ╰ 142 lines
-```
-
-Green checkmark. Second line (muted, indented) shows a one-line summary of the result. For file reads: line count. For bash: exit code and truncated output. For grep: match count.
-
-**Completed (error):**
-```
-  Bash(npm test) ✗
-  ╰ Exit code 1: 3 tests failed
-```
-
-Red X mark. Error summary on the indented line.
-
-**Collapsed output**: tool results are always collapsed to a summary by default. The user can expand full output by selecting the tool result line and pressing Enter (or a designated expand key).
-
-**Expanded output** shows the full result in a dimmed, indented block:
+**While working**, the line names the current action (present tense while a call runs, past tense between calls) and tallies the stretch so far:
 
 ```
-  Read src/auth/index.ts ✓
-  ╰ 142 lines
-  │ 1  import { hash } from 'crypto';
-  │ 2  import { db } from '../db';
-  │ 3  ...
-  │ 40 export function authenticate(token) {
-  │ 41   return new Promise((resolve, reject) => {
-  │ ...
-  │ 142 }
+⋯  Running npm view pi-ai versions                 read 7 files, 6 searches, ran 4 commands (1 failed)
 ```
+
+**Once settled** (prose follows, or the turn ends), it becomes one summary line, with the elapsed time when it took a second or more:
+
+```
+●  Read 7 files, 6 searches, ran 4 commands (1 failed), changed 2 files +40 -12  1m 33s
+```
+
+The tally (`tui/renderers/work-tally.ts`) has a fixed order: reads (distinct files), searches (Grep, Glob), commands (Bash), fetched pages (WebFetch), changed files (Edit, Write, UndoEdit, distinct files, with diff totals), agents (SubAgent), and other tools (MCP, TaskOutput). A failed call, including a command that exited non-zero and a refused edit, adds `(N failed)` to its part. Nothing else about a failure is shown at this level.
+
+**Three levels**, each one expand deeper. Ctrl+E toggles the latest block, Ctrl+Shift+E toggles every block, and in fullscreen a click works on either level:
+
+1. The block line above.
+2. One header line per call (the per-tool renderer's header: `Ran npm view …  exit 1  2.1s`, `Read src/a.ts`), still without output.
+3. A call's own output: the full renderer view (command output, a diff, matches), from clicking its header.
+
+Failure output and diffs are deliberately two expands deep: the agent usually recovers from a failed command on its own, and edits are the agent's work, not something to watch land.
 
 ### Sub-Agent Display
 
@@ -463,8 +446,8 @@ Muted warning. The session continues without those tools. The agent is informed 
 | Enter | Overlay | Select option |
 | Up | Empty editor | Recall previous message |
 | Ctrl+C | Anywhere | Interrupt current operation |
-| Ctrl+E | Editor | Expand or collapse the latest tool row (fullscreen: click a row) |
-| Ctrl+Shift+E | Editor | Expand or collapse all tool rows |
+| Ctrl+E | Editor | Expand or collapse the latest work block (fullscreen: click it, then click a call for its output) |
+| Ctrl+Shift+E | Editor | Expand or collapse every work block |
 | PageUp/PageDown | Fullscreen | Scroll the transcript one page |
 | Ctrl+Home/Ctrl+End | Fullscreen | Jump to the top or the latest output |
 | Ctrl+Up/Ctrl+Down | Fullscreen | Jump to the previous or next prompt |

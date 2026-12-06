@@ -48,8 +48,9 @@ Cortex Code runs fullscreen by default: it takes over the terminal window,
 scrolls the conversation itself, and keeps the editor and footer pinned to the
 bottom. Scroll with the mouse wheel or trackpad, PageUp/PageDown, or
 Ctrl+Home/Ctrl+End; search the conversation with Ctrl+Shift+F; drag to select
-and copy text; click a tool row to expand it. When you exit, the conversation
-is printed to your terminal so it stays in the scrollback.
+and copy text. Tool calls fold into one line per stretch of work; click it to
+see each call, and click a call for its output. When you exit, the
+conversation is printed to your terminal so it stays in the scrollback.
 
 The inline display leaves everything in your terminal's own scrollback instead,
 so your terminal handles scrolling, selection and search. Switch between them
