@@ -123,7 +123,7 @@ Each is a separate decision, not part of the migration. All fit the framework ru
 
 1. ~~Fix the `onclose` wiring and pass the abort signal, with tests.~~ Done (`fix(cortex): reject in-flight MCP calls…`).
 2. ~~Phase 1 swap, plus the Phase 2 compatibility tests and `mcp-integration.md`.~~ Done.
-3. Phase 3 opt-in protocol setting.
+3. ~~Phase 3 opt-in protocol setting.~~ Done: `protocol` and `protocolProbeTimeoutMs` on both configs (default `legacy`), era on `McpConnectionState`, verdict replayed on reconnect.
 4. HTTP authentication (`authProvider` passthrough).
 5. Server instructions as a per-server, size-capped system prompt section.
 6. Elicitation as a consumer callback, declining when none is set.

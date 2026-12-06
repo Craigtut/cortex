@@ -1275,9 +1275,34 @@ export interface CortexEvents {
 export type McpTransportConfig = McpStdioConfig | McpHttpConfig;
 
 /**
+ * Which MCP protocol revision a connection speaks.
+ *
+ * - `'legacy'` (default): the 2025 `initialize` handshake, which every server
+ *   understands.
+ * - `'auto'`: probe for revision 2026-07-28 (`server/discover`) and fall back
+ *   to the legacy handshake when the server does not offer it. Over HTTP a
+ *   silent server fails the connect rather than being taken for legacy. Over
+ *   stdio the SDK probes with a short-lived second copy of the server process,
+ *   which Cortex's subprocess listeners do not see.
+ * - `'2026-07-28'`: require the stateless revision; connecting fails otherwise.
+ */
+export type McpProtocolMode = 'legacy' | 'auto' | '2026-07-28';
+
+/** Protocol settings shared by both transports. */
+export interface McpProtocolOptions {
+  /** Protocol revision to negotiate. Default `'legacy'`. See {@link McpProtocolMode}. */
+  protocol?: McpProtocolMode;
+  /**
+   * How long the `'auto'` / `'2026-07-28'` probe waits for an answer, in
+   * milliseconds. Default 5000. On stdio a timeout means a legacy server.
+   */
+  protocolProbeTimeoutMs?: number;
+}
+
+/**
  * Stdio transport: spawn a subprocess and communicate via stdin/stdout.
  */
-export interface McpStdioConfig {
+export interface McpStdioConfig extends McpProtocolOptions {
   transport: 'stdio';
   /** The executable to run (e.g., 'node', '/path/to/tsx'). */
   command: string;
@@ -1306,7 +1331,7 @@ export interface McpStdioConfig {
 /**
  * HTTP transport: connect to an already-running MCP server via Streamable HTTP.
  */
-export interface McpHttpConfig {
+export interface McpHttpConfig extends McpProtocolOptions {
   transport: 'http';
   /** The URL of the MCP server endpoint. */
   url: string;
@@ -1384,6 +1409,13 @@ export interface McpConnectionState {
   reconnectAttempts: number;
   /** Names of tools discovered from this server (namespaced). */
   toolNames: string[];
+  /**
+   * The negotiated protocol family: `'legacy'` for the 2025 handshake,
+   * `'modern'` for revision 2026-07-28 and later. Undefined while disconnected.
+   */
+  protocolEra?: 'legacy' | 'modern';
+  /** The negotiated protocol revision (e.g. `'2025-11-25'`, `'2026-07-28'`). */
+  protocolVersion?: string;
 }
 
 // ---------------------------------------------------------------------------

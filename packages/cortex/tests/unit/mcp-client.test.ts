@@ -52,6 +52,7 @@ const {
   mockCallTool,
   mockClientClose,
   mockClientConnect,
+  mockGetProtocolEra,
   MockStdioClass,
   MockHttpClass,
   getClientOnclose,
@@ -61,6 +62,7 @@ const {
   const mockCallTool = vi.fn();
   const mockClientClose = vi.fn();
   const mockClientConnect = vi.fn();
+  const mockGetProtocolEra = vi.fn();
 
   // The manager listens on the Client's onclose; the SDK owns the transport's.
   let _clientOnclose: (() => void) | undefined;
@@ -96,6 +98,7 @@ const {
     mockCallTool,
     mockClientClose,
     mockClientConnect,
+    mockGetProtocolEra,
     MockStdioClass,
     MockHttpClass,
     getClientOnclose: () => _clientOnclose,
@@ -109,6 +112,9 @@ vi.mock('@modelcontextprotocol/client', () => ({
     close: mockClientClose,
     listTools: mockListTools,
     callTool: mockCallTool,
+    getProtocolEra: mockGetProtocolEra,
+    getNegotiatedProtocolVersion: () => (mockGetProtocolEra() === 'modern' ? '2026-07-28' : '2025-11-25'),
+    getDiscoverResult: () => (mockGetProtocolEra() === 'modern' ? { supportedVersions: ['2026-07-28'] } : undefined),
     get onclose() { return getClientOnclose(); },
     set onclose(handler: (() => void) | undefined) { setClientOnclose(handler); },
   })),
@@ -142,6 +148,7 @@ describe('McpClientManager', () => {
     });
     mockClientConnect.mockResolvedValue(undefined);
     mockClientClose.mockResolvedValue(undefined);
+    mockGetProtocolEra.mockReturnValue('legacy');
 
     manager = new McpClientManager();
     manager.addSubprocessSpawnedListener((pid) => spawnedPids.push(pid));
@@ -881,6 +888,66 @@ describe('McpClientManager', () => {
       onclose?.();
       expect(mockClientConnect).not.toHaveBeenCalled();
       expect(manager.getConnectionStates()).toHaveLength(0);
+    });
+  });
+
+  describe('protocol negotiation', () => {
+    function lastClientOptions() {
+      return vi.mocked(Client).mock.calls.at(-1)![1] as { versionNegotiation?: { mode: unknown; probe?: { timeoutMs?: number } } };
+    }
+
+    it('speaks the legacy handshake by default', async () => {
+      await manager.connect('weather', { transport: 'stdio', command: 'node' });
+      expect(lastClientOptions().versionNegotiation?.mode).toBe('legacy');
+      expect(manager.getConnectionStates()[0]).toMatchObject({ protocolEra: 'legacy', protocolVersion: '2025-11-25' });
+    });
+
+    it('maps auto and a pinned revision onto the SDK modes, with a bounded probe', async () => {
+      await manager.connect('a', { transport: 'http', url: 'http://localhost/mcp', protocol: 'auto' });
+      expect(lastClientOptions().versionNegotiation).toEqual({ mode: 'auto', probe: { timeoutMs: 5_000 } });
+      await manager.connect('b', { transport: 'http', url: 'http://localhost/mcp', protocol: '2026-07-28', protocolProbeTimeoutMs: 900 });
+      expect(lastClientOptions().versionNegotiation).toEqual({ mode: { pin: '2026-07-28' }, probe: { timeoutMs: 900 } });
+    });
+
+    it('treats a protocol change as a config change', async () => {
+      await manager.connect('weather', { transport: 'stdio', command: 'node' });
+      expect(manager.configMatches('weather', { transport: 'stdio', command: 'node', protocol: 'legacy' })).toBe(true);
+      expect(manager.configMatches('weather', { transport: 'stdio', command: 'node', protocol: 'auto' })).toBe(false);
+    });
+
+    it('replays the negotiated era on reconnect, and probes again after a failed attempt', async () => {
+      mockGetProtocolEra.mockReturnValue('modern');
+      await manager.connect('svc', { transport: 'http', url: 'http://localhost/mcp', protocol: 'auto' });
+      expect(manager.getConnectionStates()[0]).toMatchObject({ protocolEra: 'modern', protocolVersion: '2026-07-28' });
+
+      vi.useFakeTimers();
+      try {
+        mockClientConnect.mockClear();
+        mockClientConnect.mockRejectedValueOnce(new Error('down')).mockResolvedValue(undefined);
+        getClientOnclose()?.();
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(mockClientConnect.mock.calls[0]![1]).toEqual({
+          prior: { kind: 'modern', discover: { supportedVersions: ['2026-07-28'] } },
+        });
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(mockClientConnect.mock.calls[1]![1]).toBeUndefined();
+        expect(manager.isConnected('svc')).toBe(true);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('does not replay a verdict for legacy-mode connections', async () => {
+      await manager.connect('weather', { transport: 'stdio', command: 'node' });
+      vi.useFakeTimers();
+      try {
+        mockClientConnect.mockClear();
+        getClientOnclose()?.();
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(mockClientConnect.mock.calls[0]![1]).toBeUndefined();
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 

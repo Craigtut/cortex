@@ -52,6 +52,24 @@ Both transports use the `Client` class from `@modelcontextprotocol/client` (the 
 
 A single stdio message is capped at 64 MB by default (`maxMessageBytes` on the stdio config overrides it). The SDK closes the connection when a message exceeds the cap, which the manager treats as a disconnect.
 
+### Protocol revisions
+
+MCP has two protocol families: the 2025 revisions, which open with an `initialize` handshake, and revision 2026-07-28, which is stateless (no handshake, a `server/discover` advertisement, and a per-request `_meta` envelope). Each connection picks one with `protocol` on its config:
+
+| `protocol` | Behavior |
+|------------|----------|
+| `'legacy'` (default) | The 2025 handshake. Works with every server. |
+| `'auto'` | Probes with `server/discover` and uses 2026-07-28 when the server offers it, otherwise falls back to the 2025 handshake. |
+| `'2026-07-28'` | Requires the stateless revision; connecting fails against an older server. |
+
+`protocolProbeTimeoutMs` bounds the probe (default 5 s). Notes on `'auto'`:
+
+- **HTTP:** a server that never answers the probe fails the connect instead of being taken for a 2025 server, and an auth rejection surfaces as an auth failure.
+- **stdio:** the SDK probes with a short-lived second copy of the server process, started with the same (sandbox-wrapped) command. Cortex's subprocess listeners do not see that process; the SDK reaps it. A 2025 server that ignores unknown requests delays the connect by the probe timeout.
+- **Reconnects** replay the negotiated era instead of probing again. After a failed reconnect attempt the next one probes afresh, in case the server changed.
+
+The negotiated family and revision appear on `McpConnectionState` as `protocolEra` (`'legacy'` or `'modern'`) and `protocolVersion`. On a 2026-07-28 connection the SDK handles the new mechanics (the `_meta` envelope, cancellation by closing the request stream over HTTP, `Mcp-Param-*` headers) without changes to Cortex's tool wrapping.
+
 ### Tool Wrapping
 
 For each tool discovered via `tools/list`, the manager creates an `AgentTool`:

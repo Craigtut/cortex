@@ -16,7 +16,7 @@
  */
 
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
-import type { CallToolRequestOptions } from '@modelcontextprotocol/client';
+import type { CallToolRequestOptions, PriorDiscovery, VersionNegotiationMode } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { cortexPackageVersion } from './package-version.js';
 import type {
@@ -26,6 +26,7 @@ import type {
   McpStdioConfig,
   McpHttpConfig,
   McpToolCallProgress,
+  McpProtocolMode,
   CortexLogger,
   ToolExecuteContext,
 } from './types.js';
@@ -57,6 +58,12 @@ interface McpConnection {
   reconnectAttempts: number;
   /** Subprocess PID for stdio transports (used for process cleanup). */
   pid: number | null;
+  /**
+   * The era a probing connection negotiated, replayed on reconnect so it
+   * skips the probe (and, on stdio, the probe's extra server process).
+   * Dropped after a failed reconnect so the next attempt probes afresh.
+   */
+  prior?: PriorDiscovery;
 }
 
 // ---------------------------------------------------------------------------
@@ -71,6 +78,25 @@ const MAX_RECONNECT_ATTEMPTS = 3;
  * result can reach. Overridable per server via `maxMessageBytes`.
  */
 export const DEFAULT_MCP_STDIO_MAX_MESSAGE_BYTES = 64 * 1024 * 1024;
+
+/** Default wait for the `server/discover` probe of a probing protocol mode. */
+export const DEFAULT_MCP_PROTOCOL_PROBE_TIMEOUT_MS = 5_000;
+
+/** The SDK negotiation mode for a Cortex protocol setting. */
+function versionNegotiationMode(protocol: McpProtocolMode): VersionNegotiationMode {
+  if (protocol === 'legacy' || protocol === 'auto') return protocol;
+  return { pin: protocol };
+}
+
+/** The verdict to replay on reconnect, for connections that probed. */
+function priorDiscovery(client: Client, config: McpTransportConfig): PriorDiscovery | undefined {
+  if ((config.protocol ?? 'legacy') === 'legacy') return undefined;
+  if (client.getProtocolEra() === 'modern') {
+    const discover = client.getDiscoverResult();
+    return discover ? { kind: 'modern', discover } : undefined;
+  }
+  return client.getProtocolEra() === 'legacy' ? { kind: 'legacy' } : undefined;
+}
 
 /**
  * Providers constrain tool names to `^[a-zA-Z0-9_-]{1,128}$` (Anthropic
@@ -122,6 +148,8 @@ function redactTransportConfig(config: McpTransportConfig): McpRedactedTransport
  */
 function transportConfigsEqual(a: McpTransportConfig, b: McpTransportConfig): boolean {
   if (a.transport !== b.transport) return false;
+  if ((a.protocol ?? 'legacy') !== (b.protocol ?? 'legacy')) return false;
+  if (a.protocolProbeTimeoutMs !== b.protocolProbeTimeoutMs) return false;
   if (a.transport === 'stdio' && b.transport === 'stdio') {
     if (a.command !== b.command) return false;
     if (a.cwd !== b.cwd) return false;
@@ -296,11 +324,13 @@ export class McpClientManager {
     this.logger.info('[MCP] connecting', { serverName, transport: config.transport });
 
     const transport = await this.createTransport(config);
-    const client = this.createClient(serverName);
+    const client = this.createClient(serverName, config);
 
     try {
       await client.connect(transport);
     } catch (err) {
+      // A failed handshake can leave a spawned server running.
+      await client.close().catch(() => {});
       this.logger.error('[MCP] connection failed', { serverName, error: err instanceof Error ? err.message : String(err) });
       throw new Error(`MCP connection failed for "${serverName}": ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -342,6 +372,8 @@ export class McpClientManager {
       reconnectAttempts: 0,
       pid,
     };
+    const prior = priorDiscovery(client, config);
+    if (prior) connection.prior = prior;
 
     // Reconnect on unexpected disconnect. On the client, not the transport:
     // the SDK owns transport.onclose (installed during connect) and uses it to
@@ -352,7 +384,12 @@ export class McpClientManager {
     };
 
     this.connections.set(serverName, connection);
-    this.logger.info('[MCP] connected', { serverName, toolCount: tools.length, tools: tools.map(t => t.name) });
+    this.logger.info('[MCP] connected', {
+      serverName,
+      protocolVersion: client.getNegotiatedProtocolVersion(),
+      toolCount: tools.length,
+      tools: tools.map(t => t.name),
+    });
     this.emitToolsChanged();
   }
 
@@ -445,14 +482,21 @@ export class McpClientManager {
   getConnectionStates(): McpConnectionState[] {
     const states: McpConnectionState[] = [];
     for (const conn of this.connections.values()) {
-      states.push({
+      const state: McpConnectionState = {
         serverName: conn.serverName,
         // Redact secrets: env (stdio) and headers (http) never leave the manager.
         config: redactTransportConfig(conn.config),
         connected: conn.connected,
         reconnectAttempts: conn.reconnectAttempts,
         toolNames: conn.tools.map(t => t.name),
-      });
+      };
+      if (conn.connected) {
+        const era = conn.client.getProtocolEra();
+        const version = conn.client.getNegotiatedProtocolVersion();
+        if (era) state.protocolEra = era;
+        if (version) state.protocolVersion = version;
+      }
+      states.push(state);
     }
     return states;
   }
@@ -500,10 +544,16 @@ export class McpClientManager {
   // Private: Client and transport creation
   // -----------------------------------------------------------------------
 
-  private createClient(serverName: string): Client {
+  private createClient(serverName: string, config: McpTransportConfig): Client {
     return new Client(
       { name: `cortex-${serverName}`, version: cortexPackageVersion() },
-      { capabilities: {} },
+      {
+        capabilities: {},
+        versionNegotiation: {
+          mode: versionNegotiationMode(config.protocol ?? 'legacy'),
+          probe: { timeoutMs: config.protocolProbeTimeoutMs ?? DEFAULT_MCP_PROTOCOL_PROBE_TIMEOUT_MS },
+        },
+      },
     );
   }
 
@@ -881,9 +931,10 @@ export class McpClientManager {
     try {
       // Attempt fresh connection
       const transport = await this.createTransport(config);
-      client = this.createClient(serverName);
+      client = this.createClient(serverName, config);
 
-      await client.connect(transport);
+      // Replay the era verdict so a probing connection skips the probe.
+      await client.connect(transport, existing.prior ? { prior: existing.prior } : undefined);
 
       // Track subprocess PID
       if (transport instanceof StdioClientTransport) {
@@ -922,6 +973,8 @@ export class McpClientManager {
       }
 
       this.logger.warn('[MCP] reconnect failed', { serverName, error: err instanceof Error ? err.message : String(err) });
+      // The server may have changed eras; the next attempt probes afresh.
+      delete existing.prior;
       existing.reconnectAttempts++;
       if (existing.reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
         this.logger.error('[MCP] max reconnect attempts exceeded, deregistering', { serverName });

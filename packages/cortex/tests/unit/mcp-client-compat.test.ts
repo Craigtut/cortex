@@ -104,7 +104,38 @@ describe('McpClientManager against real servers', () => {
     it('serves the legacy handshake to a default client', async () => {
       const manager = createManager();
       await manager.connect('modern', stdio(MODERN_SERVER));
+      expect(manager.getConnectionStates()[0]?.protocolEra).toBe('legacy');
       expect(textOf(await tool(manager, 'modern__echo').execute({ text: 'hi' }))).toBe('echo:hi');
+    });
+  });
+
+  describe('protocol 2026-07-28', () => {
+    it('auto negotiates the stateless revision with a server that offers it', async () => {
+      const manager = createManager();
+      await manager.connect('modern', stdio(MODERN_SERVER, { protocol: 'auto' }));
+      expect(manager.getConnectionStates()[0]).toMatchObject({ protocolEra: 'modern', protocolVersion: '2026-07-28' });
+      expect(textOf(await tool(manager, 'modern__echo').execute({ text: 'hi' }))).toBe('echo:hi');
+    });
+
+    it('auto falls back to the legacy handshake with a 2025-era server', async () => {
+      const manager = createManager();
+      await manager.connect('legacy', stdio(LEGACY_SERVER, { protocol: 'auto', protocolProbeTimeoutMs: 2_000 }));
+      expect(manager.getConnectionStates()[0]?.protocolEra).toBe('legacy');
+      expect(textOf(await tool(manager, 'legacy__echo').execute({ text: 'hi' }))).toBe('echo:hi');
+    });
+
+    it('a pinned revision connects to a server that offers it', async () => {
+      const manager = createManager();
+      await manager.connect('modern', stdio(MODERN_SERVER, { protocol: '2026-07-28' }));
+      expect(manager.getConnectionStates()[0]?.protocolEra).toBe('modern');
+    });
+
+    it('a pinned revision refuses a 2025-era server', async () => {
+      const manager = createManager();
+      await expect(
+        manager.connect('legacy', stdio(LEGACY_SERVER, { protocol: '2026-07-28', protocolProbeTimeoutMs: 2_000 })),
+      ).rejects.toThrow('MCP connection failed for "legacy"');
+      expect(manager.getConnectionStates()).toHaveLength(0);
     });
   });
 });

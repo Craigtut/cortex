@@ -54,6 +54,8 @@ export type {
   McpRedactedStdioConfig,
   McpRedactedHttpConfig,
   McpToolCallProgress,
+  McpProtocolMode,
+  McpProtocolOptions,
   SkillConfig,
   SkillEntry,
   LoadedSkill,
