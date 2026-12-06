@@ -6,6 +6,7 @@
  * API requests, the MCP server's key-derived bearer).
  */
 
+import type { PruneResult } from '../store/retention.js';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { Socket } from 'node:net';
 import type { Duplex } from 'node:stream';
@@ -22,6 +23,8 @@ export interface HttpServerDeps {
   onLive(req: IncomingMessage, socket: Duplex, head: Buffer): void;
   /** A one-time UI link when the request carries a valid key-file proof, else null. */
   mintLinkForCli(req: IncomingMessage): string | null;
+  /** Apply retention when the request carries a valid key-file proof, else null. */
+  pruneForCli(req: IncomingMessage): PruneResult | null;
   /** True for a read-only API request from the MCP server (key-derived bearer, no Origin). */
   mcpAllowed(req: IncomingMessage): boolean;
   webDir: string | null;
@@ -79,6 +82,12 @@ async function handle(deps: HttpServerDeps, req: IncomingMessage, res: ServerRes
     const link = deps.mintLinkForCli(req);
     if (!link) return sendJson(res, 401, { error: 'invalid key proof' });
     return sendJson(res, 200, { url: link });
+  }
+  if (url.pathname === '/api/prune' && req.method === 'POST') {
+    if (req.headers.origin !== undefined) return sendJson(res, 403, { error: 'origin not allowed' });
+    const result = deps.pruneForCli(req);
+    if (!result) return sendJson(res, 401, { error: 'invalid key proof' });
+    return sendJson(res, 200, result);
   }
   if (url.pathname === '/api/whoami') return sendJson(res, 200, { authenticated: deps.auth.isAuthenticated(req) });
   if (url.pathname.startsWith('/api/')) {

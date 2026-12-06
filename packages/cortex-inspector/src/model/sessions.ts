@@ -52,6 +52,20 @@ export class Sessions {
     this.emit({ sessionId: null });
   }
 
+  /** Drop pruned sessions from memory and tell listeners the list changed. */
+  forget(ids: readonly string[]): void {
+    for (const id of ids) {
+      this.loaded.delete(id);
+      this.connected.delete(id);
+    }
+    if (ids.length) this.emit({ sessionId: null });
+  }
+
+  /** Ids of sessions with a live connection, which retention never prunes. */
+  connectedIds(): Set<string> {
+    return new Set(this.connected.keys());
+  }
+
   isConnected(id: string): boolean {
     return this.connected.has(id);
   }

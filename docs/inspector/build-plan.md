@@ -50,7 +50,7 @@ Check the WeakMap hash cache assumption at step 1: find every site that mutates 
 - Analysis: call summaries, cache verdicts, memory lifecycle, handoff edges.
 - HTTP API, the `/live` feed, selection.
 - MCP server: stdio built ([agents.md](agents.md)); HTTP `/mcp` not built.
-- Retention and pruning.
+- Retention and pruning (built: `store/retention.ts`, `prune`, `rotate-key`).
 
 ### E. Web app
 

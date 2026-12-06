@@ -27,8 +27,14 @@ import { createHubServer } from './server/http-server.js';
 import { LINK_PROOF_HEADER, LinkProofVerifier } from './server/link-proof.js';
 import { mcpBearerValid } from './server/mcp-token.js';
 import { Store } from './store/store.js';
+import { applyRetention, pruneRecordings, type PruneResult, type RetentionPolicy } from './store/retention.js';
+
+const PRUNE_INTERVAL_MS = 6 * 3_600_000;
+const KEY_CHECK_MS = 2_000;
 
 export interface HubOptions {
+  /** Retention for the store and recordings (default 14 days, 2 GB). */
+  retention?: RetentionPolicy;
   /** Inspector home (key, config, store). Default `~/.cortex/inspector`. */
   home?: string;
   /** Port on 127.0.0.1; 0 picks a free one. Default from config, else 9737. */
@@ -90,6 +96,26 @@ export async function startHub(options: HubOptions = {}): Promise<Hub> {
     },
   });
 
+  const prune = (): PruneResult => {
+    const result = applyRetention(store, { protect: sessions.connectedIds(), ...(options.retention ? { policy: options.retention } : {}) });
+    sessions.forget(result.deletedSessions);
+    pruneRecordings(paths.recordings, options.retention ? { policy: options.retention } : {});
+    return result;
+  };
+  if (options.storePath !== ':memory:') prune();
+  const pruneTimer = setInterval(prune, PRUNE_INTERVAL_MS);
+  pruneTimer.unref();
+
+  // A rotated key (`cortex-inspector rotate-key`) drops every app; each
+  // reauthenticates with the new key on its next dial (security.md).
+  const keyTimer = setInterval(() => {
+    const current = readInspectorKey(paths);
+    if (!current || current.equals(key)) return;
+    key = current;
+    for (const connection of connections) connection.close();
+  }, KEY_CHECK_MS);
+  keyTimer.unref();
+
   const proofs = new LinkProofVerifier(() => (key = readInspectorKey(paths) ?? key));
   const uiUrl = () => `http://127.0.0.1:${port}/#token=${auth.mintToken()}`;
 
@@ -97,6 +123,7 @@ export async function startHub(options: HubOptions = {}): Promise<Hub> {
     auth,
     api,
     mintLinkForCli: (req) => (proofs.verify(req.headers[LINK_PROOF_HEADER]) ? uiUrl() : null),
+    pruneForCli: (req) => (proofs.verify(req.headers[LINK_PROOF_HEADER]) ? prune() : null),
     mcpAllowed: (req) => req.headers.authorization !== undefined && mcpBearerValid(req, (key = readInspectorKey(paths) ?? key)),
     webDir: options.webDir ?? null,
     onApp: (socket: Socket) => {
@@ -136,6 +163,8 @@ export async function startHub(options: HubOptions = {}): Promise<Hub> {
     connections: () => [...connections],
     uiUrl,
     close: async () => {
+      clearInterval(pruneTimer);
+      clearInterval(keyTimer);
       for (const connection of connections) connection.close();
       live.close();
       await new Promise<void>((resolve) => {

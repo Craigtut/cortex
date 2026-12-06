@@ -9,6 +9,7 @@
  */
 
 import type { DatabaseSync as DatabaseSyncType, StatementSync } from 'node:sqlite';
+import { chmodSync, existsSync } from 'node:fs';
 import type { AnyRecord, HelloMessage } from '@animus-labs/cortex/inspector';
 
 // Loaded as a builtin at runtime: node:sqlite has no bare-name form, and
@@ -29,6 +30,16 @@ export interface SessionRow {
   endedAt: number | null;
   source: SessionSource;
   lastSeq: number;
+}
+
+const BLOB_REF = /"([A-Za-z0-9_-]{22})"/g;
+
+function restrictMode(file: string): void {
+  try {
+    if (process.platform !== 'win32' && existsSync(file)) chmodSync(file, 0o600);
+  } catch {
+    // Best effort: the inspector directory is already owner-only.
+  }
 }
 
 const MIGRATIONS: string[] = [
@@ -93,6 +104,8 @@ export class Store {
     } else {
       this.db = new DatabaseSync(path);
       this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;');
+      // Owner-only, like the key (docs/inspector/security.md): it holds full prompts and tool output.
+      if (path !== ':memory:') for (const file of [path, `${path}-wal`, `${path}-shm`]) restrictMode(file);
       this.migrate();
     }
     this.stmt = {
@@ -200,6 +213,66 @@ export class Store {
     for (const row of this.stmt.records.iterate(sessionId, afterSeq)) {
       yield JSON.parse((row as { envelope: string }).envelope) as AnyRecord;
     }
+  }
+
+  /** What each session occupies (its records) and what all blobs occupy, in bytes of JSON. */
+  footprint(): { sessions: Array<{ id: string; startedAt: number; endedAt: number | null; recordBytes: number }>; blobBytes: number } {
+    const sessions = this.db
+      .prepare(
+        `SELECT s.id AS id, s.started_at AS startedAt, s.ended_at AS endedAt, COALESCE(SUM(LENGTH(r.envelope)), 0) AS recordBytes
+         FROM sessions s LEFT JOIN records r ON r.session_id = s.id GROUP BY s.id`,
+      )
+      .all() as Array<{ id: string; startedAt: number; endedAt: number | null; recordBytes: number }>;
+    const blobs = this.db.prepare('SELECT COALESCE(SUM(size), 0) AS bytes FROM blobs').get() as { bytes: number };
+    return { sessions, blobBytes: blobs.bytes };
+  }
+
+  /** Delete sessions and their records. Blobs stay until `deleteOrphanBlobs`. */
+  deleteSessions(ids: readonly string[]): void {
+    if (ids.length === 0) return;
+    const records = this.db.prepare('DELETE FROM records WHERE session_id = ?');
+    const sessions = this.db.prepare('DELETE FROM sessions WHERE id = ?');
+    this.transaction(() => {
+      for (const id of ids) {
+        records.run(id);
+        sessions.run(id);
+      }
+    });
+  }
+
+  /**
+   * Delete blobs no remaining record refers to. A blob ref is a 22-character
+   * base64url hash; any such token in a record envelope, or in a blob that is
+   * a JSON array (the tool-list hash refers to its tools that way), keeps the
+   * blob. Every array blob is scanned, referenced or not, and a coincidental
+   * match only keeps a blob longer: both err toward keeping.
+   */
+  deleteOrphanBlobs(): { deleted: number; bytes: number } {
+    const referenced = new Set<string>();
+    const scan = (json: string) => {
+      for (const match of json.matchAll(BLOB_REF)) referenced.add(match[1]!);
+    };
+    for (const row of this.db.prepare('SELECT envelope FROM records').iterate()) scan((row as { envelope: string }).envelope);
+    for (const row of this.db.prepare("SELECT json FROM blobs WHERE json LIKE '[%' AND size < 1048576").iterate()) {
+      scan((row as { json: string }).json);
+    }
+    let deleted = 0;
+    let bytes = 0;
+    const remove = this.db.prepare('DELETE FROM blobs WHERE hash = ?');
+    const doomed = (this.db.prepare('SELECT hash, size FROM blobs').all() as Array<{ hash: string; size: number }>).filter((b) => !referenced.has(b.hash));
+    this.transaction(() => {
+      for (const blob of doomed) {
+        remove.run(blob.hash);
+        deleted++;
+        bytes += blob.size;
+      }
+    });
+    return { deleted, bytes };
+  }
+
+  /** Give freed pages back to the filesystem. Slow on a large store; for explicit prunes. */
+  vacuum(): void {
+    this.db.exec('VACUUM');
   }
 
   close(): void {

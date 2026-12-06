@@ -1,6 +1,6 @@
 # Cortex Inspector
 
-> **STATUS: IN DEVELOPMENT.** The probe, the hub, the web UI (Story, Context and Memory views) and the stdio MCP server work. Still open: the Timeline, Cache and Gates views, retention, the HTTP MCP endpoint, and several designed tools and panels. See [build-plan.md](build-plan.md) and [agents.md](agents.md) to connect a coding agent.
+> **STATUS: IN DEVELOPMENT.** The probe, the hub, the web UI (Story, Context and Memory views) and the stdio MCP server work. Still open: the Timeline, Cache and Gates views, the HTTP MCP endpoint, and several designed tools and panels. See [build-plan.md](build-plan.md) and [agents.md](agents.md) to connect a coding agent.
 
 An attachable debugger for any process that embeds Cortex. You start the inspector, it lists every running Cortex app on the machine, you click one, and that app switches on its instrumentation and streams its internals: the exact context of every LLM call, how each request was composed, where the prompt cache broke and why, the full observational memory lifecycle, talker and reasoner traffic, safety and permission decisions, and live state. Coding agents see the same data through MCP, including whatever you have selected in the UI.
 

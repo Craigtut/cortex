@@ -19,7 +19,7 @@ The inspector moves full prompts, responses, tool arguments and results. Those h
 - On first run the hub generates 32 random bytes (`crypto.randomBytes`) and writes them to `~/.cortex/inspector/key`.
 - The directory is created `0700` and the file `0600`. On Windows, file modes are ignored. The file sits in the user's profile, which other non-admin users can't read by default.
 - The hub refuses to start if the key file is readable by group or others (POSIX), and says how to fix it.
-- `cortex-inspector rotate-key` writes a new key. Connected apps are dropped and reauthenticate on their next dial.
+- `cortex-inspector rotate-key` writes a new key. The hub notices within 2 seconds and drops connected apps, which reauthenticate on their next dial. Browser sessions keep their cookies; the MCP bearer follows the new key.
 
 The key is a credential at rest. Nothing watches it, and it's read fresh on each dial attempt, so rotation and first-run creation take effect without restarting apps.
 
@@ -65,7 +65,7 @@ Consumers can also turn the probe off entirely with `inspector: { enabled: false
 - Auth headers are never captured. `onResponse` headers pass through a redaction list (`authorization`, `x-api-key`, `cookie`, `set-cookie`, `proxy-authorization`, and any name containing `token`, `secret` or `key`).
 - API keys travel in request options, not in the payload pi passes to `onPayload`. The probe still strips known credential fields from captured payloads as a second line of defense.
 - `inspector.redact(record)` is a consumer hook to scrub content before it leaves the process or reaches disk.
-- The store (`~/.cortex/inspector/store.db`) and recordings are owner-only. Retention is capped by age and size (defaults: 14 days, 2 GB), configurable, with `cortex-inspector prune`.
+- The store (`~/.cortex/inspector/store.db`) and recordings are owner-only. The store and its WAL files are created `0600`. Retention is capped by age and size (defaults: 14 days, 2 GB), configurable with `--retain-days` and `--retain-gb`, and applied on demand with `cortex-inspector prune`.
 
 ## Visibility
 

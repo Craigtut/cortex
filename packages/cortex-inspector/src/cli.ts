@@ -8,9 +8,10 @@ import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { inspectorPaths, readInspectorConfig, INSPECTOR_DEFAULT_PORT } from '@animus-labs/cortex/inspector';
+import { inspectorPaths, readInspectorConfig, writeInspectorKey, INSPECTOR_DEFAULT_PORT } from '@animus-labs/cortex/inspector';
+import { applyRetention, pruneRecordings, DEFAULT_RETENTION, type PruneResult, type RetentionPolicy } from './store/retention.js';
 import { startHub } from './hub.js';
-import { requestLink } from './running-hub.js';
+import { requestLink, requestPrune } from './running-hub.js';
 import { importRecording } from './recording/import.js';
 import { Store } from './store/store.js';
 import { Sessions } from './model/sessions.js';
@@ -26,6 +27,12 @@ Usage:
   cortex-inspector open [--no-open]
       Open the running hub's UI with a fresh login link.
       Running the start command while a hub is up does the same.
+  cortex-inspector prune [--retain-days <n>] [--retain-gb <n>]
+      Apply retention now: delete sessions and recordings past the age or
+      size limit (default 14 days, 2 GB). The hub also prunes on start and
+      every 6 hours. Sessions still connected are kept.
+  cortex-inspector rotate-key
+      Replace the shared key. Connected apps drop and reauthenticate.
   cortex-inspector mcp [--port <n>]
       Run the stdio MCP server for coding agents. Reads the running hub,
       or the store on disk when no hub runs. Setup: docs/inspector/agents.md.
@@ -36,7 +43,27 @@ Options:
   --attach-all    Attach every app as soon as it connects
   --import <dir>  Import a recording (or a directory of recordings) at start
   --home <dir>    Inspector home (default ~/.cortex/inspector)
+  --retain-days <n>, --retain-gb <n>
+                  Retention limits for start and prune
 `;
+
+/** --retain-days / --retain-gb over the defaults, or null when neither is given. */
+function retentionArgs(argv: string[]): RetentionPolicy | null {
+  const value = (flag: string) => {
+    const i = argv.indexOf(flag);
+    if (i === -1) return undefined;
+    const n = Number(argv[i + 1]);
+    if (!Number.isFinite(n) || n <= 0) throw new Error(`${flag} needs a positive number`);
+    return n;
+  };
+  const days = value('--retain-days');
+  const gb = value('--retain-gb');
+  if (days === undefined && gb === undefined) return null;
+  return {
+    maxAgeMs: days !== undefined ? days * 86_400_000 : DEFAULT_RETENTION.maxAgeMs,
+    maxBytes: gb !== undefined ? gb * 1024 ** 3 : DEFAULT_RETENTION.maxBytes,
+  };
+}
 
 function packageVersion(): string {
   const here = dirname(fileURLToPath(import.meta.url));
@@ -79,6 +106,40 @@ async function main(argv: string[]): Promise<void> {
   const command = argv[0] && !argv[0].startsWith('-') ? argv[0] : 'start';
   const homeArg = argv.indexOf('--home');
   const home = homeArg !== -1 ? resolve(argv[homeArg + 1]!) : undefined;
+
+  const retention = retentionArgs(argv);
+
+  if (command === 'rotate-key') {
+    const paths = inspectorPaths(home);
+    writeInspectorKey(paths);
+    process.stdout.write(`cortex-inspector · wrote a new key to ${paths.key}\n`);
+    process.stdout.write('a running hub drops connected apps within seconds; they reconnect with the new key. Open the UI again with `cortex-inspector open`.\n');
+    return;
+  }
+
+  if (command === 'prune') {
+    const paths = inspectorPaths(home);
+    const port = readInspectorConfig(paths).port ?? INSPECTOR_DEFAULT_PORT;
+    const viaHub = await requestPrune(paths, port);
+    if (viaHub.kind === 'refused') {
+      process.stderr.write(`cortex-inspector · the hub on port ${port} refused the prune request (${viaHub.reason})\n`);
+      process.exitCode = 1;
+      return;
+    }
+    let result: PruneResult;
+    if (viaHub.kind === 'pruned') {
+      result = viaHub.result;
+      if (retention) process.stdout.write('note · the running hub applies its own retention limits; --retain-* apply when no hub runs\n');
+    } else {
+      const store = new Store(paths.store);
+      result = applyRetention(store, retention ? { policy: retention } : {});
+      pruneRecordings(paths.recordings, retention ? { policy: retention } : {});
+      if (result.deletedSessions.length) store.vacuum();
+      store.close();
+    }
+    process.stdout.write(`pruned ${result.deletedSessions.length} sessions · ${result.deletedBlobs} blobs · ${(result.freedBytes / 1024 ** 2).toFixed(1)} MB freed · ${(result.remainingBytes / 1024 ** 2).toFixed(1)} MB kept\n`);
+    return;
+  }
 
   if (command === 'mcp') {
     const portArg = argv.indexOf('--port');
@@ -143,6 +204,7 @@ async function main(argv: string[]): Promise<void> {
     ...(port !== undefined ? { port } : {}),
     webDir: webDir(),
     autoAttach: argv.includes('--attach-all'),
+    ...(retention ? { retention } : {}),
   });
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] !== '--import') continue;

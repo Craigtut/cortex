@@ -230,7 +230,7 @@ The `/app` upgrade is handled directly on `node:http`. The UI's `/live` feed is 
 | `decisions` | normalized safety and permission decisions |
 | `search` | FTS5 virtual table over message text, responses and tool results (verified that `node:sqlite` ships FTS5) |
 
-Retention deletes whole sessions by age and total size, then deletes orphaned blobs.
+Retention deletes whole sessions by age and total size (oldest first, never a session still connected), then deletes orphaned blobs: any 22-character blob hash in a remaining record, or in an array blob such as a tool list, keeps its blob. The hub applies it on start and every 6 hours; `cortex-inspector prune` applies it now (through the running hub when there is one, so its sessions stay in step) and vacuums the file when it runs without a hub. Recordings are pruned by the same limits, and only directories holding a `meta.json` are ever removed. `src/store/retention.ts`.
 
 ### Cache analysis
 
