@@ -228,12 +228,18 @@ export class ObservationalMemoryEngine {
   }
 
   /** Register a handler for messages dropped before memory recorded them. */
-  /** The thresholds that decide activation and reflection, as fractions. */
-  getThresholds(): { activation: number; reflection: number; reflectionBufferActivation: number } {
+  /**
+   * The thresholds that decide activation and reflection, as fractions, and
+   * the buffer interval in tokens as the latest turn end computed it
+   * (absent before one did).
+   */
+  getThresholds(): { activation: number; reflection: number; reflectionBufferActivation: number; bufferInterval?: number } {
+    const bufferInterval = this.background.currentBufferInterval;
     return {
       activation: this.config.activationThreshold,
       reflection: this.config.reflectionThreshold,
       reflectionBufferActivation: this.config.reflectionBufferActivation,
+      ...(bufferInterval !== undefined ? { bufferInterval } : {}),
     };
   }
 

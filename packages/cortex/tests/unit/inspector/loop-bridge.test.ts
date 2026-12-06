@@ -149,6 +149,8 @@ describe('loop inspector bridge', () => {
     expect(state.scope.loopPath).toBe('main');
     expect(text(hub, state.data.observations)).toContain('BRIDGE-OBSERVATION');
     expect(state.data.thresholds.activation).toBeGreaterThan(0);
+    // The interval the last turn end computed for background observation.
+    expect(state.data.thresholds.bufferInterval).toBeGreaterThan(0);
     expect(state.data.generation).toBeGreaterThanOrEqual(0);
   });
 

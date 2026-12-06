@@ -37,6 +37,7 @@ export interface BackgroundObservationPorts {
 export class BackgroundObservation {
   /** Read the live source after a batch lands, including turns appended during its request. */
   private checkBacklog: (() => void) | undefined;
+  private lastInterval: number | undefined;
 
   constructor(private readonly ports: BackgroundObservationPorts) {}
 
@@ -54,9 +55,25 @@ export class BackgroundObservation {
   onTurnEnd(totalTokens: number, contextWindow: number, history: AgentMessage[], liveHistory?: () => AgentMessage[]): void {
     this.checkBacklog = liveHistory ? () => this.onTurnEnd(totalTokens, contextWindow, liveHistory(), liveHistory) : undefined;
     if (!this.ports.completeFn() || contextWindow <= 0) return;
+    const bufferInterval = this.bufferInterval(totalTokens, contextWindow);
+    this.lastInterval = bufferInterval;
     if (this.ports.buffering.isObserverInFlight()) return;
-    const config = this.ports.config();
     const buffering = this.ports.buffering;
+
+    const watermark = buffering.getWatermark();
+    if (buffering.shouldBuffer(observableHistoryTokens(history.slice(watermark)), bufferInterval)) {
+      this.launchPiece(history, watermark, 'buffer');
+    }
+  }
+
+  /** The buffer interval the latest turn end computed, in tokens; undefined before one did. */
+  get currentBufferInterval(): number | undefined {
+    return this.lastInterval;
+  }
+
+  /** Unobserved tokens that launch the next background observer, at this context size. */
+  private bufferInterval(totalTokens: number, contextWindow: number): number {
+    const config = this.ports.config();
 
     const currentUtilization = totalTokens / contextWindow;
     const tokensUntilActivation = (config.activationThreshold - currentUtilization) * contextWindow;
@@ -64,19 +81,14 @@ export class BackgroundObservation {
     // Past the threshold, keep buffering at the floor interval: activation
     // can only swap in what is observed, and a non-blocking or degraded
     // pass does not observe in-band.
-    const bufferInterval = tokensUntilActivation <= 0
+    return tokensUntilActivation <= 0
       ? Math.min(config.bufferMinTokens, this.ports.inputCap())
-      : buffering.computeBufferInterval(tokensUntilActivation, {
+      : this.ports.buffering.computeBufferInterval(tokensUntilActivation, {
         bufferTargetCycles: config.bufferTargetCycles,
         bufferTokenCap: config.bufferTokenCap,
         bufferMinTokens: config.bufferMinTokens,
         utilityModelContextWindow: this.ports.utilityModelContextWindow(),
       });
-
-    const watermark = buffering.getWatermark();
-    if (buffering.shouldBuffer(observableHistoryTokens(history.slice(watermark)), bufferInterval)) {
-      this.launchPiece(history, watermark, 'buffer');
-    }
   }
 
   /**
