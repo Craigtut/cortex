@@ -4,7 +4,7 @@ import { connect } from 'node:net';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createNonce, readInspectorKey } from '@animus-labs/cortex/inspector';
+import { INSPECTOR_PROTOCOL_VERSION, createNonce, readInspectorKey } from '@animus-labs/cortex/inspector';
 import { inspectorProbe } from '../../cortex/src/inspector/probe.js';
 import { startHub, type Hub } from '../src/hub.js';
 import { requestLink } from '../src/running-hub.js';
@@ -113,6 +113,35 @@ describe('hub', () => {
     socket.write(JSON.stringify({ t: 'auth.confirm', proofA: 'not-a-real-proof' }) + '\n');
     await closed;
     expect(received).toContain('authentication failed');
+    expect(h.sessions.list()).toEqual([]);
+  });
+
+  it('shows the UI an app it refuses for a protocol mismatch, once per version, with which side to update', async () => {
+    const h = await hub();
+    const login = await http(h, '/api/auth', { method: 'POST', body: { token: h.auth.mintToken() } });
+    const cookie = login.setCookie!.split(';')[0]!;
+    const refusedList = async () => JSON.parse((await http(h, '/api/refused', { cookie })).body) as Array<{ version: number; update: string; attempts: number }>;
+    const tryVersion = async (v: number) => {
+      const socket = connect(h.port, '127.0.0.1');
+      cleanup.push(() => void socket.destroy());
+      let received = '';
+      socket.on('data', (c: Buffer) => (received += c.toString()));
+      const closed = new Promise<void>((resolve) => socket.on('close', () => resolve()));
+      socket.write(`GET /app HTTP/1.1\r\nHost: 127.0.0.1:${h.port}\r\nUpgrade: cortex-inspector\r\nConnection: Upgrade\r\n\r\n`);
+      await waitFor(() => received.includes('101'));
+      socket.write(JSON.stringify({ t: 'auth.challenge', v, nonceA: createNonce() }) + '\n');
+      return { closed, received: () => received };
+    };
+    // Positive precondition: a supported version is not refused.
+    const ok = await tryVersion(INSPECTOR_PROTOCOL_VERSION);
+    await waitFor(() => ok.received().includes('auth.response'));
+    expect(await refusedList()).toEqual([]);
+
+    const first = await tryVersion(INSPECTOR_PROTOCOL_VERSION + 1);
+    await first.closed;
+    expect(first.received()).toContain('update cortex-inspector');
+    await (await tryVersion(INSPECTOR_PROTOCOL_VERSION + 1)).closed;
+    expect(await refusedList()).toMatchObject([{ version: INSPECTOR_PROTOCOL_VERSION + 1, update: 'inspector', attempts: 2 }]);
     expect(h.sessions.list()).toEqual([]);
   });
 

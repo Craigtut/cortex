@@ -28,7 +28,8 @@ import { Sessions } from '../model/sessions.js';
 export const AUTH_DEADLINE_MS = 5_000;
 export const PRE_AUTH_MAX_BYTES = 4 * 1024;
 /** Accept the current protocol and the one before it. */
-const SUPPORTED_VERSIONS = new Set([INSPECTOR_PROTOCOL_VERSION, INSPECTOR_PROTOCOL_VERSION - 1]);
+/** The protocol versions this hub accepts: the current one and the one before. */
+export const SUPPORTED_VERSIONS = new Set([INSPECTOR_PROTOCOL_VERSION, INSPECTOR_PROTOCOL_VERSION - 1].filter((v) => v >= 1));
 
 type Phase = 'challenge' | 'confirm' | 'hello' | 'ready' | 'closed';
 
@@ -40,6 +41,8 @@ export interface AppConnectionOptions {
   autoAttach: () => boolean;
   onClose(connection: AppConnection): void;
   onReady(connection: AppConnection): void;
+  /** The app speaks an inspector protocol this hub doesn't support. */
+  onVersionRefused?(version: unknown): void;
 }
 
 export class AppConnection {
@@ -131,6 +134,7 @@ export class AppConnection {
       case 'challenge': {
         if (message.t !== 'auth.challenge') return this.close('expected auth.challenge');
         if (!SUPPORTED_VERSIONS.has(message.v)) {
+          this.options.onVersionRefused?.(message.v);
           return this.close(`protocol ${message.v} is not supported by this hub (supports ${[...SUPPORTED_VERSIONS].join(', ')}); update ${message.v > INSPECTOR_PROTOCOL_VERSION ? 'cortex-inspector' : "the app's Cortex"}`);
         }
         this.nonceA = message.nonceA;

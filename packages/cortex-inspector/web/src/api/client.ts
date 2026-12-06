@@ -18,6 +18,7 @@ import type {
   LogLine,
   MemoryEventItem,
   MemoryView,
+  RefusedConnection,
   SearchHit,
   SessionListItem,
   SessionSummary,
@@ -60,6 +61,11 @@ export const keys = {
 
 export function useSessions() {
   return useQuery({ queryKey: keys.sessions, queryFn: () => request<SessionListItem[]>('/api/sessions') });
+}
+
+/** Apps the hub is turning away for a protocol mismatch. Keyed under sessions so the same live notice refreshes it. */
+export function useRefused() {
+  return useQuery({ queryKey: [...keys.sessions, 'refused'], queryFn: () => request<RefusedConnection[]>('/api/refused') });
 }
 
 export function useSession(id: string) {

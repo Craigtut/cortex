@@ -18,7 +18,8 @@ import {
   type InspectorPaths,
 } from '@animus-labs/cortex/inspector';
 import type { Selection } from './api/types.js';
-import { AppConnection } from './apps/app-connection.js';
+import { AppConnection, SUPPORTED_VERSIONS } from './apps/app-connection.js';
+import { RefusedConnections } from './apps/refusals.js';
 import { LiveFeed } from './live/live-feed.js';
 import { Sessions } from './model/sessions.js';
 import { createApi } from './server/api.js';
@@ -73,6 +74,7 @@ export async function startHub(options: HubOptions = {}): Promise<Hub> {
   const store = new Store(options.storePath ?? paths.store);
   const sessions = new Sessions(store);
   const live = new LiveFeed();
+  const refused = new RefusedConnections([...SUPPORTED_VERSIONS], Math.max(...SUPPORTED_VERSIONS));
   sessions.onChange((change) => live.notify(change));
   const connections = new Set<AppConnection>();
   let port = 0;
@@ -84,6 +86,7 @@ export async function startHub(options: HubOptions = {}): Promise<Hub> {
     store,
     sessions,
     auth,
+    refused: () => refused.list(),
     attach: async (sessionId, attached) => {
       const connection = connectionFor(sessionId);
       if (!connection) return { ok: false, error: 'session is not connected' };
@@ -140,6 +143,9 @@ export async function startHub(options: HubOptions = {}): Promise<Hub> {
         autoAttach: () => options.autoAttach ?? false,
         onReady: () => {},
         onClose: (c) => connections.delete(c),
+        onVersionRefused: (version) => {
+          if (refused.record(version)) live.notify({ sessionId: null });
+        },
       });
       connections.add(connection);
     },

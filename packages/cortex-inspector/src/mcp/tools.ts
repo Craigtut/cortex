@@ -6,6 +6,7 @@
  * session, then the newest session that made calls.
  */
 
+import { refusalFix } from '../apps/refusals.js';
 import type { McpServer } from '@modelcontextprotocol/server';
 import * as z from 'zod';
 import type { CallDetail, SessionListItem } from '../api/types.js';
@@ -95,11 +96,16 @@ export function registerInspectorTools(server: McpServer, source: () => Promise<
 
   tool(
     'list_sessions',
-    'Sessions the inspector knows: live (attached or connected) and recorded, newest first, with app name, state, call count and cost.',
+    "Sessions the inspector knows: live (attached or connected) and recorded, newest first, with app name, state, call count and cost. Also lists apps the hub is turning away because their inspector protocol version doesn't match, and which side to update (an app missing from the list is often one of these).",
     z.object({ limit: z.number().int().min(1).max(200).optional() }),
     async ({ limit }, src) => {
       const sessions = [...(await src.sessions())].sort((a, b) => b.startedAt - a.startedAt).slice(0, limit ?? 20);
-      return { source: src.kind, sessions: sessions.map(sessionRow) };
+      const refused = await src.refused();
+      return {
+        source: src.kind,
+        sessions: sessions.map(sessionRow),
+        ...(refused.length ? { refusedApps: refused.map((r) => ({ ...r, firstAt: new Date(r.firstAt).toISOString(), lastAt: new Date(r.lastAt).toISOString(), fix: refusalFix(r) })) } : {}),
+      };
     },
   );
 
@@ -580,3 +586,4 @@ function sessionRow(s: SessionListItem) {
     costUsd: s.costUsd,
   };
 }
+

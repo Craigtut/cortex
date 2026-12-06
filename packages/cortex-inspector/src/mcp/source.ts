@@ -8,7 +8,7 @@
 
 import { existsSync } from 'node:fs';
 import { readInspectorKey, type InspectorPaths } from '@animus-labs/cortex/inspector';
-import type { Alert, CallDetail, CallListItem, Decision, DuplexLogEntry, Exchange, LogLine, MemoryEventItem, MemoryView, SearchHit, Selection, SessionListItem, SessionSummary, StateSnapshot, ToolCallItem } from '../api/types.js';
+import type { Alert, CallDetail, CallListItem, Decision, DuplexLogEntry, Exchange, LogLine, MemoryEventItem, MemoryView, RefusedConnection, SearchHit, Selection, SessionListItem, SessionSummary, StateSnapshot, ToolCallItem } from '../api/types.js';
 import { searchSession } from '../analysis/search.js';
 import { Sessions } from '../model/sessions.js';
 import { mcpToken } from '../server/mcp-token.js';
@@ -22,6 +22,8 @@ export interface CallFilter {
 export interface InspectorSource {
   readonly kind: 'hub' | 'store';
   sessions(): Promise<SessionListItem[]>;
+  /** Apps refused for an inspector protocol mismatch; only a running hub knows. */
+  refused(): Promise<RefusedConnection[]>;
   summary(sessionId: string): Promise<SessionSummary | null>;
   exchanges(sessionId: string): Promise<Exchange[] | null>;
   calls(sessionId: string, filter: CallFilter): Promise<CallListItem[] | null>;
@@ -84,6 +86,10 @@ export class HubSource implements InspectorSource {
 
   async sessions() {
     return (await this.get<SessionListItem[]>('/api/sessions')) ?? [];
+  }
+  async refused() {
+    // An older hub has no such route; treat that as nothing refused.
+    return (await this.get<RefusedConnection[]>('/api/refused').catch(() => null)) ?? [];
   }
   summary(id: string) {
     return this.get<SessionSummary>(this.s(id));
@@ -155,6 +161,9 @@ export class StoreSource implements InspectorSource {
 
   async sessions() {
     return this.sessionsModel.list();
+  }
+  async refused() {
+    return [];
   }
   async summary(id: string) {
     return this.sessionsModel.summary(id);

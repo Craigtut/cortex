@@ -4,7 +4,7 @@
  */
 
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import type { Decision, Selection } from '../api/types.js';
+import type { Decision, RefusedConnection, Selection } from '../api/types.js';
 import { causalTree } from '../analysis/duplex-log.js';
 import { searchSession } from '../analysis/search.js';
 import type { Sessions } from '../model/sessions.js';
@@ -15,6 +15,8 @@ export interface ApiDeps {
   store: Store;
   sessions: Sessions;
   auth: BrowserAuth;
+  /** Apps refused for a protocol mismatch, still retrying. */
+  refused(): RefusedConnection[];
   attach(sessionId: string, attached: boolean): Promise<{ ok: boolean; error?: string }>;
   /** Ask an attached app for fresh state snapshots (they otherwise date from attach). */
   refreshState(sessionId: string): Promise<{ ok: boolean; error?: string }>;
@@ -50,6 +52,7 @@ export function createApi(deps: ApiDeps): (req: IncomingMessage, res: ServerResp
   };
 
   route('GET', '/api/sessions', () => deps.sessions.list());
+  route('GET', '/api/refused', () => deps.refused());
   route('GET', '/api/sessions/:id', ({ params }) => {
     const summary = deps.sessions.summary(params['id']!);
     if (!summary) throw new HttpError(404, `No session ${params['id']}`);
