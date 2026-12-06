@@ -7,7 +7,8 @@ All notable changes to `@animus-labs/cortex` are documented here.
 - Upgrade pi-ai and pi-agent-core to 1.8.0. Provider discovery follows Pi. OpenAI API and Codex select the newest eligible Luna for automatic utility work.
 - Add credential-scoped OpenRouter catalogs and native classifier operations on ProviderManager. The model picker and utility selection use the refreshed account’s limits and prices.
 - Preserve Anthropic continuation across observer and reflector calls. Cortex forwards client identity overrides and uses Pi attribution by default.
-- Expose provider-reported spend in usage and HTTP attempts in Inspector. MCP accepts JSON Schema directly, and `zodToolParameters()` retains runtime checks for Zod tools. Pi’s schema validator may coerce a scalar to a one-element array before execution.
+- Breaking change for tool authors. Replace `parameters: zodToTypebox(schema)` with `parameters: schema` using a Zod 4 object. Callers on Zod 3 can supply plain JSON Schema. Exported built-in parameter schemas are Zod objects. Structured completions also accept Zod directly and validate native JSON and forced-tool results. Cortex no longer depends on TypeBox.
+- Expose provider-reported spend in usage and HTTP attempts in Inspector. MCP accepts JSON Schema directly, and Cortex tools accept Zod object schemas directly. Pi’s schema validator may coerce a scalar to a one-element array before execution.
 
 ## 0.7.0
 

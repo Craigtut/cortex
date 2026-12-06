@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Type } from 'typebox';
+import { z } from 'zod';
 import { AgentLoop } from '../../../src/agent-loop.js';
 import { PendingAskRegistry, type AskLifecycleEvent } from '../../../src/agent-loop/permissions.js';
 import { ProviderManager } from '../../../src/provider-manager.js';
@@ -57,8 +57,8 @@ describe('safety and permission records', () => {
     const execute = async () => ({ content: [{ type: 'text', text: 'ok' }] });
     const loop = await loopWith(server, {
       tools: [
-        { name: 'guarded', description: 'Guarded', parameters: Type.Object({}), execute },
-        { name: 'helper', description: 'Helper', parameters: Type.Object({}), execute, permissionExempt: true },
+        { name: 'guarded', description: 'Guarded', parameters: z.object({}), execute },
+        { name: 'helper', description: 'Helper', parameters: z.object({}), execute, permissionExempt: true },
       ],
       resolvePermission: async (name: string) => (name === 'guarded' ? { decision: 'deny', reason: 'NOT-TODAY' } : true),
     });

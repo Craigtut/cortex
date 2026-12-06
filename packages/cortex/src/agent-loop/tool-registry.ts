@@ -6,7 +6,7 @@
  * loading is on (ToolSearch loads the deferred ones on demand).
  */
 
-import { withTypeBoxValidation } from '../typebox-tool-validation.js';
+import { parametersForPi } from '../tool-schema.js';
 import type { ContextManager } from '../context-manager.js';
 import { processToolResult, type ResultPersistenceInfo } from '../tool-result-persistence.js';
 import { assertValidCortexTool } from '../tool-contract.js';
@@ -130,7 +130,7 @@ export class ToolRegistry {
   normalize(tools: RegisteredTool[]): RegisteredTool[] {
     return tools.map((tool) => {
       const runtimeOwnedTool = cloneRuntimeAwareTool(tool, this.runtime) ?? tool;
-      return withTypeBoxValidation(assertValidCortexTool(runtimeOwnedTool));
+      return assertValidCortexTool(runtimeOwnedTool);
     });
   }
 
@@ -188,6 +188,7 @@ export class ToolRegistry {
 
       return {
         ...tool,
+        ...parametersForPi(tool),
         label,
         execute: async (
           toolCallId: string,

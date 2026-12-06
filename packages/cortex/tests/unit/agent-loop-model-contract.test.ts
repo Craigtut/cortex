@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { z } from 'zod';
 import { AgentLoop } from '../../src/agent-loop.js';
 import { ProviderManager } from '../../src/provider-manager.js';
 
@@ -42,7 +43,8 @@ class MockManagedPiAgent {
   steer(): void {}
 }
 
-vi.mock('@earendil-works/pi-ai', () => ({
+vi.mock('@earendil-works/pi-ai', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@earendil-works/pi-ai')>(),
   getModel: (...args: unknown[]) => mockGetModel(...args),
   createModel: vi.fn(),
   getModels: vi.fn(),
@@ -237,6 +239,30 @@ describe('AgentLoop model contract', () => {
         cacheRetention: 'long',
       }),
     );
+  });
+
+  it('sends JSON Schema for a forced tool and runs the original Zod parser on its reply', async () => {
+    mockGetModel.mockReturnValue({
+      provider: 'anthropic', id: 'test', name: 'test', api: 'anthropic-messages', contextWindow: 200_000,
+    });
+    const model = await new ProviderManager().resolveModel('anthropic', 'test');
+    const agent = await AgentLoop.create({ model, workingDirectory: '/tmp/cortex-model-contract' });
+    const schema = z.object({ label: z.string().trim().refine(s => s.length > 0).transform(s => s.toUpperCase()) });
+    const context = { systemPrompt: 'System', prompt: 'Label' };
+    const reply = (label: string) => ({
+      content: [{ type: 'toolCall', name: 'structured_output', arguments: { label } }], usage: makeUsage(),
+    });
+    try {
+      mockComplete.mockResolvedValueOnce(reply(' test '));
+      await expect(agent.structuredComplete(context, schema)).resolves.toEqual({ label: 'TEST' });
+      expect(mockComplete.mock.lastCall?.[1].tools[0].parameters).toMatchObject({
+        type: 'object', properties: { label: { type: 'string' } },
+      });
+      mockComplete.mockResolvedValueOnce(reply('  '));
+      await expect(agent.structuredComplete(context, schema)).rejects.toThrow('JSON schema');
+    } finally {
+      await agent.destroy();
+    }
   });
 
   it('forwards a caller abort signal to direct and structured completions', async () => {

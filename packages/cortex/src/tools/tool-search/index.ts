@@ -10,7 +10,7 @@
  * rest of the session and can be called normally.
  */
 
-import { Type, type Static } from 'typebox';
+import { z } from 'zod';
 import type { CortexTool } from '../../tool-contract.js';
 import type { ToolContentDetails } from '../../types.js';
 import type { DeferredToolRegistry, ToolSearchResult } from './registry.js';
@@ -35,17 +35,14 @@ const QUERY_DESCRIPTION = [
 // Schema
 // ---------------------------------------------------------------------------
 
-export const ToolSearchParams = Type.Object({
-  query: Type.String({ description: QUERY_DESCRIPTION }),
-  max_results: Type.Optional(
-    Type.Number({
-      description: `Maximum number of tools to load when using keyword/prefix search. Default ${DEFAULT_MAX_RESULTS}. Ignored for select: queries (which always load every requested tool).`,
-      default: DEFAULT_MAX_RESULTS,
-    }),
-  ),
+export const ToolSearchParams = z.object({
+  query: z.string().describe(QUERY_DESCRIPTION),
+  max_results: z.number().describe(
+    `Maximum number of tools to load when using keyword/prefix search. Default ${DEFAULT_MAX_RESULTS}. Ignored for select: queries (which always load every requested tool).`,
+  ).meta({ default: DEFAULT_MAX_RESULTS }).optional(),
 });
 
-export type ToolSearchParamsType = Static<typeof ToolSearchParams>;
+export type ToolSearchParamsType = z.infer<typeof ToolSearchParams>;
 
 // ---------------------------------------------------------------------------
 // Details

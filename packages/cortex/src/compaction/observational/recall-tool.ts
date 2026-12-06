@@ -9,7 +9,7 @@
  * Reference: docs/cortex/observational-memory-architecture.md (Recall Tool)
  */
 
-import { Type } from 'typebox';
+import { z } from 'zod';
 import type { CortexTool } from '../../tool-contract.js';
 import type { RecallConfig, RecallResult } from './types.js';
 
@@ -17,26 +17,12 @@ import type { RecallConfig, RecallResult } from './types.js';
 // Schema
 // ---------------------------------------------------------------------------
 
-const RecallParams = Type.Object({
-  query: Type.String({
-    description: 'What to search for in past conversation history',
-  }),
-  timeRange: Type.Optional(
-    Type.Object(
-      {
-        start: Type.Optional(
-          Type.String({ description: 'ISO date string for range start' }),
-        ),
-        end: Type.Optional(
-          Type.String({ description: 'ISO date string for range end' }),
-        ),
-      },
-      {
-        description:
-          'Optional time range to narrow results. Use timestamps from your observations.',
-      },
-    ),
-  ),
+const RecallParams = z.object({
+  query: z.string().describe('What to search for in past conversation history'),
+  timeRange: z.object({
+    start: z.string().describe('ISO date string for range start').optional(),
+    end: z.string().describe('ISO date string for range end').optional(),
+  }).describe('Optional time range to narrow results. Use timestamps from your observations.').optional(),
 });
 
 // ---------------------------------------------------------------------------

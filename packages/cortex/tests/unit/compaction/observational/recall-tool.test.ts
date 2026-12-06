@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { describe, it, expect, vi } from 'vitest';
 import { createRecallTool } from '../../../../src/compaction/observational/recall-tool.js';
 import type { RecallConfig, RecallResult } from '../../../../src/compaction/observational/types.js';
@@ -39,10 +40,11 @@ describe('createRecallTool', () => {
     };
 
     const tool = createRecallTool(config);
-    const params = tool.parameters as { properties: Record<string, unknown> };
-
-    expect(params.properties).toHaveProperty('query');
-    expect(params.properties).toHaveProperty('timeRange');
+    expect(tool.parameters).toBeInstanceOf(z.ZodObject);
+    const params = tool.parameters as z.ZodObject;
+    expect(params.safeParse({}).success).toBe(false);
+    expect(params.safeParse({ query: 'a' }).success).toBe(true);
+    expect(params.safeParse({ query: 'a', timeRange: { start: 15 } }).success).toBe(false);
   });
 });
 

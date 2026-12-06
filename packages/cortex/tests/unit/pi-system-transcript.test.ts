@@ -9,7 +9,7 @@
  * leaving the head (the cached prefix) byte-identical.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Type } from 'typebox';
+import { z } from 'zod';
 import { createAssistantMessageEventStream, type AssistantMessage } from '@earendil-works/pi-ai';
 import {
   getCurrentSystemPrompt,
@@ -28,7 +28,7 @@ function probe(name: string) {
   return {
     name,
     description: `Probe ${name}.`,
-    parameters: Type.Object({}),
+    parameters: z.object({}),
     execute: async () => ({ content: [{ type: 'text' as const, text: 'ok' }] }),
   };
 }

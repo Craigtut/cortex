@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Type } from 'typebox';
+import { z } from 'zod';
 import { AgentLoop } from '../../src/agent-loop.js';
 import { ProviderManager } from '../../src/provider-manager.js';
 import { TOOL_NAMES } from '../../src/tools/index.js';
@@ -23,7 +23,7 @@ async function createLoop(server = ollamaServer(), tools: unknown[] = []) {
 describe('Ollama through the installed agent loop', () => {
   it('executes a tool and preserves thinking through the next request and restored history', async () => {
     const execute = vi.fn(async () => ({ content: [{ type: 'text', text: 'tool result' }] }));
-    const { loop, server } = await createLoop(ollamaServer(), [{ name: 'probe', description: 'Probe', parameters: Type.Object({}), execute }]);
+    const { loop, server } = await createLoop(ollamaServer(), [{ name: 'probe', description: 'Probe', parameters: z.object({}), execute }]);
     server.replies.push([{ message: { thinking: 'Use the probe', tool_calls: [{ id: 'call', function: { name: 'probe', arguments: {} } }] }, done: true }]);
     await loop.prompt('Use the probe');
     expect(execute).toHaveBeenCalledTimes(1);
@@ -40,9 +40,11 @@ describe('Ollama through the installed agent loop', () => {
     const context = { systemPrompt: 'Return a result.', prompt: 'Test' };
     await expect(loop.directComplete(context)).resolves.toBe('Done');
     server.replies.push([{ message: { content: '{"answer":42}' }, done: true }]);
-    const schema = Type.Object({ answer: Type.Number() });
+    const schema = z.object({
+      answer: z.number(),
+    });
     await expect(loop.structuredComplete(context, schema)).resolves.toEqual({ answer: 42 });
-    expect(server.requests.at(-1)!.body).toMatchObject({ format: schema });
+    expect(server.requests.at(-1)!.body).toMatchObject({ format: z.toJSONSchema(schema, { target: 'draft-7', io: 'input' }) });
     expect(server.requests.at(-1)!.body).not.toHaveProperty('tools');
     await expect(loop.utilityComplete(context)).resolves.toBe('Done');
     expect(server.requests.filter(r => r.path === '/api/chat').map(r => r.body['options'].num_ctx)).toEqual([32768, 32768, 32768]);

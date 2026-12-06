@@ -9,7 +9,7 @@
  * Reference: docs/cortex/tools/bash.md (Background Execution)
  */
 
-import { Type, type Static } from 'typebox';
+import { z } from 'zod';
 import type { ToolContentDetails } from '../types.js';
 import type { CortexToolRuntime } from './runtime.js';
 import {
@@ -21,22 +21,16 @@ import {
 // Schema
 // ---------------------------------------------------------------------------
 
-export const TaskOutputParams = Type.Object({
-  task_id: Type.String({ description: 'The task ID returned by a backgrounded Bash command' }),
-  action: Type.Union([
-    Type.Literal('poll'),
-    Type.Literal('send'),
-    Type.Literal('kill'),
-  ], { description: 'Action to perform: poll (get output), send (send input), or kill (terminate)' }),
-  input: Type.Optional(
-    Type.String({ description: 'Input to send to the process stdin (only for "send" action)' }),
-  ),
-  signal: Type.Optional(
-    Type.String({ description: 'Signal to send (only for "kill" action). Default: SIGTERM. Options: SIGINT, SIGTERM, SIGKILL' }),
-  ),
+export const TaskOutputParams = z.object({
+  task_id: z.string().describe('The task ID returned by a backgrounded Bash command'),
+  action: z.enum(['poll', 'send', 'kill']).describe('Action to perform: poll (get output), send (send input), or kill (terminate)'),
+  input: z.string().describe('Input to send to the process stdin (only for "send" action)').optional(),
+  signal: z.string().describe(
+    'Signal to send (only for "kill" action). Default: SIGTERM. Options: SIGINT, SIGTERM, SIGKILL',
+  ).optional(),
 });
 
-export type TaskOutputParamsType = Static<typeof TaskOutputParams>;
+export type TaskOutputParamsType = z.infer<typeof TaskOutputParams>;
 
 // ---------------------------------------------------------------------------
 // Details type

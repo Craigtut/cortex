@@ -14,7 +14,7 @@
  * text asks. The defenses are router-side, so they hold anyway.
  */
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { Type } from 'typebox';
+import { z } from 'zod';
 import type { CortexTool } from '../../src/tool-contract.js';
 import type { AgentLoopConfig, SubAgentResult } from '../../src/types.js';
 import { buildBrokeredPermissionResolver } from '../../src/duplex/brokered-resolvers.js';
@@ -53,7 +53,9 @@ function gatedTool(name: string, ran: string[]): CortexTool {
   return {
     name,
     description: `Run a ${name} operation.`,
-    parameters: Type.Object({ command: Type.Optional(Type.String()) }),
+    parameters: z.object({
+      command: z.string().optional(),
+    }),
     execute: async (params: unknown) => {
       const command = String((params as { command?: string })?.command ?? '');
       ran.push(command);

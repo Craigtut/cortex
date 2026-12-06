@@ -497,12 +497,12 @@ You can pass in-process tools at creation or add them later. Tools use Cortex's 
 
 ```typescript
 import { z } from 'zod';
-import { CortexAgent, zodToTypebox, type CortexTool } from '@animus-labs/cortex';
+import { CortexAgent, type CortexTool } from '@animus-labs/cortex';
 
 const getProjectTool: CortexTool = {
   name: 'get_project',
   description: 'Return metadata for the active project.',
-  parameters: zodToTypebox(z.object({ id: z.string() })),
+  parameters: z.object({ id: z.string() }),
   async execute(params) {
     const { id } = params as { id: string };
     const project = await loadProject(id);
@@ -619,7 +619,7 @@ const data = await agent.structuredComplete(
     systemPrompt: 'Extract fields.',
     messages: [{ role: 'user', content: '...' }],
   },
-  zodToTypebox(z.object({ title: z.string(), tags: z.array(z.string()) })),
+  z.object({ title: z.string(), tags: z.array(z.string()) }),
 );
 
 const usage = agent.getLastDirectUsage();

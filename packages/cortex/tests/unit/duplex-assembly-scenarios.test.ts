@@ -20,7 +20,7 @@
  * streamFn; everything Cortex assembles above that is live.
  */
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { Type } from 'typebox';
+import { z } from 'zod';
 import type { AgentLoop } from '../../src/agent-loop.js';
 import type { CortexTool } from '../../src/tool-contract.js';
 import type { RetryScheduledInfo } from '../../src/types.js';
@@ -63,7 +63,9 @@ function deployTool(calls: string[]): CortexTool {
   return {
     name: 'Deploy',
     description: 'Deploy the current build.',
-    parameters: Type.Object({ command: Type.Optional(Type.String()) }),
+    parameters: z.object({
+      command: z.string().optional(),
+    }),
     execute: async (params: unknown) => {
       const command = String((params as { command?: string })?.command ?? '');
       calls.push(command);

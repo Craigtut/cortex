@@ -9,7 +9,7 @@
 
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { Type, type Static } from 'typebox';
+import { z } from 'zod';
 import type { ToolContentDetails } from '../types.js';
 import {
   readGitignorePatterns,
@@ -23,14 +23,12 @@ import type { PathAllowlist } from './shared/path-allowlist.js';
 // Schema
 // ---------------------------------------------------------------------------
 
-export const GlobParams = Type.Object({
-  pattern: Type.String({ description: 'Glob pattern to match files against (e.g., "**/*.ts", "src/**/*.test.js")' }),
-  path: Type.Optional(
-    Type.String({ description: 'Directory to search in. Default: current working directory.' }),
-  ),
+export const GlobParams = z.object({
+  pattern: z.string().describe('Glob pattern to match files against (e.g., "**/*.ts", "src/**/*.test.js")'),
+  path: z.string().describe('Directory to search in. Default: current working directory.').optional(),
 });
 
-export type GlobParamsType = Static<typeof GlobParams>;
+export type GlobParamsType = z.infer<typeof GlobParams>;
 
 // ---------------------------------------------------------------------------
 // Details type

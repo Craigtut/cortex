@@ -86,7 +86,7 @@ export { THINKING_LEVEL_ORDER } from './types.js';
 export { NOOP_LOGGER } from './noop-logger.js';
 
 // Schema Converter
-export { zodToTypebox, zodToolParameters } from './schema-converter.js';
+export { zodToolParameters } from './tool-schema.js';
 
 // Token Estimator
 export { charsForTokens, estimateTokens } from './token-estimator.js';
@@ -513,4 +513,4 @@ export type {
   ModelImageInputLimits,
   ModelPromptCacheLifetimes,
 } from './model-wrapper.js';
-export { structuredCompletionRequest, parseSchemaCompletion } from './structured-completion.js';
+export { structuredCompletionRequest, parseSchemaCompletion, parseStructuredOutput } from './structured-completion.js';

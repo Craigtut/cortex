@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { Type } from 'typebox';
+import { z } from 'zod';
 import { DeferredToolRegistry } from '../../../src/tools/tool-search/registry.js';
 import {
   createToolSearchTool,
@@ -19,7 +19,7 @@ function makeTool(name: string, opts?: Partial<CortexTool>): CortexTool {
   return {
     name,
     description: opts?.description ?? `Description for ${name}`,
-    parameters: Type.Object({}),
+    parameters: z.object({}),
     execute: async () => ({ content: [{ type: 'text', text: '' }], details: {} }),
     ...opts,
   };
@@ -385,7 +385,7 @@ describe('AgentLoop integration with deferred tools', () => {
     const deferredTool: CortexTool = {
       name: 'SpecialThing',
       description: 'A tool the consumer wants deferred',
-      parameters: Type.Object({}),
+      parameters: z.object({}),
       shouldDefer: true,
       execute: async () => ({ content: [{ type: 'text', text: '' }], details: {} }),
     };
@@ -406,7 +406,7 @@ describe('AgentLoop integration with deferred tools', () => {
     const deferredTool: CortexTool = {
       name: 'mcp__my_server__mytool',
       description: 'Would normally be deferred if isMcp were true',
-      parameters: Type.Object({}),
+      parameters: z.object({}),
       shouldDefer: true,
       execute: async () => ({ content: [{ type: 'text', text: '' }], details: {} }),
     };
@@ -428,7 +428,7 @@ describe('AgentLoop integration with deferred tools', () => {
     const tool: CortexTool = {
       name: 'ImportantTool',
       description: 'Must never defer',
-      parameters: Type.Object({}),
+      parameters: z.object({}),
       shouldDefer: true,    // Would be deferred
       alwaysLoad: true,     // But never defer takes precedence
       execute: async () => ({ content: [{ type: 'text', text: '' }], details: {} }),
@@ -450,14 +450,14 @@ describe('AgentLoop integration with deferred tools', () => {
       {
         name: 'DeferredA',
         description: '',
-        parameters: Type.Object({}),
+        parameters: z.object({}),
         shouldDefer: true,
         execute: async () => ({ content: [{ type: 'text', text: '' }], details: {} }),
       },
       {
         name: 'DeferredB',
         description: '',
-        parameters: Type.Object({}),
+        parameters: z.object({}),
         shouldDefer: true,
         execute: async () => ({ content: [{ type: 'text', text: '' }], details: {} }),
       },
@@ -477,7 +477,7 @@ describe('AgentLoop integration with deferred tools', () => {
       {
         name: 'DeferredThing',
         description: 'This one is deferred',
-        parameters: Type.Object({}),
+        parameters: z.object({}),
         shouldDefer: true,
         execute: async () => ({ content: [{ type: 'text', text: 'done' }], details: {} }),
       },

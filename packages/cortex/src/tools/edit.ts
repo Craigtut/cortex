@@ -11,7 +11,7 @@
 import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { Type, type Static } from 'typebox';
+import { z } from 'zod';
 import type { EditHistory } from './shared/edit-history.js';
 import type { FileMutationLock } from './shared/file-mutation-lock.js';
 import type { ReadRegistry } from './shared/read-registry.js';
@@ -32,19 +32,14 @@ import {
 // Schema
 // ---------------------------------------------------------------------------
 
-export const EditParams = Type.Object({
-  file_path: Type.String({ description: 'Absolute path to the file to edit' }),
-  old_string: Type.String({ description: 'The exact text to find and replace' }),
-  new_string: Type.String({ description: 'The replacement text (must differ from old_string)' }),
-  replace_all: Type.Optional(
-    Type.Boolean({
-      description: 'Replace all occurrences. Default: false (replace first unique match).',
-      default: false,
-    }),
-  ),
+export const EditParams = z.object({
+  file_path: z.string().describe('Absolute path to the file to edit'),
+  old_string: z.string().describe('The exact text to find and replace'),
+  new_string: z.string().describe('The replacement text (must differ from old_string)'),
+  replace_all: z.boolean().describe('Replace all occurrences. Default: false (replace first unique match).').meta({ default: false }).optional(),
 });
 
-export type EditParamsType = Static<typeof EditParams>;
+export type EditParamsType = z.infer<typeof EditParams>;
 
 // ---------------------------------------------------------------------------
 // Details type

@@ -13,7 +13,7 @@
 
 import { promises as dns } from 'node:dns';
 import { isIPv4, isIPv6 } from 'node:net';
-import { Type, type Static } from 'typebox';
+import { z } from 'zod';
 import type { ToolContentDetails } from '../../types.js';
 import type { ResolveNetworkAccess } from '../../sandbox/types.js';
 import { WebFetchCache } from './cache.js';
@@ -25,12 +25,12 @@ import { attachRuntimeAwareTool } from '../runtime.js';
 // Schema
 // ---------------------------------------------------------------------------
 
-export const WebFetchParams = Type.Object({
-  url: Type.String({ description: 'The URL to fetch. HTTP auto-upgraded to HTTPS.' }),
-  prompt: Type.String({ description: 'A question or instruction about what to extract from the page.' }),
+export const WebFetchParams = z.object({
+  url: z.string().describe('The URL to fetch. HTTP auto-upgraded to HTTPS.'),
+  prompt: z.string().describe('A question or instruction about what to extract from the page.'),
 });
 
-export type WebFetchParamsType = Static<typeof WebFetchParams>;
+export type WebFetchParamsType = z.infer<typeof WebFetchParams>;
 
 // ---------------------------------------------------------------------------
 // Details type

@@ -11,7 +11,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as crypto from 'node:crypto';
-import { Type, type Static } from 'typebox';
+import { z } from 'zod';
 import type { EditHistory } from './shared/edit-history.js';
 import type { FileMutationLock } from './shared/file-mutation-lock.js';
 import type { ReadRegistry } from './shared/read-registry.js';
@@ -25,12 +25,12 @@ import { atomicWrite, CriticalPathWriteError } from './shared/atomic-write.js';
 // Schema
 // ---------------------------------------------------------------------------
 
-export const WriteParams = Type.Object({
-  file_path: Type.String({ description: 'Absolute path to the file to write (must be absolute, not relative)' }),
-  content: Type.String({ description: 'The full content to write to the file' }),
+export const WriteParams = z.object({
+  file_path: z.string().describe('Absolute path to the file to write (must be absolute, not relative)'),
+  content: z.string().describe('The full content to write to the file'),
 });
 
-export type WriteParamsType = Static<typeof WriteParams>;
+export type WriteParamsType = z.infer<typeof WriteParams>;
 
 // ---------------------------------------------------------------------------
 // Details type

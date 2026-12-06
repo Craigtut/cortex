@@ -17,7 +17,7 @@
 import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { Type, type Static } from 'typebox';
+import { z } from 'zod';
 import type { EditHistory, EditHistoryEntry } from './shared/edit-history.js';
 import type { FileMutationLock } from './shared/file-mutation-lock.js';
 import type { ReadRegistry } from './shared/read-registry.js';
@@ -30,13 +30,11 @@ import { atomicWrite } from './shared/atomic-write.js';
 // Schema
 // ---------------------------------------------------------------------------
 
-export const UndoEditParams = Type.Object({
-  file_path: Type.String({
-    description: 'Absolute path to the file whose most recent Edit or Write should be reverted.',
-  }),
+export const UndoEditParams = z.object({
+  file_path: z.string().describe('Absolute path to the file whose most recent Edit or Write should be reverted.'),
 });
 
-export type UndoEditParamsType = Static<typeof UndoEditParams>;
+export type UndoEditParamsType = z.infer<typeof UndoEditParams>;
 
 // ---------------------------------------------------------------------------
 // Details

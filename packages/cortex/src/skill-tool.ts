@@ -12,7 +12,7 @@
  *   - docs/cortex/plans/phase-4-sub-agents-and-skills.md
  */
 
-import { Type, type Static } from 'typebox';
+import { z } from 'zod';
 import type { SkillRegistry } from './skill-registry.js';
 import type { LoadedSkill } from './types.js';
 
@@ -20,16 +20,12 @@ import type { LoadedSkill } from './types.js';
 // Schema
 // ---------------------------------------------------------------------------
 
-export const LoadSkillParams = Type.Object({
-  name: Type.String({
-    description: 'The skill name to load.',
-  }),
-  arguments: Type.Optional(Type.String({
-    description: 'Optional arguments to pass to the skill.',
-  })),
+export const LoadSkillParams = z.object({
+  name: z.string().describe('The skill name to load.'),
+  arguments: z.string().describe('Optional arguments to pass to the skill.').optional(),
 });
 
-export type LoadSkillParamsType = Static<typeof LoadSkillParams>;
+export type LoadSkillParamsType = z.infer<typeof LoadSkillParams>;
 
 // ---------------------------------------------------------------------------
 // Tool name constant

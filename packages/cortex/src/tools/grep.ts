@@ -15,7 +15,7 @@ import * as child_process from 'node:child_process';
 import * as fs from 'node:fs';
 import { createRequire } from 'node:module';
 import * as path from 'node:path';
-import { Type, type Static } from 'typebox';
+import { z } from 'zod';
 import type { ToolContentDetails } from '../types.js';
 import type { SandboxProvider } from '../sandbox/types.js';
 import {
@@ -31,42 +31,20 @@ import type { PathAllowlist } from './shared/path-allowlist.js';
 // Schema
 // ---------------------------------------------------------------------------
 
-export const GrepParams = Type.Object({
-  pattern: Type.String({ description: 'Regex pattern to search for' }),
-  path: Type.Optional(
-    Type.String({ description: 'File or directory to search in. Default: current working directory.' }),
-  ),
-  glob: Type.Optional(
-    Type.String({ description: 'Glob pattern to filter files (e.g., "*.ts", "**/*.{js,jsx}")' }),
-  ),
-  type: Type.Optional(
-    Type.String({ description: 'File type filter (e.g., "js", "py", "rust")' }),
-  ),
-  output_mode: Type.Optional(
-    Type.Union([
-      Type.Literal('files_with_matches'),
-      Type.Literal('content'),
-      Type.Literal('count'),
-    ], { description: 'Output mode. Default: files_with_matches.' }),
-  ),
-  context: Type.Optional(
-    Type.Number({ description: 'Lines of context before and after each match. Only in content mode.' }),
-  ),
-  '-i': Type.Optional(
-    Type.Boolean({ description: 'Case insensitive search. Default: false.' }),
-  ),
-  head_limit: Type.Optional(
-    Type.Number({ description: 'Limit number of results. Default: 250. Pass 0 for maximum (1000).' }),
-  ),
-  offset: Type.Optional(
-    Type.Number({ description: 'Skip first N results. Default: 0.' }),
-  ),
-  multiline: Type.Optional(
-    Type.Boolean({ description: 'Enable multiline mode where . matches newlines. Default: false.' }),
-  ),
+export const GrepParams = z.object({
+  pattern: z.string().describe('Regex pattern to search for'),
+  path: z.string().describe('File or directory to search in. Default: current working directory.').optional(),
+  glob: z.string().describe('Glob pattern to filter files (e.g., "*.ts", "**/*.{js,jsx}")').optional(),
+  type: z.string().describe('File type filter (e.g., "js", "py", "rust")').optional(),
+  output_mode: z.enum(['files_with_matches', 'content', 'count']).describe('Output mode. Default: files_with_matches.').optional(),
+  context: z.number().describe('Lines of context before and after each match. Only in content mode.').optional(),
+  '-i': z.boolean().describe('Case insensitive search. Default: false.').optional(),
+  head_limit: z.number().describe('Limit number of results. Default: 250. Pass 0 for maximum (1000).').optional(),
+  offset: z.number().describe('Skip first N results. Default: 0.').optional(),
+  multiline: z.boolean().describe('Enable multiline mode where . matches newlines. Default: false.').optional(),
 });
 
-export type GrepParamsType = Static<typeof GrepParams>;
+export type GrepParamsType = z.infer<typeof GrepParams>;
 
 // ---------------------------------------------------------------------------
 // Details type

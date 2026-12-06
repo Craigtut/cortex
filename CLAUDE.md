@@ -23,7 +23,7 @@ Production-grade agent infrastructure built on `pi-agent-core`. Cortex wraps `@e
 - Node.js 24+, TypeScript strict, ESM
 - `@earendil-works/pi-agent-core` + `@earendil-works/pi-ai` for the agentic loop and model access
 - `@modelcontextprotocol/sdk` for MCP protocol support
-- `typebox` for JSON schema
+- Zod for tool declarations, input validation and structured completions
 - `@vscode/ripgrep` for fast file searching
 - Vitest for testing
 

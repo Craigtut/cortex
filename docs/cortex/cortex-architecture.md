@@ -42,7 +42,7 @@ packages/cortex/
     error-classifier.ts         # Regex-based error classification
     budget-guard.ts             # Turn count, cost, and wall-clock limits
     event-bridge.ts             # Pi events -> normalized events for logging
-    schema-converter.ts         # Zod -> JSON Schema -> TypeBox conversion
+    tool-schema.ts              # Zod tool declarations at the Pi boundary
     token-estimator.ts          # Heuristic token estimation for compaction triggers
     working-tags.ts             # Working tag parsing and response delivery
     types.ts                    # Package-specific types
@@ -231,7 +231,7 @@ const agent = await AgentLoop.create({
 });
 ```
 
-Permissions are enforced through the `beforeToolCall` hook used for both built-in and MCP tools. Built-in tool schemas use TypeBox directly since they are defined within Cortex. SubAgent is a special case: spawning is treated as internal orchestration, while tools used by the child agent still go through the parent's permission resolver.
+Permissions are enforced through the `beforeToolCall` hook used for both built-in and MCP tools. Built-in tools declare their parameters with Zod. SubAgent is a special case: spawning is treated as internal orchestration, while tools used by the child agent still go through the parent's permission resolver.
 
 #### Dynamic Consumer Tool Management
 
@@ -253,19 +253,11 @@ This complements the existing MCP dynamic lifecycle (connect/disconnect servers)
 
 Every tool's output flows through a result-size interceptor at the registration boundary in `refreshTools()`. Oversized results (>25K tokens) are bookended (head + tail preview) and, when a `persistResult` callback is configured on `AgentLoopConfig`, persisted to disk with a file reference the agent can Read for the full content. This applies uniformly to built-in tools, MCP tools, and consumer-provided tools, with a small skip set (Read, Edit, Write, Glob) for tools that produce inherently bounded output. See [tool-result-persistence.md](tool-result-persistence.md) for the full design.
 
-### Schema Conversion (Zod -> TypeBox)
+### Tool schemas
 
-Pi-agent-core uses TypeBox for tool parameter schemas. Cortex provides a conversion utility:
+Built-in tools and consumer tools accept a Zod object directly in `parameters`. Cortex uses Zod’s native JSON Schema export when it registers the tool with Pi. Pi’s coercion rules handle loosely typed model arguments. Cortex then runs the original Zod schema, so refinements and normalization apply before the permission check. Execution receives the approved values. A tool transform must return values that still satisfy the JSON Schema sent to Pi.
 
-```typescript
-// Zod -> JSON Schema (via zod-to-json-schema) -> TypeBox Type.Unsafe()
-function zodToTypebox(zodSchema: z.ZodType): TSchema {
-  const jsonSchema = zodToJsonSchema(zodSchema);
-  return Type.Unsafe(jsonSchema);
-}
-```
-
-One-way conversion at the tool registration boundary. Consumer code continues using Zod. Built-in tools (Bash, Read, Write) use TypeBox directly since they are defined within Cortex, not converted from Zod.
+MCP tools already carry JSON Schema. Cortex passes it through to Pi, including local references and definitions.
 
 ### Tool Permission Gate
 

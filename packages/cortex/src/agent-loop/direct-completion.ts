@@ -17,7 +17,7 @@ import { streamModel } from '../model-runtime.js';
 import type { ModelRequestOptions } from '../model-runtime.js';
 import type { CortexModel } from '../model-wrapper.js';
 import { assistantText, assistantUsage, toolCallArguments } from '../pi-message.js';
-import { parseSchemaCompletion, structuredCompletionRequest } from '../structured-completion.js';
+import { parseSchemaCompletion, parseStructuredOutput, structuredCompletionRequest } from '../structured-completion.js';
 import type { CortexLogger, CortexUsage } from '../types.js';
 import type { CacheRetention, PiModel } from './pi-agent.js';
 import type { LoopUsage } from './loop-usage.js';
@@ -79,9 +79,9 @@ interface CompletionSpec<T> {
   target: 'primary' | 'utility';
   defaultUsageCategory: string;
   /** Extra request context and options, built once credentials resolved. */
-  request?: () => { context: Record<string, unknown>; options: Record<string, unknown> };
+  request?: (model: CortexModel) => { context: Record<string, unknown>; options: Record<string, unknown> };
   logFields?: Record<string, unknown>;
-  read(result: unknown): T;
+  read(result: unknown, model: CortexModel): T;
 }
 
 export class DirectCompletions {
@@ -110,17 +110,18 @@ export class DirectCompletions {
       description: toolDescription,
       parameters: schema,
     };
-    const primary = (): CortexModel => this.ports.models().primary;
     return this.run({
       entry: 'structuredComplete',
       target: 'primary',
       defaultUsageCategory: 'structured',
       // The provider capability selects native schema output or a forced tool.
-      request: () => structuredCompletionRequest(primary(), schema, tool),
+      request: model => structuredCompletionRequest(model, schema, tool),
       logFields: { toolName },
-      read: (result) => primary().capabilities?.structuredOutput === 'json-schema'
-        ? parseSchemaCompletion(result, schema)
-        : toolCallArguments(result, toolName),
+      read: (result, model) => {
+        if (model.capabilities?.structuredOutput === 'json-schema') return parseSchemaCompletion(result, schema);
+        const args = toolCallArguments(result, toolName);
+        return args === null ? null : parseStructuredOutput(args, schema);
+      },
     }, context, options);
   }
 
@@ -167,7 +168,7 @@ export class DirectCompletions {
 
     this.ports.ledger.lastDirect = null;
     const completeOptions = this.completeOptions(apiKey, options, resolved.indices);
-    const request = spec.request?.();
+    const request = spec.request?.(model);
 
     const startMs = Date.now();
     try {
@@ -206,7 +207,7 @@ export class DirectCompletions {
         usage,
       });
 
-      return spec.read(result);
+      return spec.read(result, model);
     } catch (err) {
       throw this.surfaceError(err, keyError, options?.signal);
     }

@@ -39,10 +39,10 @@ export interface ChildLoop extends SubAgentHandle {
 /** What a spawn asks for (the SubAgent tool's and the consumer API's shape). */
 export interface SubAgentSpawnParams {
   instructions: string;
-  tools?: string[];
-  systemPrompt?: string;
-  maxTurns?: number;
-  maxCost?: number;
+  tools?: string[] | undefined;
+  systemPrompt?: string | undefined;
+  maxTurns?: number | undefined;
+  maxCost?: number | undefined;
   timeoutMs?: number;
   model?: CortexModel;
   thinkingLevel?: ThinkingLevel;

@@ -10,6 +10,7 @@ import type { ToolExecuteContext } from './types.js';
 export interface CortexTool<TParams = unknown, TResult = unknown> {
   name: string;
   description: string;
+  /** A Zod object schema or a JSON Schema declaration. */
   parameters: unknown;
   /** Parse model arguments before Pi validates them and Cortex checks permissions. */
   prepareArguments?: (args: unknown) => TParams;
@@ -79,6 +80,7 @@ export interface CortexTool<TParams = unknown, TResult = unknown> {
 export interface PiAgentTool<TParams = unknown, TResult = unknown> {
   name: string;
   description: string;
+  /** A JSON Schema declaration for Pi. */
   parameters: unknown;
   prepareArguments?: (args: unknown) => TParams;
   executionMode?: 'sequential' | 'parallel';

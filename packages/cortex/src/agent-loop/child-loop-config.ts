@@ -27,10 +27,10 @@ type PermissionResolver = NonNullable<AgentLoopConfig['resolvePermission']>;
 export interface ChildLoopParams {
   taskId: string;
   instructions: string;
-  tools?: string[];
-  systemPrompt?: string;
-  maxTurns?: number;
-  maxCost?: number;
+  tools?: string[] | undefined;
+  systemPrompt?: string | undefined;
+  maxTurns?: number | undefined;
+  maxCost?: number | undefined;
   model?: CortexModel;
   thinkingLevel?: ThinkingLevel;
   compaction?: Partial<CortexCompactionConfig>;
@@ -173,8 +173,8 @@ export function buildChildLoopConfig(
 export function clampChildBudget(
   parentBudget: AgentLoopConfig['budgetGuard'],
   params: {
-    maxTurns?: number;
-    maxCost?: number;
+    maxTurns?: number | undefined;
+    maxCost?: number | undefined;
   },
 ): { maxTurns: number; maxCost: number } {
   const parentMaxTurns = parentBudget?.maxTurns ?? Infinity;

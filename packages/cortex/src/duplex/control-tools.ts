@@ -22,7 +22,7 @@
  * maxTurns caps.
  */
 
-import { Type } from 'typebox';
+import { z } from 'zod';
 import type { CortexTool } from '../tool-contract.js';
 
 // ---------------------------------------------------------------------------
@@ -130,10 +130,8 @@ export function buildControlTools(router: ControlDispatchTarget): CortexTool[] {
       'Hand new work to the background agent. Speak to the user first, then ' +
       'call. Keep instructions to ONE sentence naming the task; the ' +
       'conversation itself is forwarded, so do not restate details.',
-    parameters: Type.Object({
-      instructions: Type.Optional(Type.String({
-        description: 'One sentence naming the task.',
-      })),
+    parameters: z.object({
+      instructions: z.string().describe('One sentence naming the task.').optional(),
     }),
     execute: async (params: unknown) => {
       const p = (params ?? {}) as Record<string, unknown>;
@@ -146,13 +144,9 @@ export function buildControlTools(router: ControlDispatchTarget): CortexTool[] {
     description:
       'Redirect or update background work in progress. Speak to the user ' +
       'first, then call. taskAlias picks a specific task when several run.',
-    parameters: Type.Object({
-      taskAlias: Type.Optional(Type.String({
-        description: 'Alias of the task to redirect (omit for the current work).',
-      })),
-      message: Type.Optional(Type.String({
-        description: 'One sentence describing the redirect.',
-      })),
+    parameters: z.object({
+      taskAlias: z.string().describe('Alias of the task to redirect (omit for the current work).').optional(),
+      message: z.string().describe('One sentence describing the redirect.').optional(),
     }),
     execute: async (params: unknown) => {
       const p = (params ?? {}) as Record<string, unknown>;
@@ -165,10 +159,8 @@ export function buildControlTools(router: ControlDispatchTarget): CortexTool[] {
     description:
       'Stop a background task the user no longer wants. Speak to the user ' +
       'first, then call.',
-    parameters: Type.Object({
-      taskAlias: Type.Optional(Type.String({
-        description: 'Alias of the task to cancel.',
-      })),
+    parameters: z.object({
+      taskAlias: z.string().describe('Alias of the task to cancel.').optional(),
     }),
     execute: async (params: unknown) => {
       const p = (params ?? {}) as Record<string, unknown>;
@@ -182,10 +174,8 @@ export function buildControlTools(router: ControlDispatchTarget): CortexTool[] {
       'Ask a small standalone factual question that needs no conversation ' +
       'context. Questions about the conversation or work in progress belong ' +
       'in steer_task instead.',
-    parameters: Type.Object({
-      question: Type.Optional(Type.String({
-        description: 'The standalone question.',
-      })),
+    parameters: z.object({
+      question: z.string().describe('The standalone question.').optional(),
     }),
     execute: async (params: unknown) => {
       const p = (params ?? {}) as Record<string, unknown>;
@@ -213,13 +203,9 @@ export function buildControlTools(router: ControlDispatchTarget): CortexTool[] {
     description:
       "Relay the user's decision on the permission request you read out, " +
       'after reading it to them. It applies to that request.',
-    parameters: Type.Object({
-      decision: Type.Optional(Type.String({
-        description: "'allow' or 'deny'.",
-      })),
-      reason: Type.Optional(Type.String({
-        description: 'Optional reason, in the user\'s words.',
-      })),
+    parameters: z.object({
+      decision: z.string().describe("'allow' or 'deny'.").optional(),
+      reason: z.string().describe('Optional reason, in the user\'s words.').optional(),
     }),
     execute: async (params: unknown) => {
       const p = (params ?? {}) as Record<string, unknown>;

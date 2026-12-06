@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Type } from 'typebox';
+import { z } from 'zod';
 import { createAssistantMessageEventStream, type AssistantMessage } from '@earendil-works/pi-ai';
 import { AgentLoop } from '../../src/agent-loop.js';
 import { ProviderManager } from '../../src/provider-manager.js';
@@ -65,7 +65,7 @@ describe('installed Pi integration', () => {
         tools: [{
           name: 'contract_probe',
           description: 'Return a deterministic test result.',
-          parameters: Type.Object({}),
+          parameters: z.object({}),
           execute,
         }],
       });
@@ -153,7 +153,7 @@ describe('installed Pi integration', () => {
       tools: [{
         name: 'failing_probe',
         description: 'Report a failure without throwing.',
-        parameters: Type.Object({}),
+        parameters: z.object({}),
         // A result flagged as an error, the way pi-agent-core 0.99+ lets a
         // tool fail without throwing. Earlier versions ignored the flag.
         execute: async () => ({ content: [{ type: 'text', text: 'Probe failed' }], isError: true }),

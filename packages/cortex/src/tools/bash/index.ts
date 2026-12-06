@@ -10,7 +10,7 @@
 
 import * as child_process from 'node:child_process';
 import * as fs from 'node:fs';
-import { Type, type Static } from 'typebox';
+import { z } from 'zod';
 import type { CwdTracker } from '../shared/cwd-tracker.js';
 import type { ToolContentDetails, ToolExecuteContext } from '../../types.js';
 import type { SandboxDenial, SandboxProvider } from '../../sandbox/types.js';
@@ -29,23 +29,19 @@ import {
 // Schema
 // ---------------------------------------------------------------------------
 
-export const BashParams = Type.Object({
-  command: Type.String({ description: 'The shell command to execute' }),
-  timeout: Type.Optional(
-    Type.Number({ description: 'Timeout in milliseconds. Default: 120000 (2 min). Max: 600000 (10 min).' }),
-  ),
-  description: Type.Optional(
-    Type.String({ description: 'Human-readable explanation of the command.' }),
-  ),
-  background: Type.Optional(
-    Type.Boolean({ description: 'Run the command in the background immediately. Default: false. You are woken automatically when a backgrounded command finishes, so do not poll in a loop. To wait for an external condition, background a SINGLE command that blocks until the condition holds (e.g. `gh run watch <id> --exit-status`, or `until gh release view "$TAG" >/dev/null 2>&1; do sleep 20; done`) rather than re-running a quick check.' }),
-  ),
-  escalateOutsideSandbox: Type.Optional(
-    Type.Boolean({ description: 'Request to run this ONE command outside the OS sandbox. Use only after a command failed because the sandbox blocked it (a sandbox-denial note on the failure). Requires explicit human approval; every other command stays sandboxed. Default: false.' }),
-  ),
+export const BashParams = z.object({
+  command: z.string().describe('The shell command to execute'),
+  timeout: z.number().describe('Timeout in milliseconds. Default: 120000 (2 min). Max: 600000 (10 min).').optional(),
+  description: z.string().describe('Human-readable explanation of the command.').optional(),
+  background: z.boolean().describe(
+    'Run the command in the background immediately. Default: false. You are woken automatically when a backgrounded command finishes, so do not poll in a loop. To wait for an external condition, background a SINGLE command that blocks until the condition holds (e.g. `gh run watch <id> --exit-status`, or `until gh release view "$TAG" >/dev/null 2>&1; do sleep 20; done`) rather than re-running a quick check.',
+  ).optional(),
+  escalateOutsideSandbox: z.boolean().describe(
+    'Request to run this ONE command outside the OS sandbox. Use only after a command failed because the sandbox blocked it (a sandbox-denial note on the failure). Requires explicit human approval; every other command stays sandboxed. Default: false.',
+  ).optional(),
 });
 
-export type BashParamsType = Static<typeof BashParams>;
+export type BashParamsType = z.infer<typeof BashParams>;
 
 export { BASH_ESCALATION_PERMISSION_NAME } from '../tool-names.js';
 

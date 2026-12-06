@@ -9,7 +9,7 @@
  */
 
 import { z } from 'zod';
-import { zodToolParameters } from '../schema-converter.js';
+import { zodToolParameters } from '../tool-schema.js';
 import type { CortexTool } from '../tool-contract.js';
 import type { WakeClass } from '../session-log.js';
 import type { SubAgentSnapshot } from '../types.js';

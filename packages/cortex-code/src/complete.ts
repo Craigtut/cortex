@@ -5,6 +5,7 @@ import {
   completeModel,
   structuredCompletionRequest,
   parseSchemaCompletion,
+  parseStructuredOutput,
   type CortexModel,
   type ModelAuth,
 } from '@animus-labs/cortex';
@@ -73,7 +74,7 @@ export async function runComplete(argv: string[], options: { version: string }):
     schema,
   });
 
-  const output = schema ? JSON.stringify(result, null, args.pretty ? 2 : 0) : String(result);
+  const output = schema !== null ? JSON.stringify(result, null, args.pretty ? 2 : 0) : String(result);
   process.stdout.write(`${output}\n`);
 }
 
@@ -223,7 +224,7 @@ async function completeWithModel(input: {
     messages: [{ role: 'user', content: input.prompt, timestamp: Date.now() }],
   };
   const completeOptions: Record<string, unknown> = input.auth ? { auth: input.auth } : {};
-  if (input.schema) {
+  if (input.schema !== null) {
     const request = structuredCompletionRequest(input.model, input.schema, {
       name: toolName, description: 'Produce structured output', parameters: input.schema,
     });
@@ -238,18 +239,17 @@ async function completeWithModel(input: {
   );
   checkForSilentError(result);
 
-  if (input.schema) {
+  if (input.schema !== null) {
     if (input.model.capabilities?.structuredOutput === 'json-schema') return parseSchemaCompletion(result, input.schema);
     const toolArgs = extractToolCallArgs(result, toolName);
-    if (toolArgs) {
-      return toolArgs;
-    }
-    const text = extractText(result);
+    if (toolArgs) return parseStructuredOutput(toolArgs, input.schema);
+    let value: unknown;
     try {
-      return JSON.parse(text);
+      value = JSON.parse(extractText(result));
     } catch {
       throw new Error('Model did not return structured output.');
     }
+    return parseStructuredOutput(value, input.schema);
   }
 
   return extractText(result);

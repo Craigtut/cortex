@@ -11,7 +11,7 @@
  * resolver for an exempt tool).
  */
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { Type } from 'typebox';
+import { z } from 'zod';
 import { buildDeliverTool, buildSteerSubAgentTool } from '../../src/duplex/reasoner-tools.js';
 import { buildControlTools, CONTROL_TOOL_NAMES } from '../../src/duplex/control-tools.js';
 import type { ControlDispatchTarget } from '../../src/duplex/control-tools.js';
@@ -87,7 +87,7 @@ describe('internal tools carry permissionExempt', () => {
 function makeTool(overrides: Partial<CortexTool> & { name: string }): CortexTool {
   return {
     description: 'test tool',
-    parameters: Type.Object({}),
+    parameters: z.object({}),
     execute: async () => 'ok',
     ...overrides,
   };

@@ -11,7 +11,7 @@
 import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { Type, type Static } from 'typebox';
+import { z } from 'zod';
 import type { ReadRegistry } from './shared/read-registry.js';
 import type { ModelImageInputLimits } from '../model-wrapper.js';
 import type { ToolContentDetails } from '../types.js';
@@ -26,20 +26,20 @@ import type { PathAllowlist } from './shared/path-allowlist.js';
 // Schema
 // ---------------------------------------------------------------------------
 
-export const ReadParams = Type.Object({
-  file_path: Type.String({ description: 'Absolute path to the file to read' }),
-  offset: Type.Optional(
-    Type.Number({ description: 'Line number to start reading from (1-based). Only provide if the file is too large to read at once.' }),
-  ),
-  limit: Type.Optional(
-    Type.Number({ description: 'Maximum number of lines to read. Only provide if the file is too large to read at once.' }),
-  ),
-  pages: Type.Optional(
-    Type.String({ description: 'Page range for PDF files (e.g., "1-5", "3", "10-20"). Only applicable to PDF files. Max 20 pages per request.' }),
-  ),
+export const ReadParams = z.object({
+  file_path: z.string().describe('Absolute path to the file to read'),
+  offset: z.number().describe(
+    'Line number to start reading from (1-based). Only provide if the file is too large to read at once.',
+  ).optional(),
+  limit: z.number().describe(
+    'Maximum number of lines to read. Only provide if the file is too large to read at once.',
+  ).optional(),
+  pages: z.string().describe(
+    'Page range for PDF files (e.g., "1-5", "3", "10-20"). Only applicable to PDF files. Max 20 pages per request.',
+  ).optional(),
 });
 
-export type ReadParamsType = Static<typeof ReadParams>;
+export type ReadParamsType = z.infer<typeof ReadParams>;
 
 // ---------------------------------------------------------------------------
 // Constants

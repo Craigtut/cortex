@@ -38,7 +38,7 @@ export interface LoopCompletionApi {
    * across calls or the whole prefix misses.
    *
    * @param context - Raw or structured completion context
-   * @param schema - Tool schema defining the structured output shape (TypeBox or JSON Schema)
+   * @param schema - Tool schema defining the structured output shape (Zod or JSON Schema)
    * @param toolName - Name for the virtual tool (default: 'structured_output')
    * @param toolDescription - Description for the virtual tool
    * @returns The parsed tool call arguments, or null if the model didn't call the tool

@@ -8,6 +8,7 @@
  * stripper: each one is a way a talker could carry a nonce across.
  */
 import { describe, it, expect } from 'vitest';
+import { parametersForPi } from '../../src/tool-schema.js';
 import {
   ASK_FENCE_PLACEHOLDER,
   ASK_ID_PLACEHOLDER,
@@ -260,7 +261,7 @@ describe('the nonce reaches no talker-bound surface', () => {
       dispatchAnswerAsk: () => 'ok',
     });
     const answerAsk = tools.find((tool) => tool.name === 'answer_ask')!;
-    const schema = JSON.stringify(answerAsk.parameters);
+    const schema = JSON.stringify(parametersForPi(answerAsk).parameters);
 
     expect(schema).not.toContain('askId');
     expect(schema).not.toContain('ask id');

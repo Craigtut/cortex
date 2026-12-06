@@ -13,34 +13,22 @@
  *   - docs/cortex/plans/phase-4-sub-agents-and-skills.md
  */
 
-import { Type, type Static } from 'typebox';
+import { z } from 'zod';
 
 // ---------------------------------------------------------------------------
 // Schema
 // ---------------------------------------------------------------------------
 
-export const SubAgentParams = Type.Object({
-  instructions: Type.String({
-    description: 'What the sub-agent should do. This becomes the sub-agent\'s initial prompt.',
-  }),
-  tools: Type.Optional(Type.Array(Type.String(), {
-    description: 'Tool names to make available. Default: inherits parent\'s registered tools.',
-  })),
-  systemPrompt: Type.Optional(Type.String({
-    description: 'Custom system prompt. Default: inherits parent\'s full system prompt.',
-  })),
-  maxTurns: Type.Optional(Type.Number({
-    description: 'Maximum LLM turns. Default: inherits parent\'s budget guard config.',
-  })),
-  maxCost: Type.Optional(Type.Number({
-    description: 'Maximum cost in USD. Default: inherits parent\'s budget guard config.',
-  })),
-  background: Type.Optional(Type.Boolean({
-    description: 'Run asynchronously. Default: false (blocks until complete).',
-  })),
+export const SubAgentParams = z.object({
+  instructions: z.string().describe('What the sub-agent should do. This becomes the sub-agent\'s initial prompt.'),
+  tools: z.array(z.string()).describe('Tool names to make available. Default: inherits parent\'s registered tools.').optional(),
+  systemPrompt: z.string().describe('Custom system prompt. Default: inherits parent\'s full system prompt.').optional(),
+  maxTurns: z.number().describe('Maximum LLM turns. Default: inherits parent\'s budget guard config.').optional(),
+  maxCost: z.number().describe('Maximum cost in USD. Default: inherits parent\'s budget guard config.').optional(),
+  background: z.boolean().describe('Run asynchronously. Default: false (blocks until complete).').optional(),
 });
 
-export type SubAgentParamsType = Static<typeof SubAgentParams>;
+export type SubAgentParamsType = z.infer<typeof SubAgentParams>;
 
 // ---------------------------------------------------------------------------
 // Details type (for UI/logs)

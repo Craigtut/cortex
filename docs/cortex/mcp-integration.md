@@ -210,7 +210,7 @@ Key details:
 
 Cortex passes the MCP server’s input JSON Schema directly to Pi, including local `$defs` and references. Pi validates and coerces arguments before the permission check and tool execution. For example, a scalar string `"42"` can become `[42]` for an integer-array parameter.
 
-For Cortex-authored tools, `...zodToolParameters(schema)` provides the JSON Schema and a synchronous Zod parser. The parser runs before Pi validation, so permission checks and execution receive the same normalized arguments. Use a Zod object schema with a JSON-representable output. Existing TypeBox tools and the public `zodToTypebox()` conversion helper remain supported.
+For Cortex-authored tools, pass a Zod object directly as `parameters`. Cortex exports the schema for Pi and runs the Zod parser before permission checks and execution. MCP servers supply ordinary JSON Schema.
 
 ## Error Handling
 

@@ -13,7 +13,7 @@
  * reason duplex exists.
  */
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { Type } from 'typebox';
+import { z } from 'zod';
 import type { AgentMessage } from '../../src/context-manager.js';
 import type { CompleteFn } from '../../src/compaction/observational/types.js';
 import type { CortexTool } from '../../src/tool-contract.js';
@@ -49,7 +49,9 @@ function deployTool(calls: string[]): CortexTool {
   return {
     name: 'Deploy',
     description: 'Deploy the current build.',
-    parameters: Type.Object({ command: Type.Optional(Type.String()) }),
+    parameters: z.object({
+      command: z.string().optional(),
+    }),
     execute: async (params: unknown) => {
       const command = String((params as { command?: string })?.command ?? '');
       calls.push(command);

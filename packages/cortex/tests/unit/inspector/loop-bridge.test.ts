@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { Type } from 'typebox';
+import { z } from 'zod';
 import { AgentLoop } from '../../../src/agent-loop.js';
 import { ProviderManager } from '../../../src/provider-manager.js';
 import type { AnyRecord, RecordKind } from '../../../src/inspector/protocol/records.js';
@@ -31,7 +31,9 @@ describe('loop inspector bridge', () => {
     const server = ollamaServer();
     const execute = vi.fn(async () => ({ content: [{ type: 'text', text: 'PROBE-RESULT' }] }));
     const loop = await loopWith(server, {
-      tools: [{ name: 'probe', description: 'Probe', parameters: Type.Object({ target: Type.String() }), execute }],
+      tools: [{ name: 'probe', description: 'Probe', parameters: z.object({
+        target: z.string(),
+      }), execute }],
     });
     await loop.prompt('warm up');
     await attachHub(hub);
