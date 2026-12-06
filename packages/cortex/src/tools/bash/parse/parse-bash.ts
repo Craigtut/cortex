@@ -1,0 +1,107 @@
+/**
+ * The bash front end: a command string in, the structured view out.
+ *
+ * Text handed to another shell is parsed in turn and its commands are added to
+ * the same script, so a consumer walks one list. Anything that keeps the view
+ * from being complete is recorded in `uncertain`; a consumer must read a
+ * non-empty `uncertain` as "not understood", never as "nothing found".
+ */
+
+import type { Parser } from 'web-tree-sitter';
+import { readBashSyntax } from './bash-syntax.js';
+import { loadBashGrammar } from './grammar.js';
+import type { ParsedScript, Redirect } from './model.js';
+import { nestedScriptOf } from './nested-scripts.js';
+import { unwrapCommand } from './wrappers.js';
+
+/** Analysed length limit, not counting heredoc bodies (agents write whole files through them). */
+export const DEFAULT_MAX_LENGTH = 10_000;
+/** Longer than this is not parsed at all. */
+const MAX_SOURCE_LENGTH = 1_000_000;
+const DEFAULT_MAX_PARSE_MS = 1_000;
+const MAX_NESTING = 5;
+
+export interface BashParseOptions {
+  maxLength?: number;
+  maxParseMs?: number;
+}
+
+export interface BashParser {
+  parse(source: string, options?: BashParseOptions): ParsedScript;
+}
+
+/** Load the grammar once; parsing is synchronous afterwards. Rejects if the grammar cannot be loaded. */
+export async function loadBashParser(): Promise<BashParser> {
+  const parser = await loadBashGrammar();
+  return {
+    parse(source, options = {}) {
+      const script: ParsedScript = { commands: [], scopes: [], uncertain: [] };
+      parseInto(parser, script, source, { kind: 'script', parent: null, depth: 0 }, {
+        maxLength: options.maxLength ?? DEFAULT_MAX_LENGTH,
+        deadline: Date.now() + (options.maxParseMs ?? DEFAULT_MAX_PARSE_MS),
+      });
+      return script;
+    },
+  };
+}
+
+interface Placement {
+  kind: 'script' | 'nested-script';
+  parent: number | null;
+  depth: number;
+}
+
+interface Limits {
+  maxLength: number;
+  deadline: number;
+}
+
+function parseInto(parser: Parser, script: ParsedScript, source: string, at: Placement, limits: Limits): void {
+  if (source.length > MAX_SOURCE_LENGTH) {
+    script.uncertain.push({ reason: 'too-long', detail: `${source.length} characters` });
+    return;
+  }
+
+  const tree = parser.parse(source, null, { progressCallback: () => Date.now() > limits.deadline });
+  if (!tree) {
+    script.uncertain.push({ reason: 'parse-limit', detail: 'parsing took too long' });
+    return;
+  }
+
+  const firstCommand = script.commands.length;
+  const firstScope = script.scopes.length;
+  try {
+    readBashSyntax(tree.rootNode, source, script, at.kind, at.parent);
+  } finally {
+    tree.delete();
+  }
+  const lastCommand = script.commands.length;
+
+  const heredocLength = [
+    ...script.commands.slice(firstCommand).flatMap(command => command.redirects),
+    ...script.scopes.slice(firstScope).flatMap(scope => scope.redirects),
+  ].reduce((total, redirect: Redirect) => total + (redirect.heredoc?.body.length ?? 0), 0);
+  if (source.length - heredocLength > limits.maxLength) {
+    script.uncertain.push({ reason: 'too-long', detail: `${source.length - heredocLength} characters` });
+  }
+
+  // Nested scripts append to the same list; only this parse's own commands are examined here.
+  for (let index = firstCommand; index < lastCommand; index++) {
+    const command = script.commands[index]!;
+    if (command.name) {
+      const unwrapped = unwrapCommand(command.name, command.args);
+      if (unwrapped.readable) command.wrapped = unwrapped.wrapped;
+      else script.uncertain.push({ reason: 'wrapper-options', detail: unwrapped.detail });
+    }
+
+    const nested = nestedScriptOf(command);
+    if (!nested) continue;
+    if (nested.dynamic) script.uncertain.push({ reason: 'dynamic-script', detail: nested.dynamic });
+    if (nested.text === null) continue;
+    if (at.depth >= MAX_NESTING) {
+      script.uncertain.push({ reason: 'dynamic-script', detail: 'scripts nested too deeply' });
+      continue;
+    }
+    parseInto(parser, script, nested.text, { kind: 'nested-script', parent: command.scope, depth: at.depth + 1 }, limits);
+  }
+}
