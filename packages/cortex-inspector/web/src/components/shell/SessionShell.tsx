@@ -6,9 +6,9 @@
  */
 import { Link, Outlet, useParams, useRouterState } from '@tanstack/react-router';
 import { CaretDown } from '@phosphor-icons/react';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { css, cx } from 'styled-system/css';
-import type { LoopSummary, SessionSummary } from '../../../../src/api/types';
+import type { EntityRef, LoopSummary, SessionSummary } from '../../../../src/api/types';
 import { api, useCalls, useLiveFeed, useMemoryEvents, useSession } from '../../api/client';
 import { pct, tokens, usd } from '../../lib/format';
 import { useDismiss } from '../../lib/useDismiss';
@@ -23,8 +23,9 @@ export function SessionShell() {
   useLiveFeed();
   const { sessionId } = useParams({ from: '/s/$sessionId' });
   const session = useSession(sessionId);
-  const { selected, select } = useSelection();
+  const { selected, select, loop } = useSelection();
   useEscapeToClear(() => select(null), selected !== null);
+  useReportSelection(sessionId, selected, loop);
 
   if (session.isLoading) return <Empty title="resolving session" />;
   if (!session.data) return <Empty title="session not found">{String(session.error ?? '')}</Empty>;
@@ -49,6 +50,18 @@ export function SessionShell() {
       <ConsoleDrawer sessionId={sessionId} />
     </div>
   );
+}
+
+/** Keep the hub's notion of "what is open" current, for coding agents (MCP get_selection). */
+function useReportSelection(sessionId: string, selected: EntityRef | null, loop: string | null) {
+  const view = useRouterState({ select: (st) => st.location.pathname.split('/')[3] || 'story' });
+  const key = `${sessionId}|${selected ? `${selected.type}:${selected.id}` : ''}|${loop ?? ''}|${view}`;
+  useEffect(() => {
+    const t = setTimeout(() => void api.setSelection({ sessionId, entity: selected, loopPath: loop, view }).catch(() => undefined), 200);
+    return () => clearTimeout(t);
+    // The key captures every input; the objects themselves change identity each render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
 }
 
 function Header({ summary }: { summary: SessionSummary }) {

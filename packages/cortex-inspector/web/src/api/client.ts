@@ -6,6 +6,7 @@
 import { QueryClient, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import type {
+  Selection,
   Alert,
   CallDetail,
   CallListItem,
@@ -36,6 +37,8 @@ export const api = {
   whoami: () => request<{ authenticated: boolean }>('/api/whoami'),
   login: (token: string) => request<{ ok: boolean }>('/api/auth', { method: 'POST', body: JSON.stringify({ token }) }),
   attach: (id: string, attached: boolean) => request<{ ok: boolean; error?: string }>(`/api/sessions/${id}/${attached ? 'attach' : 'detach'}`, { method: 'POST' }),
+  /** Tell the hub what is open, so coding agents can ask (MCP get_selection). */
+  setSelection: (selection: Partial<Selection>) => request<Selection>('/api/selection', { method: 'PUT', body: JSON.stringify(selection) }),
 };
 
 export const queryClient = new QueryClient({

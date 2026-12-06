@@ -5,7 +5,7 @@
  */
 
 import { spawn } from 'node:child_process';
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inspectorPaths, readInspectorConfig, INSPECTOR_DEFAULT_PORT } from '@animus-labs/cortex/inspector';
@@ -14,6 +14,7 @@ import { requestLink } from './running-hub.js';
 import { importRecording } from './recording/import.js';
 import { Store } from './store/store.js';
 import { Sessions } from './model/sessions.js';
+import { runMcpServer } from './mcp/server.js';
 
 const HELP = `cortex-inspector: attachable debugger for Cortex processes
 
@@ -25,6 +26,9 @@ Usage:
   cortex-inspector open [--no-open]
       Open the running hub's UI with a fresh login link.
       Running the start command while a hub is up does the same.
+  cortex-inspector mcp [--port <n>]
+      Run the stdio MCP server for coding agents. Reads the running hub,
+      or the store on disk when no hub runs. Setup: docs/inspector/agents.md.
 
 Options:
   --port <n>      Port on 127.0.0.1 (default ${INSPECTOR_DEFAULT_PORT})
@@ -33,6 +37,16 @@ Options:
   --import <dir>  Import a recording (or a directory of recordings) at start
   --home <dir>    Inspector home (default ~/.cortex/inspector)
 `;
+
+function packageVersion(): string {
+  const here = dirname(fileURLToPath(import.meta.url));
+  for (const candidate of [join(here, '..', 'package.json'), join(here, '..', '..', 'package.json')]) {
+    if (!existsSync(candidate)) continue;
+    const pkg = JSON.parse(readFileSync(candidate, 'utf8')) as { name?: string; version?: string };
+    if (pkg.name === '@animus-labs/cortex-inspector' && pkg.version) return pkg.version;
+  }
+  return '0.0.0';
+}
 
 function webDir(): string | null {
   const here = dirname(fileURLToPath(import.meta.url));
@@ -65,6 +79,16 @@ async function main(argv: string[]): Promise<void> {
   const command = argv[0] && !argv[0].startsWith('-') ? argv[0] : 'start';
   const homeArg = argv.indexOf('--home');
   const home = homeArg !== -1 ? resolve(argv[homeArg + 1]!) : undefined;
+
+  if (command === 'mcp') {
+    const portArg = argv.indexOf('--port');
+    await runMcpServer({
+      ...(home !== undefined ? { home } : {}),
+      ...(portArg !== -1 ? { port: Number(argv[portArg + 1]) } : {}),
+      version: packageVersion(),
+    });
+    return;
+  }
 
   if (command === 'import') {
     const paths = inspectorPaths(home);

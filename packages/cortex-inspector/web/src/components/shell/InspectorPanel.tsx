@@ -5,6 +5,7 @@
 import { Diamond, Prohibit, X } from '@phosphor-icons/react';
 import { useState } from 'react';
 import { css, cx } from 'styled-system/css';
+import { agentReference } from '../../../../src/mcp/reference';
 import type { EntityRef } from '../../../../src/api/types';
 import { useCalls, useMemoryEvents, useSession, useTool } from '../../api/client';
 import { chars, clock, duration, pct, tokens, usd } from '../../lib/format';
@@ -49,18 +50,6 @@ export function InspectorPanel({ sessionId, selected, onClose }: { sessionId: st
 }
 
 /** A reference an agent can act on even without context: what it is, and how to look it up. */
-function agentReference(sessionId: string, ref: EntityRef): string {
-  const lookup: Record<EntityRef['type'], string> = {
-    call: `get_call {"sessionId":"${sessionId}","callId":"${ref.id}"}`,
-    tool: `get_tool {"sessionId":"${sessionId}","toolCallId":"${ref.id}"}`,
-    memory: `get_memory_run {"sessionId":"${sessionId}","id":"${ref.id}"}`,
-    loop: `get_memory {"sessionId":"${sessionId}","loopPath":"${ref.id}"}`,
-    exchange: `list_calls {"sessionId":"${sessionId}","exchangeId":"${ref.id}"}`,
-    log: `get_duplex_log {"sessionId":"${sessionId}","id":"${ref.id}"}`,
-  };
-  return `Cortex Inspector: ${ref.type} ${ref.id} in session ${sessionId}. Look it up with the cortex-inspector MCP server: ${lookup[ref.type]}`;
-}
-
 function ToolPanel({ sessionId, toolCallId }: { sessionId: string; toolCallId: string }) {
   const tool = useTool(sessionId, toolCallId);
   const { select } = useSelection();

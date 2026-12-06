@@ -25,6 +25,7 @@ import { createApi } from './server/api.js';
 import { BrowserAuth } from './server/browser-auth.js';
 import { createHubServer } from './server/http-server.js';
 import { LINK_PROOF_HEADER, LinkProofVerifier } from './server/link-proof.js';
+import { mcpBearerValid } from './server/mcp-token.js';
 import { Store } from './store/store.js';
 
 export interface HubOptions {
@@ -96,6 +97,7 @@ export async function startHub(options: HubOptions = {}): Promise<Hub> {
     auth,
     api,
     mintLinkForCli: (req) => (proofs.verify(req.headers[LINK_PROOF_HEADER]) ? uiUrl() : null),
+    mcpAllowed: (req) => req.headers.authorization !== undefined && mcpBearerValid(req, (key = readInspectorKey(paths) ?? key)),
     webDir: options.webDir ?? null,
     onApp: (socket: Socket) => {
       const connection = new AppConnection(socket, {

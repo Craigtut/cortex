@@ -2,7 +2,8 @@
  * The hub's node:http server on 127.0.0.1: static web assets, the JSON API,
  * the browser auth exchange, and upgrades for /app (Cortex processes) and
  * /live (the web app's change feed). Every request passes the Host check
- * first; the API and /live also need the session cookie.
+ * first; the API and /live also need the session cookie (or, for read-only
+ * API requests, the MCP server's key-derived bearer).
  */
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
@@ -21,6 +22,8 @@ export interface HttpServerDeps {
   onLive(req: IncomingMessage, socket: Duplex, head: Buffer): void;
   /** A one-time UI link when the request carries a valid key-file proof, else null. */
   mintLinkForCli(req: IncomingMessage): string | null;
+  /** True for a read-only API request from the MCP server (key-derived bearer, no Origin). */
+  mcpAllowed(req: IncomingMessage): boolean;
   webDir: string | null;
 }
 
@@ -79,7 +82,7 @@ async function handle(deps: HttpServerDeps, req: IncomingMessage, res: ServerRes
   }
   if (url.pathname === '/api/whoami') return sendJson(res, 200, { authenticated: deps.auth.isAuthenticated(req) });
   if (url.pathname.startsWith('/api/')) {
-    if (!deps.auth.isAuthenticated(req)) return sendJson(res, 401, { error: 'not authenticated' });
+    if (!deps.auth.isAuthenticated(req) && !deps.mcpAllowed(req)) return sendJson(res, 401, { error: 'not authenticated' });
     return deps.api(req, res, url);
   }
   serveStatic(deps.webDir, url.pathname, res);

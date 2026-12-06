@@ -82,10 +82,19 @@ export class Store {
     bumpSeq: StatementSync;
   };
 
-  constructor(path: string) {
-    this.db = new DatabaseSync(path);
-    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;');
-    this.migrate();
+  /**
+   * `readOnly` opens an existing store without migrating or writing, for
+   * readers beside the hub (the MCP server when no hub runs). Write methods
+   * throw on a read-only store.
+   */
+  constructor(path: string, options: { readOnly?: boolean } = {}) {
+    if (options.readOnly) {
+      this.db = new DatabaseSync(path, { readOnly: true });
+    } else {
+      this.db = new DatabaseSync(path);
+      this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;');
+      this.migrate();
+    }
     this.stmt = {
       upsertSession: this.db.prepare(
         `INSERT INTO sessions (id, app_name, pid, cortex_version, platform, node_version, started_at, connected_at, ended_at, source, hello)
