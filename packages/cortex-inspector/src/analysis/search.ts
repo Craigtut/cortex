@@ -1,6 +1,7 @@
 /**
  * Full-text search over a session's recorded content: request messages,
- * responses, tool arguments and results, session log text, and observations.
+ * responses, tool arguments and results, session log text, the app's console
+ * lines, and observations.
  * Each blob is searched once (blobs are shared), through the store's SQL,
  * so content never has to be loaded to rule it out.
  */
@@ -50,6 +51,12 @@ export function searchSession(model: SessionModel, store: SearchableStore, query
       hits.push({ ...none, kind: 'log', logSeq: entry.seq, agentId: entry.agentId, loopPath: entry.loopPath, ts: entry.timestamp, ref: '', snippet: snippet(entry.content, lower) });
     } else {
       at(entry.contentRef, { ...none, kind: 'log', logSeq: entry.seq, agentId: entry.agentId, loopPath: entry.loopPath, ts: entry.timestamp });
+    }
+  }
+
+  for (const line of model.logs) {
+    if (line.message.toLowerCase().includes(lower)) {
+      hits.push({ ...none, kind: 'console', logSeq: line.seq, loopPath: line.loopPath, ts: line.ts, ref: '', snippet: snippet(line.message, lower) });
     }
   }
 

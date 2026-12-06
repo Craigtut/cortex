@@ -12,6 +12,7 @@ import { chars, clock, duration, pct, tokens, usd } from '../../lib/format';
 import { useSelection } from '../../state/selection';
 import { Chip, Disclosure, Empty, EntityLink, Readout, SectionLabel, mono } from '../common/primitives';
 import { CallInspector } from '../inspector/CallInspector';
+import { ExchangePanel } from '../inspector/ExchangePanel';
 import { LineDiff } from '../inspector/ChangesTab';
 import { BlobText, BlobTree, MessageBlob } from '../inspector/content';
 import { ContextBar, PartLegend } from '../viz/ContextBar';
@@ -43,7 +44,8 @@ export function InspectorPanel({ sessionId, selected, onClose }: { sessionId: st
         {selected.type === 'tool' && <ToolPanel sessionId={sessionId} toolCallId={selected.id} />}
         {selected.type === 'memory' && <MemoryPanel sessionId={sessionId} id={selected.id} />}
         {selected.type === 'loop' && <LoopPanel sessionId={sessionId} loopPath={selected.id} />}
-        {(selected.type === 'exchange' || selected.type === 'log') && <Empty title={`${selected.type} panel · next`} />}
+        {selected.type === 'exchange' && <ExchangePanel sessionId={sessionId} id={selected.id} />}
+        {selected.type === 'log' && <Empty title="log entries open through their exchange" />}
       </div>
     </aside>
   );

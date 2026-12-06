@@ -18,6 +18,7 @@ import type {
   LogLine,
   MemoryEventItem,
   MemoryView,
+  SearchHit,
   SessionListItem,
   SessionSummary,
   ToolCallItem,
@@ -114,6 +115,17 @@ export function useTools(id: string) {
 
 export function useDuplexLog(id: string) {
   return useQuery({ queryKey: keys.part(id, 'duplex-log'), queryFn: () => request<DuplexLogEntry[]>(`/api/sessions/${id}/duplex-log`) });
+}
+
+/** Full-text search across the session; idle below three characters. */
+export function useSearch(id: string, query: string) {
+  const q = query.trim();
+  return useQuery({
+    queryKey: keys.part(id, 'search', q),
+    queryFn: () => request<SearchHit[]>(`/api/sessions/${id}/search?q=${encodeURIComponent(q)}&limit=30`),
+    enabled: q.length >= 3,
+    placeholderData: (prev) => prev,
+  });
 }
 
 export function useGates(id: string) {

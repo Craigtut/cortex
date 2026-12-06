@@ -96,7 +96,7 @@ Call ids like `c44` are numbered per session. Omit `sessionId` and the tools use
 | `list_decisions` | Permission rulings, Bash safety checks and sandbox denials in order, optionally only refusals |
 | `get_state` | The state snapshots the app reported (budget, MCP, skills, duplex router, sub-agents, queues, usage). Without `domain`, what's available |
 | `get_duplex_log` | The duplex session log with handoff edges: cause and effects, the run each entry started and its first call, where a delivery landed. `root` gives one entry's causal tree |
-| `search` | Text across messages, responses, tool arguments and results, log text and observations, with where each hit is |
+| `search` | Text across messages, responses, tool arguments and results, the duplex log, console lines and observations, with where each hit is |
 | `get_blob` | Raw recorded content by hash |
 
 Long text is clipped to 4,000 characters by default. Raise `maxChars` on the tools that take it.

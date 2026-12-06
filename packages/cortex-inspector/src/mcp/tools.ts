@@ -522,7 +522,7 @@ export function registerInspectorTools(server: McpServer, source: () => Promise<
 
   tool(
     'search',
-    "Full-text search over a session's recorded content: request messages, responses, tool arguments and results, duplex log text, and observations. Each hit names where it was found (call and message index, tool call, log seq, memory event) with a snippet.",
+    "Full-text search over a session's recorded content: request messages, responses, tool arguments and results, duplex log text, the app's console lines, and observations. Each hit names where it was found (call and message index, tool call, log seq, memory event) with a snippet.",
     z.object({ sessionId, query: z.string().min(2), limit: z.number().int().min(1).max(500).optional().describe('Default 50') }),
     async (args, src) => {
       const id = await resolveSession(src, args.sessionId);
@@ -536,7 +536,7 @@ export function registerInspectorTools(server: McpServer, source: () => Promise<
           ...(h.callId ? { callId: h.callId } : {}),
           ...(h.index !== null ? { messageIndex: h.index } : {}),
           ...(h.toolCallId ? { toolCallId: h.toolCallId } : {}),
-          ...(h.logSeq !== null ? { logSeq: h.logSeq, agentId: h.agentId } : {}),
+          ...(h.kind === 'console' ? { recordSeq: h.logSeq } : h.logSeq !== null ? { logSeq: h.logSeq, agentId: h.agentId } : {}),
           ...(h.memoryEventId ? { memoryEventId: h.memoryEventId } : {}),
           snippet: h.snippet,
         })),

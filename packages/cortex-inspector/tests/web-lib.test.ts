@@ -9,7 +9,10 @@ import { groupAlerts } from '../src/analysis/alert-groups';
 import type { Alert } from '../src/api/types';
 import { orderScale, pan, timeTicks, wallScale, zoom } from '../web/src/lib/time-scale';
 import { buildEdges, buildLanes, lastActivity } from '../web/src/components/timeline/model';
-import type { CallListItem, DuplexLogEntry, LoopSummary, MemoryEventItem, ToolCallItem } from '../src/api/types';
+import { catalog, fuzzyScore, hitTarget, rank } from '../web/src/lib/palette';
+import { foldTools, handoffTrail } from '../web/src/lib/handoffs';
+import { filterLogs } from '../web/src/lib/logs';
+import type { CallListItem, DuplexLogEntry, Exchange, LogLine, LoopSummary, MemoryEventItem, SearchHit, ToolCallItem } from '../src/api/types';
 
 describe('web formatting', () => {
   it('formats token counts as readouts', () => {
@@ -183,5 +186,94 @@ describe('timeline lanes and edges', () => {
       { kind: 'directive', from: { lane: 'talker', ts: 110, row: 'tool' }, to: { lane: 'reasoner', ts: 140 }, label: 'directive #2' },
       { kind: 'delivery', from: { lane: 'reasoner', ts: 200, row: 'call' }, to: { lane: 'talker', ts: 300 }, label: 'delivery #3 · idle' },
     ]);
+  });
+});
+
+describe('command palette', () => {
+  const calls = ['c4', 'c40', 'c41', 'c14', 'c104', 'c5', 'c6', 'c7', 'c8'].map((callId) => ({ callId, purpose: 'turn', loopPath: 'main', modelId: 'm', sentence: callId === 'c5' ? 'Microcompaction trimmed a result' : 'a call' }) as CallListItem);
+  const items = catalog({
+    loops: [{ loopPath: 'main', label: 'Main', role: 'main', modelId: 'm' } as LoopSummary],
+    exchanges: [{ id: 'x1', userText: 'where is the needle' } as Exchange],
+    calls,
+    tools: [{ toolCallId: 'toolu_1', toolName: 'Bash', isError: false } as ToolCallItem],
+  });
+
+  it('ranks exact over prefix over substring over a scattered match, and rejects out-of-order letters', () => {
+    const scores = ['c4', 'c40', 'xc4', 'c_x_4'].map((t) => fuzzyScore('c4', t)!);
+    expect(scores).toEqual([...scores].sort((a, b) => b - a));
+    expect(new Set(scores).size).toBe(4);
+    expect(fuzzyScore('4c', 'c4')).toBeNull();
+    // Tighter scattered matches win.
+    expect(fuzzyScore('c4', 'cx4')!).toBeGreaterThan(fuzzyScore('c4', 'cxxxx4')!);
+  });
+
+  it('puts the exact id first, caps a section, and matches details only as substrings', () => {
+    const { strong, weak } = rank(items, 'c4', 3);
+    expect(strong[0]!.title).toBe('c4');
+    expect([...strong, ...weak].filter((i) => i.section === 'calls')).toHaveLength(3);
+    // "micro" is in c5's sentence; scattered letters in other details don't count.
+    expect([...rank(items, 'micro').strong, ...rank(items, 'micro').weak].map((i) => i.title)).toEqual(['c5']);
+    expect(rank(items, 'needle').weak.map((i) => i.title)).toEqual(['x1']);
+    // t…m…c is scattered through every call's detail ("turn · main · a call"), but no title has it in order.
+    expect(rank(items, 'tmc')).toEqual({ strong: [], weak: [] });
+    // No query: only views and actions.
+    expect(new Set(rank(items, '').strong.map((i) => i.section))).toEqual(new Set(['go to', 'actions']));
+  });
+
+  it('opens each kind of text hit at the entity that holds it', () => {
+    const hit = (kind: SearchHit['kind'], extra: Partial<SearchHit>) => ({ kind, agentId: null, ref: 'r', callId: null, index: null, toolCallId: null, logSeq: null, memoryEventId: null, loopPath: null, ts: 0, snippet: '', ...extra }) as SearchHit;
+    expect(hitTarget(hit('message', { callId: 'c3', index: 2 }), 'q')).toEqual({ kind: 'select', ref: { type: 'call', id: 'c3' } });
+    expect(hitTarget(hit('tool_result', { toolCallId: 't1', callId: 'c3' }), 'q')).toEqual({ kind: 'select', ref: { type: 'tool', id: 't1' } });
+    expect(hitTarget(hit('observations', { memoryEventId: 'm1' }), 'q')).toEqual({ kind: 'select', ref: { type: 'memory', id: 'm1' } });
+    expect(hitTarget(hit('console', { logSeq: 9 }), 'dead letter')).toEqual({ kind: 'log', text: 'dead letter' });
+    const exchangeOf = (agentId: string | null, seq: number) => (agentId === 'a2' && seq === 4 ? 'x4.a2' : null);
+    expect(hitTarget(hit('log', { logSeq: 4, agentId: 'a2' }), 'q', exchangeOf)).toEqual({ kind: 'select', ref: { type: 'exchange', id: 'x4.a2' } });
+    expect(hitTarget(hit('log', { logSeq: 4, agentId: 'a1' }), 'q', exchangeOf)).toBeNull();
+  });
+});
+
+describe('exchange panel', () => {
+  const entry = (seq: number, type: string, extra: Partial<DuplexLogEntry> = {}) =>
+    ({ seq, agentId: null, ts: seq * 10, type, loopPath: 'talker', text: null, textRef: null, data: null, exchangeId: 'x1', causedBy: null, causes: [], writtenIn: null, started: [], delivered: null, issuedBy: null, ...extra }) as DuplexLogEntry;
+
+  it('lists an exchange\'s handoffs in order with their causes and where each led', () => {
+    const trail = handoffTrail(
+      [
+        entry(3, 'delivery', { loopPath: 'reasoner', causedBy: 2, delivered: { ts: 40, via: 'idle', heldMs: 12, inCallId: 'c9' } }),
+        entry(1, 'utterance', { started: [{ loopPath: 'talker', runId: '1', firstCallId: 'c1' }] }),
+        entry(2, 'directive', { causedBy: 1, issuedBy: { toolCallId: 't1', toolName: 'delegate' }, started: [{ loopPath: 'reasoner', runId: '1', firstCallId: 'c2' }] }),
+        entry(4, 'delivery', { causedBy: 99 }),
+        entry(5, 'utterance', { exchangeId: 'x2' }),
+      ],
+      'x1',
+    );
+    expect(trail.map((r) => r.seq)).toEqual([1, 2, 3, 4]);
+    expect(trail[1]).toMatchObject({ causedBy: 1, outcome: 'woke reasoner', links: [{ label: 'issued by delegate', ref: { type: 'tool', id: 't1' } }, { label: 'started reasoner · c2', ref: { type: 'call', id: 'c2' } }] });
+    expect(trail[2]).toMatchObject({ causedBy: 2, outcome: 'delivered via idle, held 12 ms', links: [{ ref: { type: 'call', id: 'c9' } }] });
+    // A cause outside the exchange isn't linked; an undelivered delivery says so.
+    expect(trail[3]).toMatchObject({ causedBy: null, outcome: 'not delivered yet', links: [] });
+  });
+
+  it('folds tool calls by name and outcome in order of first use', () => {
+    const t = (id: string, name: string, isError = false, blocked = false) => ({ toolCallId: id, callId: null, name, isError, blocked });
+    const groups = foldTools([t('1', 'Bash'), t('2', 'Read'), t('3', 'Bash'), t('4', 'Bash', true), t('5', 'Bash', false, true)]);
+    expect(groups.map((g) => [g.name, g.failed, g.tools.map((x) => x.toolCallId)])).toEqual([
+      ['Bash', null, ['1', '3']],
+      ['Read', null, ['2']],
+      ['Bash', 'failed', ['4']],
+      ['Bash', 'blocked', ['5']],
+    ]);
+  });
+});
+
+describe('console filter', () => {
+  const line = (seq: number, level: LogLine['level'], loopPath: string | null, message: string) => ({ seq, ts: seq, level, loopPath, message }) as LogLine;
+  const lines = [line(1, 'debug', 'main', 'noise'), line(2, 'warn', 'main', 'Background result DEAD-lettered'), line(3, 'info', null, 'process started'), line(4, 'error', 'sub', 'dead letter in sub')];
+
+  it('applies the level floor, the loop filter (process lines always show) and case-insensitive text', () => {
+    expect(filterLogs(lines, { min: 'info', loop: null, text: '' }).map((l) => l.seq)).toEqual([2, 3, 4]);
+    expect(filterLogs(lines, { min: 'debug', loop: 'main', text: '' }).map((l) => l.seq)).toEqual([1, 2, 3]);
+    expect(filterLogs(lines, { min: 'debug', loop: null, text: ' dead-letter ' }).map((l) => l.seq)).toEqual([2]);
+    expect(filterLogs(lines, { min: 'debug', loop: null, text: 'sub' }).map((l) => l.seq)).toEqual([4]);
   });
 });

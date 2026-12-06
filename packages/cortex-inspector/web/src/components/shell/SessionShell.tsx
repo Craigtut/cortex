@@ -19,6 +19,7 @@ import { ConsoleDrawer } from './ConsoleDrawer';
 import { InspectorPanel } from './InspectorPanel';
 import { AlertsMenu } from './AlertsMenu';
 import { CostMenu } from './CostMenu';
+import { CommandPalette, PaletteButton } from './CommandPalette';
 
 export function SessionShell() {
   useLiveFeed();
@@ -49,6 +50,7 @@ export function SessionShell() {
         {selected && <InspectorPanel sessionId={sessionId} selected={selected} onClose={() => select(null)} />}
       </div>
       <ConsoleDrawer sessionId={sessionId} />
+      <CommandPalette sessionId={sessionId} />
     </div>
   );
 }
@@ -97,6 +99,7 @@ function Header({ summary }: { summary: SessionSummary }) {
         {(s.state === 'attached' || s.state === 'connected') && <AttachToggle sessionId={s.id} attached={s.state === 'attached'} />}
       </div>
       <div className={css({ flex: 1 })} />
+      <PaletteButton />
       <CostMenu summary={summary} />
       <Kpi label="cache read" value={pct(summary.totals.cacheReadShare)} tone={summary.totals.cacheReadShare !== null && summary.totals.cacheReadShare < 0.5 ? 'warn' : undefined} />
       <Kpi

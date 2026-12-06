@@ -37,6 +37,7 @@ function agentRecords(agentId: string, at: number, seqStart: () => number, callD
     log(30, 3, 'delivery', 'reasoner', { causedBy: 2, content: 'found the needle' }),
     rec(31, 'loop.run_end', { runId: '1', outcome: 'ok' }, 'reasoner', '1'),
     rec(40, 'duplex.delivery_decision', { decision: 'delivered', wake: 'when_idle', via: 'idle', heldMs: 9 }),
+    rec(40, 'log.line', { level: 'warn', message: 'background needle dead-lettered' }, 'reasoner'),
     rec(41, 'loop.run_start', { runId: '2', attempt: 1 }, 'talker', '2'),
     ...call(42 + callDelay, `${agentId}-c3`, 'talker', '2'),
     rec(60 + callDelay, 'loop.run_end', { runId: '2', outcome: 'ok' }, 'talker', '2'),
@@ -151,7 +152,8 @@ describe('state, decisions and search tools', () => {
     const call = await mcp(store(['a1']));
     const needle = (await call('search', { query: 'NEEDLE' })).json().hits;
     const kinds = new Set(needle.map((h: { kind: string }) => h.kind));
-    expect(kinds).toEqual(new Set(['message', 'response', 'tool_args', 'tool_result', 'log']));
+    expect(kinds).toEqual(new Set(['message', 'response', 'tool_args', 'tool_result', 'log', 'console']));
+    expect(needle.find((h: { kind: string }) => h.kind === 'console')).toMatchObject({ loop: 'reasoner', snippet: 'background needle dead-lettered' });
     expect(needle.find((h: { kind: string }) => h.kind === 'log')).toMatchObject({ logSeq: 3, agentId: 'a1', snippet: 'found the needle' });
     expect(needle.find((h: { kind: string; callId?: string }) => h.kind === 'response' && h.callId === 'a1-c1').snippet).toContain('row 7');
     // "content" is a key in every message blob's JSON, never in its text.

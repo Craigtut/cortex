@@ -427,7 +427,8 @@ export interface DuplexLogEntry {
 }
 
 export interface SearchHit {
-  kind: 'message' | 'response' | 'tool_args' | 'tool_result' | 'log' | 'observations';
+  /** `log` is the duplex session log; `console` is the app's logger output (`logSeq` is its record seq). */
+  kind: 'message' | 'response' | 'tool_args' | 'tool_result' | 'log' | 'console' | 'observations';
   /** For log hits: whose log (seqs count per agent). */
   agentId: string | null;
   ref: string;
