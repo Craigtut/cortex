@@ -1304,11 +1304,6 @@ export interface McpProtocolOptions {
   protocolProbeTimeoutMs?: number;
 }
 
-/**
- * Stdio transport: spawn a subprocess and communicate via stdin/stdout.
- */
-export interface McpStdioConfig extends McpServerOptions {
-  transport: 'stdio';
 /** Settings shared by both transports. */
 export interface McpServerOptions extends McpProtocolOptions {
   /**
@@ -1319,6 +1314,11 @@ export interface McpServerOptions extends McpProtocolOptions {
   serverInstructions?: boolean;
 }
 
+/**
+ * Stdio transport: spawn a subprocess and communicate via stdin/stdout.
+ */
+export interface McpStdioConfig extends McpServerOptions {
+  transport: 'stdio';
   /** The executable to run (e.g., 'node', '/path/to/tsx'). */
   command: string;
   /** Command line arguments. */
