@@ -195,8 +195,9 @@ The directory is `0700`. Writes are buffered and append-only, flushed on an inte
 
 | Command | Does |
 |---|---|
-| `cortex-inspector` | Start the hub (creates the key on first run), open the browser |
-| `cortex-inspector open` | Print or open a fresh UI URL for a running hub |
+| `cortex-inspector` | Start the hub (creates the key on first run), open the browser. If a hub is already running, open it with a fresh link instead |
+| `cortex-inspector open` | Print and open a fresh UI URL for a running hub (key-file proof, see security.md) |
+| `npm run inspector` (repo root) | Build the hub and web app, then start it. Arguments go after `--`, as in `npm run inspector -- --attach-all` |
 | `cortex-inspector mcp` | stdio MCP server. Talks to the running hub, or reads the store directly when none runs |
 | `cortex-inspector import <dir>` | Import a disk recording |
 | `cortex-inspector prune` | Apply retention now |

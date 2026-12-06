@@ -19,6 +19,8 @@ export interface HttpServerDeps {
   api(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void>;
   onApp(socket: Socket): void;
   onLive(req: IncomingMessage, socket: Duplex, head: Buffer): void;
+  /** A one-time UI link when the request carries a valid key-file proof, else null. */
+  mintLinkForCli(req: IncomingMessage): string | null;
   webDir: string | null;
 }
 
@@ -67,6 +69,13 @@ async function handle(deps: HttpServerDeps, req: IncomingMessage, res: ServerRes
     const cookie = deps.auth.exchange(body?.token);
     if (!cookie) return sendJson(res, 401, { error: 'token invalid or spent; run `cortex-inspector open` for a fresh link' });
     return sendJson(res, 200, { ok: true }, { 'set-cookie': deps.auth.cookieHeader(cookie) });
+  }
+  if (url.pathname === '/api/link' && req.method === 'POST') {
+    // Command line only: browsers always send an Origin on POST, the CLI never does.
+    if (req.headers.origin !== undefined) return sendJson(res, 403, { error: 'origin not allowed' });
+    const link = deps.mintLinkForCli(req);
+    if (!link) return sendJson(res, 401, { error: 'invalid key proof' });
+    return sendJson(res, 200, { url: link });
   }
   if (url.pathname === '/api/whoami') return sendJson(res, 200, { authenticated: deps.auth.isAuthenticated(req) });
   if (url.pathname.startsWith('/api/')) {

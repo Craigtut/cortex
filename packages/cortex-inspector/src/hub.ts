@@ -24,6 +24,7 @@ import { Sessions } from './model/sessions.js';
 import { createApi } from './server/api.js';
 import { BrowserAuth } from './server/browser-auth.js';
 import { createHubServer } from './server/http-server.js';
+import { LINK_PROOF_HEADER, LinkProofVerifier } from './server/link-proof.js';
 import { Store } from './store/store.js';
 
 export interface HubOptions {
@@ -88,9 +89,13 @@ export async function startHub(options: HubOptions = {}): Promise<Hub> {
     },
   });
 
+  const proofs = new LinkProofVerifier(() => (key = readInspectorKey(paths) ?? key));
+  const uiUrl = () => `http://127.0.0.1:${port}/#token=${auth.mintToken()}`;
+
   const server: Server = createHubServer({
     auth,
     api,
+    mintLinkForCli: (req) => (proofs.verify(req.headers[LINK_PROOF_HEADER]) ? uiUrl() : null),
     webDir: options.webDir ?? null,
     onApp: (socket: Socket) => {
       const connection = new AppConnection(socket, {
@@ -127,7 +132,7 @@ export async function startHub(options: HubOptions = {}): Promise<Hub> {
     sessions,
     auth,
     connections: () => [...connections],
-    uiUrl: () => `${url}/#token=${auth.mintToken()}`,
+    uiUrl,
     close: async () => {
       for (const connection of connections) connection.close();
       live.close();

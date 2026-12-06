@@ -4,9 +4,11 @@ import { connect } from 'node:net';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createNonce } from '@animus-labs/cortex/inspector';
+import { createNonce, readInspectorKey } from '@animus-labs/cortex/inspector';
 import { inspectorProbe } from '../../cortex/src/inspector/probe.js';
 import { startHub, type Hub } from '../src/hub.js';
+import { requestLink } from '../src/running-hub.js';
+import { LINK_PROOF_HEADER, makeLinkProof } from '../src/server/link-proof.js';
 
 const cleanup: Array<() => Promise<void> | void> = [];
 afterEach(async () => {
@@ -29,7 +31,7 @@ async function waitFor(predicate: () => boolean, timeoutMs = 3000): Promise<void
   }
 }
 
-function http(h: Hub, path: string, opts: { method?: string; host?: string; origin?: string; cookie?: string; body?: unknown } = {}): Promise<{ status: number; body: string; setCookie?: string }> {
+function http(h: Hub, path: string, opts: { method?: string; host?: string; origin?: string; cookie?: string; body?: unknown; headers?: Record<string, string> } = {}): Promise<{ status: number; body: string; setCookie?: string }> {
   return new Promise((resolve, reject) => {
     const req = request(
       {
@@ -42,6 +44,7 @@ function http(h: Hub, path: string, opts: { method?: string; host?: string; orig
           ...(opts.origin ? { origin: opts.origin } : {}),
           ...(opts.cookie ? { cookie: opts.cookie } : {}),
           ...(opts.body ? { 'content-type': 'application/json' } : {}),
+          ...opts.headers,
         },
       },
       (res) => {
@@ -105,5 +108,36 @@ describe('hub', () => {
     expect((await http(h, '/api/sessions', { cookie })).status).toBe(200);
     // The token is spent.
     expect((await http(h, '/api/auth', { method: 'POST', body: { token } })).status).toBe(401);
+  });
+
+  it('mints a fresh UI link for a CLI that proves it can read the key file, once per proof', async () => {
+    const h = await hub();
+    const result = await requestLink(h.paths, h.port);
+    expect(result.kind).toBe('link');
+    const url = (result as { url: string }).url;
+    expect(url).toMatch(new RegExp(`^http://127\\.0\\.0\\.1:${h.port}/#token=`));
+    // The minted token logs a browser in.
+    const token = url.split('#token=')[1]!;
+    expect((await http(h, '/api/auth', { method: 'POST', body: { token } })).status).toBe(200);
+
+    const proof = makeLinkProof(readInspectorKey(h.paths)!);
+    expect((await http(h, '/api/link', { method: 'POST', headers: { [LINK_PROOF_HEADER]: proof } })).status).toBe(200);
+    // Replayed, signed with another key, stale, or sent from a browser: refused.
+    expect((await http(h, '/api/link', { method: 'POST', headers: { [LINK_PROOF_HEADER]: proof } })).status).toBe(401);
+    const wrong = makeLinkProof(Buffer.alloc(32, 7));
+    expect((await http(h, '/api/link', { method: 'POST', headers: { [LINK_PROOF_HEADER]: wrong } })).status).toBe(401);
+    const stale = makeLinkProof(readInspectorKey(h.paths)!, Date.now() - 5 * 60_000);
+    expect((await http(h, '/api/link', { method: 'POST', headers: { [LINK_PROOF_HEADER]: stale } })).status).toBe(401);
+    const fresh = makeLinkProof(readInspectorKey(h.paths)!, Date.now() + 1);
+    expect((await http(h, '/api/link', { method: 'POST', origin: `http://127.0.0.1:${h.port}`, headers: { [LINK_PROOF_HEADER]: fresh } })).status).toBe(403);
+    expect((await http(h, '/api/link', { method: 'POST' })).status).toBe(401);
+  });
+
+  it('reports no hub when nothing listens on the port', async () => {
+    const h = await hub();
+    const { port, paths } = h;
+    await h.close();
+    cleanup.length = 0;
+    expect(await requestLink(paths, port)).toEqual({ kind: 'none' });
   });
 });

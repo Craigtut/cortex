@@ -51,7 +51,7 @@ Consumers can also turn the probe off entirely with `inspector: { enabled: false
 - The hub binds `127.0.0.1` only, never `0.0.0.0`.
 - Every HTTP and WebSocket request must carry a `Host` header of `127.0.0.1:<port>` or `localhost:<port>`. This defeats DNS rebinding.
 - WebSocket upgrades for the UI (`/live`) must carry an `Origin` matching the hub's own origin. App connections use `/app` with a custom `Upgrade: cortex-inspector` that browsers can't send, and require the HMAC handshake.
-- When `cortex-inspector` starts, it opens the browser at `http://127.0.0.1:9737/#token=<one-time>`. The UI exchanges the token for an `HttpOnly`, `SameSite=Strict` session cookie, and the token is then spent. Other tabs and sessions get the URL from `cortex-inspector open`, which mints a fresh token.
+- When `cortex-inspector` starts, it opens the browser at `http://127.0.0.1:9737/#token=<one-time>`. The UI exchanges the token for an `HttpOnly`, `SameSite=Strict` session cookie, and the token is then spent. Other tabs and sessions get the URL from `cortex-inspector open`, which mints a fresh token. Running `cortex-inspector` while a hub is already up does the same. The CLI asks the running hub with `POST /api/link`, carrying `x-cortex-inspector-proof: <ts>.<HMAC-SHA256(key, "cortex-inspector:link:<ts>")>`. Reading the key file is the proof of same-user trust. The hub accepts a proof once, within 60 s of its timestamp, and refuses any request that carries an `Origin` header, so a web page can't ask even if it somehow had a proof.
 - API responses carry no CORS headers, and the hub rejects requests carrying a foreign `Origin`.
 
 ## MCP

@@ -18,6 +18,7 @@
   ],
   "scripts": {
     "build": "npm run build --workspaces --if-present",
+    "inspector": "npm run build -w packages/cortex-inspector && node packages/cortex-inspector/dist/cli.js",
     "dev": "tsc --build --watch packages/cortex packages/cortex-code",
     "test": "vitest",
     "test:run": "vitest run",

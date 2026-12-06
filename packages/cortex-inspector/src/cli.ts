@@ -10,6 +10,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inspectorPaths, readInspectorConfig, INSPECTOR_DEFAULT_PORT } from '@animus-labs/cortex/inspector';
 import { startHub } from './hub.js';
+import { requestLink } from './running-hub.js';
 import { importRecording } from './recording/import.js';
 import { Store } from './store/store.js';
 import { Sessions } from './model/sessions.js';
@@ -21,8 +22,9 @@ Usage:
       Start the hub and open the UI. Cortex processes on this machine dial in.
   cortex-inspector import <dir>...
       Import disk recordings (CORTEX_INSPECT=record) into the store.
-  cortex-inspector open
-      Print a fresh UI link for the running hub.
+  cortex-inspector open [--no-open]
+      Open the running hub's UI with a fresh login link.
+      Running the start command while a hub is up does the same.
 
 Options:
   --port <n>      Port on 127.0.0.1 (default ${INSPECTOR_DEFAULT_PORT})
@@ -78,10 +80,32 @@ async function main(argv: string[]): Promise<void> {
     return;
   }
 
-  if (command === 'open') {
-    const port = readInspectorConfig(inspectorPaths(home)).port ?? INSPECTOR_DEFAULT_PORT;
-    process.stdout.write(`The running hub mints links itself. Open http://127.0.0.1:${port}/ from the hub's terminal output, or restart the hub.\n`);
-    return;
+  const portArg = argv.indexOf('--port');
+  const paths = inspectorPaths(home);
+  const port = portArg !== -1 ? Number(argv[portArg + 1]) : undefined;
+  const hubPort = port ?? readInspectorConfig(paths).port ?? INSPECTOR_DEFAULT_PORT;
+
+  if (command === 'open' || command === 'start') {
+    const running = await requestLink(paths, hubPort);
+    if (running.kind === 'link') {
+      process.stdout.write(`cortex-inspector · already running on http://127.0.0.1:${hubPort}\n`);
+      if (command === 'start' && (argv.includes('--attach-all') || argv.includes('--import'))) {
+        process.stdout.write('note · --attach-all and --import apply when the hub starts; restart it to use them\n');
+      }
+      process.stdout.write(`ui · ${running.url}\n`);
+      if (!argv.includes('--no-open')) openBrowser(running.url);
+      return;
+    }
+    if (running.kind === 'refused') {
+      process.stderr.write(`cortex-inspector · a hub on port ${hubPort} refused the link request (${running.reason})\n`);
+      process.exitCode = 1;
+      return;
+    }
+    if (command === 'open') {
+      process.stderr.write(`cortex-inspector · no hub running on port ${hubPort}. Start one with \`cortex-inspector\`.\n`);
+      process.exitCode = 1;
+      return;
+    }
   }
 
   if (command !== 'start') {
@@ -90,8 +114,6 @@ async function main(argv: string[]): Promise<void> {
     return;
   }
 
-  const portArg = argv.indexOf('--port');
-  const port = portArg !== -1 ? Number(argv[portArg + 1]) : undefined;
   const hub = await startHub({
     ...(home !== undefined ? { home } : {}),
     ...(port !== undefined ? { port } : {}),

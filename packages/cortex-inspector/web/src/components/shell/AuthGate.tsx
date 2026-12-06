@@ -36,8 +36,8 @@ export function AuthGate({ children }: { children: ReactNode }) {
           <span>resolving</span>
         ) : (
           <>
-            <span>This page needs the link the hub printed when it started. Links work once.</span>
-            <span className={css({ color: 'faint' })}>Restart `cortex-inspector` or use the latest `ui ·` line in its output.</span>
+            <span>This page needs a login link from the hub. Each link works once.</span>
+            <span className={css({ color: 'faint' })}>Run `cortex-inspector open` for a fresh one.</span>
             {message && <span className={css({ color: 'danger' })}>{message}</span>}
           </>
         )}
