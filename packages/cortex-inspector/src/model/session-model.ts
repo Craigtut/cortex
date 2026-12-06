@@ -42,7 +42,7 @@ export class SessionModel {
   readonly logs: LogLine[] = [];
   readonly alerts: Alert[] = [];
   readonly gaps: Array<{ dropped: number; fromSeq: number; toSeq: number; reason: string }> = [];
-  readonly snapshots = new Map<string, { domain: string; loopPath: string | null; ts: number; data: unknown }>();
+  readonly snapshots = new Map<string, { agentId: string | null; domain: string; loopPath: string | null; ts: number; data: unknown }>();
   /** Calls by toolCallId announced in a response, for linking tool calls to the call that asked. */
   private readonly toolCallOwner = new Map<string, string>();
   /** Last call of each cache stream. */
@@ -244,7 +244,8 @@ export class SessionModel {
         return;
       case 'state.snapshot': {
         const loopPath = record.scope.loopPath ?? null;
-        this.snapshots.set(`${loopPath ?? ''}|${record.data.domain}`, { domain: record.data.domain, loopPath, ts: record.ts, data: record.data.data });
+        const agentId = record.scope.agentId ?? null;
+        this.snapshots.set(`${agentId ?? ''}|${loopPath ?? ''}|${record.data.domain}`, { agentId, domain: record.data.domain, loopPath, ts: record.ts, data: record.data.data });
         if (record.data.domain === 'memory' && loopPath) this.memoryFromSnapshot(loopPath, record.data.data, record.ts);
         return;
       }

@@ -82,7 +82,7 @@ Call ids like `c44` are numbered per session. Omit `sessionId` and the tools use
 |---|---|
 | `get_selection` | What's open in the UI: session, view, loop filter, selected entity, and a summary of that entity |
 | `list_sessions` | Live and recorded sessions, newest first |
-| `get_session` | Loops (role, model, context against the window, memory), totals, grouped alerts, stream gaps |
+| `get_session` | Loops (role, model, context against the window, memory), totals with cost by purpose (turns, observer, reflector, utility) and lifetime cost, grouped alerts, stream gaps |
 | `list_exchanges` / `get_exchange` | Each user message and everything done to answer it: runs, calls, tools, handoffs |
 | `list_calls` | LLM calls filtered by loop, purpose, cache verdict, or errors |
 | `get_call` | One call's cache analysis and prompt map. `include` adds `messages`, `response`, `tools` or `payload` |

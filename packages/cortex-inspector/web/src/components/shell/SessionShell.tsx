@@ -18,6 +18,7 @@ import { ContextRiver } from '../viz/ContextRiver';
 import { ConsoleDrawer } from './ConsoleDrawer';
 import { InspectorPanel } from './InspectorPanel';
 import { AlertsMenu } from './AlertsMenu';
+import { CostMenu } from './CostMenu';
 
 export function SessionShell() {
   useLiveFeed();
@@ -96,7 +97,7 @@ function Header({ summary }: { summary: SessionSummary }) {
         {(s.state === 'attached' || s.state === 'connected') && <AttachToggle sessionId={s.id} attached={s.state === 'attached'} />}
       </div>
       <div className={css({ flex: 1 })} />
-      <Kpi label="cost" value={usd(summary.totals.costUsd)} />
+      <CostMenu summary={summary} />
       <Kpi label="cache read" value={pct(summary.totals.cacheReadShare)} tone={summary.totals.cacheReadShare !== null && summary.totals.cacheReadShare < 0.5 ? 'warn' : undefined} />
       <Kpi
         label={`context${fullest && !single ? ` · ${fullest.loop.label.toLowerCase()}` : ''}`}

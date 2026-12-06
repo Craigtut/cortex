@@ -4,6 +4,7 @@
  */
 
 import type {
+  CostBreakdown,
   Alert,
   CallDetail,
   CallListItem,
@@ -21,7 +22,8 @@ import type {
   SessionSummary,
   ToolCallItem,
 } from '../api/types.js';
-import { groupExchanges, type ExchangeIndex } from '../analysis/exchanges.js';
+import { exchangeStart, groupExchanges, type ExchangeIndex } from '../analysis/exchanges.js';
+import { costBreakdown, usageBaselines } from '../analysis/cost.js';
 import { formatDuration, formatTokens, formatUsd } from '../analysis/format.js';
 import type { SessionRow } from '../store/store.js';
 import type { SessionModel } from './session-model.js';
@@ -68,7 +70,7 @@ export class SessionQueries {
       session: item,
       agents: [...m.agents.values()].map(({ disposed: _d, ...agent }) => agent),
       loops: this.loops(),
-      totals: { costUsd, input, output, cacheRead, cacheWrite, calls: m.calls.size, toolCalls: m.tools.size, cacheReadShare: allInput > 0 ? cacheRead / allInput : null },
+      totals: { costUsd, cost: this.cost(), input, output, cacheRead, cacheWrite, calls: m.calls.size, toolCalls: m.tools.size, cacheReadShare: allInput > 0 ? cacheRead / allInput : null },
       alerts: [...m.alerts].reverse(),
       version: m.version,
       gaps: m.gaps,
@@ -331,17 +333,49 @@ export class SessionQueries {
     return this.exchangeCache.index;
   }
 
+  cost(): CostBreakdown {
+    const m = this.model;
+    return costBreakdown(m.calls.values(), usageBaselines(m.snapshots.values(), (loopPath) => m.loops.get(loopPath)?.info.parentLoopPath));
+  }
+
+  /**
+   * The exchange a call belongs to: its run's, or for work outside any run
+   * (background observer and reflector calls), the exchange under way when
+   * it started, so every call's cost lands in some exchange.
+   */
   private exchangeOfCall(call: CallState, index: ExchangeIndex): string | null {
     if (call.loopPath && call.runId) {
       const id = index.byRun.get(runKey(call.loopPath, call.runId));
       if (id) return id;
     }
-    return null;
+    let found: string | null = null;
+    for (const group of index.groups) {
+      if (exchangeStart(group) <= call.startedAt) found = group.id;
+      else break;
+    }
+    return found;
+  }
+
+  /** Calls outside the runs of their exchange, by exchange id. */
+  private backgroundCallsByExchange(index: ExchangeIndex): Map<string, CallState[]> {
+    const inRuns = new Set<string>();
+    for (const group of index.groups) for (const run of group.runs) for (const id of run.callIds) inRuns.add(id);
+    const out = new Map<string, CallState[]>();
+    for (const call of this.model.calls.values()) {
+      if (inRuns.has(call.callId)) continue;
+      const id = this.exchangeOfCall(call, index);
+      if (!id) continue;
+      const list = out.get(id) ?? [];
+      list.push(call);
+      out.set(id, list);
+    }
+    return out;
   }
 
   exchanges(): Exchange[] {
     const index = this.exchanges_();
     const m = this.model;
+    const background = this.backgroundCallsByExchange(index);
     return index.groups.map((group, i) => {
       const steps: ExchangeStep[] = [];
       for (const entry of group.entries) {
@@ -408,6 +442,16 @@ export class SessionQueries {
           },
         });
       }
+      const backgroundCalls = background.get(group.id) ?? [];
+      for (const call of backgroundCalls) {
+        calls++;
+        costUsd += call.usage?.costUsd ?? 0;
+        if (call.usage) {
+          read += call.usage.cacheRead;
+          allInput += call.usage.input + call.usage.cacheRead + call.usage.cacheWrite;
+        }
+        if (call.loopPath) loops.add(call.loopPath);
+      }
       const runKeys = new Set(group.runs.map((r) => `${r.loopPath}#${r.runId}`));
       let memoryEvents = 0;
       for (const event of this.memoryEventsForRuns(runKeys)) {
@@ -434,7 +478,7 @@ export class SessionQueries {
         steps,
         loops: [...loops],
         tools: toolsList,
-        stats: { calls, toolCalls, costUsd, durationMs, cacheReadShare: allInput > 0 ? read / allInput : null, memoryEvents, alerts },
+        stats: { calls, toolCalls, costUsd, durationMs, cacheReadShare: allInput > 0 ? read / allInput : null, memoryEvents, alerts, backgroundCalls: backgroundCalls.length },
         sentence: exchangeSentence({ calls, toolCalls, loops: loops.size, durationMs, costUsd, memoryEvents, inFlight }),
       };
     });

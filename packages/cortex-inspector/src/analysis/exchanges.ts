@@ -107,6 +107,11 @@ export function groupExchanges(log: readonly LogEntryState[], runs: readonly Run
   return { groups, byRun, byEntry };
 }
 
+/** When an exchange began: its utterance, or the run that opened it. */
+export function exchangeStart(group: ExchangeGroup): number {
+  return startOf(group);
+}
+
 function startOf(group: ExchangeGroup): number {
   return group.openedBy.kind === 'utterance' ? group.openedBy.entry.timestamp : group.openedBy.run.startedAt;
 }

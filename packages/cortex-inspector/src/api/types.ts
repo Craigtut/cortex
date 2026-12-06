@@ -90,8 +90,21 @@ export interface Alert {
   target: EntityRef | null;
 }
 
+/** Where a session's spend went. See analysis/cost.ts. */
+export interface CostBreakdown {
+  /** Sum of the recorded calls' cost: everything since the hub attached. */
+  recordedUsd: number;
+  byPurpose: Array<{ purpose: string; calls: number; costUsd: number }>;
+  /** Calls that used tokens but carried no price (pi has no pricing for the model). */
+  unpricedCalls: number;
+  /** Cortex's own accounting at attach plus calls recorded since. Null until a usage snapshot arrives. */
+  lifetime: { costUsd: number; beforeAttachUsd: number } | null;
+}
+
 export interface SessionTotals {
+  /** Recorded calls only (since attach). `cost.lifetime` includes earlier spend. */
   costUsd: number;
+  cost: CostBreakdown;
   input: number;
   output: number;
   cacheRead: number;
@@ -292,6 +305,8 @@ export interface Exchange {
     cacheReadShare: number | null;
     memoryEvents: number;
     alerts: number;
+    /** Calls outside any run (background observer and reflector work) counted in this exchange. */
+    backgroundCalls: number;
   };
   sentence: string;
 }
