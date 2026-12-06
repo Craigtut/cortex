@@ -121,7 +121,9 @@ export function wireInspectorBridge(ports: InspectorBridgePorts): () => void {
   });
 
   disposers.push(ports.eventBridge.onAll((event) => {
-    if (!inspectorProbe.active || event.childTaskId) return;
+    if (event.childTaskId) return;
+    if (event.type === 'turn_start') inspection.beginTurn();
+    if (!inspectorProbe.active) return;
     onLoopEvent(event);
   }));
 
@@ -134,8 +136,10 @@ export function wireInspectorBridge(ports: InspectorBridgePorts): () => void {
         const message = event.payload && 'message' in event.payload
           ? (event.payload.message as { stopReason?: unknown } | undefined)
           : undefined;
+        const callId = inspection.turnCallId();
         emit('loop.turn_end', {
           turnIndex: Math.max(0, turnIndex - 1),
+          ...(callId ? { callId } : {}),
           ...(typeof message?.stopReason === 'string' ? { stopReason: message.stopReason } : {}),
         });
         return;
@@ -143,10 +147,12 @@ export function wireInspectorBridge(ports: InspectorBridgePorts): () => void {
       case 'tool_call_start': {
         const payload = payloadOf(event, 'tool_call_start');
         if (!payload) return;
+        const callId = inspection.turnCallId();
         emit('tool.call_start', (blob) => ({
           toolCallId: payload.toolCallId,
           toolName: payload.toolName,
           args: blob(payload.args),
+          ...(callId ? { callId } : {}),
         }));
         return;
       }

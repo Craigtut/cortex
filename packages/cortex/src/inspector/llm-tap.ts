@@ -60,6 +60,13 @@ export function tapModelRequest<S extends TapStream, O extends TapOptions>(
   send: (options: O) => S,
 ): S {
   const callId = probe.nextCallId();
+  if (scope?.onCallId) {
+    try {
+      scope.onCallId(callId);
+    } catch {
+      // A caller's link hook never disturbs the request.
+    }
+  }
   const recordScope: RecordScope = {
     agentId: scope?.agentId ?? null,
     ...(scope?.loopPath ? { loopPath: scope.loopPath } : {}),

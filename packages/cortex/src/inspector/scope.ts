@@ -15,4 +15,10 @@ export interface InspectScope {
   parentToolCallId?: string;
   /** The composition of the request, for agentic turns. */
   manifest?: Omit<RecordDataMap['context.manifest'], 'callId'>;
+  /**
+   * Told the call id the tap assigns this request, so the caller can link
+   * the records that follow from it (the turn, its tool calls) to the call.
+   * Called only while the probe records.
+   */
+  onCallId?: (callId: string) => void;
 }

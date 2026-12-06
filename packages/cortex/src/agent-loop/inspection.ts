@@ -29,8 +29,27 @@ export class LoopInspection {
   private ownsAgent = false;
   private disposed = false;
   private snapshot: SnapshotProvider | null = null;
+  /** The call id of the current turn's request, once the tap assigned one. */
+  private turnCall: string | undefined;
+  private readonly noteTurnCall = (callId: string): void => {
+    this.turnCall = callId;
+  };
 
   constructor(private readonly ports: LoopInspectionPorts) {}
+
+  /**
+   * A new turn began: its request has no call id yet. Cleared on every
+   * turn, recorded or not, so a turn whose request went out before the hub
+   * attached never inherits an earlier turn's id.
+   */
+  beginTurn(): void {
+    this.turnCall = undefined;
+  }
+
+  /** The call id of the current turn's request, if the tap recorded it. */
+  turnCallId(): string | undefined {
+    return this.turnCall;
+  }
 
   /** The loop's own snapshot parts (context, memory), reported on attach. */
   setSnapshotProvider(provider: SnapshotProvider): void {
@@ -88,6 +107,7 @@ export class LoopInspection {
       ...(runId ? { runId } : {}),
       purpose,
       ...(manifest ? { manifest } : {}),
+      ...(purpose === 'turn' ? { onCallId: this.noteTurnCall } : {}),
     };
   }
 

@@ -4,6 +4,7 @@ import { AgentLoop } from '../../../src/agent-loop.js';
 import { ProviderManager } from '../../../src/provider-manager.js';
 import type { AnyRecord, RecordKind } from '../../../src/inspector/protocol/records.js';
 import { ollamaServer } from '../../helpers/ollama.js';
+import { inspectorProbe } from '../../../src/inspector/probe.js';
 import type { FakeHub } from '../../helpers/inspector-hub.js';
 import { attachHub, bareLoopOptions, inspectorHub, useInspectorCleanup } from '../../helpers/inspector-session.js';
 
@@ -54,6 +55,47 @@ describe('loop inspector bridge', () => {
     expect(toolEnd!.data).toMatchObject({ toolCallId: 'call-1', isError: false });
     expect(text(hub, toolEnd!.data.result)).toContain('PROBE-RESULT');
     expect(toolEnd!.scope.runId).toBe(start!.data.runId);
+
+    // Each turn and tool call links to the request that produced it.
+    const requests = ofKind(hub, 'llm.request').filter((r) => r.data.purpose === 'turn');
+    expect(requests).toHaveLength(2);
+    expect(ofKind(hub, 'loop.turn_end').map((r) => r.data.callId)).toEqual(requests.map((r) => r.data.callId));
+    expect(toolStart!.data.callId).toBe(requests[0]!.data.callId);
+  });
+
+  it('links no turn to an earlier request when its own request went out before attach', async () => {
+    const hub = await inspectorHub();
+    const server = ollamaServer();
+    const loop = await loopWith(server);
+    await loop.prompt('warm up');
+    await attachHub(hub);
+    // A recorded turn first, so a stale id would exist to inherit.
+    await loop.prompt('recorded turn');
+    await hub.waitFor(() => ofKind(hub, 'loop.turn_end').length === 1);
+    expect(ofKind(hub, 'loop.turn_end')[0]!.data.callId).toBeDefined();
+
+    // Detach while the next request is in flight, then reattach before its turn ends.
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let entered = false;
+    const original = server.fetch.getMockImplementation()!;
+    server.fetch.mockImplementation(async (url, init) => {
+      if (!entered && new URL(String(url)).pathname === '/api/chat') {
+        entered = true;
+        await gate;
+      }
+      return original(url, init);
+    });
+    hub.command('disable');
+    await hub.waitFor(() => !inspectorProbe.isAttached);
+    const run = loop.prompt('unrecorded request');
+    await vi.waitFor(() => expect(entered).toBe(true));
+    hub.command('enable');
+    await hub.waitFor(() => inspectorProbe.isAttached);
+    release();
+    await run;
+    await hub.waitFor(() => ofKind(hub, 'loop.turn_end').length === 2);
+    expect(ofKind(hub, 'loop.turn_end')[1]!.data.callId).toBeUndefined();
   });
 
   it('records a failed run with its classified error', async () => {

@@ -11,6 +11,7 @@ All notable changes to `@animus-labs/cortex` are documented here.
 - Inspector: Cortex sends its lifetime session usage as a `usage` snapshot when a hub attaches (per loop, and per `CortexAgent`), so the hub can total spend from before it attached.
 - Fix session usage missing what failed or cancelled direct completions were billed for. An observer attempt cut off mid-stream, a reflector or WebFetch call that errored after streaming, or a cancelled utility call now adds the tokens and cost it streamed to `getSessionUsage()` under its category. A call that produced no tokens still records nothing.
 - Expose provider-reported spend in usage and HTTP attempts in Inspector. MCP accepts JSON Schema directly, and Cortex tools accept Zod object schemas directly. Pi’s schema validator may coerce a scalar to a one-element array before execution.
+- Inspector: `loop.turn_end` and `tool.call_start` carry `callId`, the `llm.request` that produced the turn or asked for the tool call. `InspectScope` gains `onCallId`, which the LLM tap calls with the id it assigns.
 
 ## 0.7.0
 

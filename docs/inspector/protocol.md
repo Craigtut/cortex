@@ -53,8 +53,8 @@ Fields listed are the important ones. Exact types are in the protocol module.
 | Kind | Data |
 |---|---|
 | `loop.run_start` / `loop.run_end` | `runId, attempt, causeTags, outcome?` |
-| `loop.turn_start` / `loop.turn_end` | `turnIndex, callId?, stopReason?, textOutput?` |
-| `tool.call_start` | `toolCallId, toolName, args (BlobRef), callId (the LLM call that requested it)` |
+| `loop.turn_start` / `loop.turn_end` | `turnIndex, callId?, stopReason?, textOutput?`. `callId` on `turn_end` is the turn's `llm.request`; it is absent when that request went out before the hub attached |
+| `tool.call_start` | `toolCallId, toolName, args (BlobRef), callId?` (the `llm.request` whose response asked for the call; absent when that request went out before the hub attached) |
 | `tool.call_update` | `toolCallId, partial?` |
 | `tool.call_end` | `toolCallId, result (BlobRef), isError, durationMs` |
 | `tool.persisted` | `toolCallId, toolName, mode ('persisted' \| 'bookended' \| 'persist_failed'), originalSize, keptSize` (characters). An oversized result part at the tool boundary |
