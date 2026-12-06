@@ -127,5 +127,5 @@ Each is a separate decision, not part of the migration. All fit the framework ru
 4. ~~HTTP authentication.~~ Done: `auth` on `McpHttpConfig` (bearer, client credentials, private-key JWT, OAuth provider), `McpAuthorizationRequiredError`, `finishAuth`.
 5. ~~Server instructions.~~ Done: the MCP Server Instructions system prompt section (per-server blocks, server-supplied framing, 4,096-character cap), `serverInstructions: false` opt-out, `getServerInstructions()`.
 6. ~~Elicitation.~~ Done: `setMcpElicitationHandler` on `AgentLoop`, `CortexAgent` and `McpClientManager`; form and URL modes; one handler for both eras; capability declared only with a handler; decline without one.
-7. Live tool-list updates: designed in [mcp-live-tool-updates.md](./mcp-live-tool-updates.md), awaiting review before building.
+7. Live tool-list updates: designed and decided in [mcp-live-tool-updates.md](./mcp-live-tool-updates.md) (apply immediately through pi, no model-specific workarounds), not yet built.
 8. MCP skills and the OpenTelemetry switch stay open work (see `docs/open-work.md`).

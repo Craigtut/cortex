@@ -48,18 +48,6 @@ export interface ExecCompletedEvent extends ExecCompletedInfo {
   ts: number;
 }
 
-/** An MCP server asked for user input, and exec declined it: no one is here to answer. */
-export interface ExecElicitationDeclinedInfo {
-  serverName: string;
-  mode: 'form' | 'url';
-  message: string;
-}
-
-export interface ExecElicitationDeclinedEvent extends ExecElicitationDeclinedInfo {
-  v: 1;
-  type: 'exec.elicitation_declined';
-  ts: number;
-}
 
 /** What a sink writes to. Matches process.stdout and process.stderr. */
 export interface OutputStream {
@@ -73,7 +61,6 @@ export interface ExecSink {
   started(info: ExecStartedInfo): void;
   event(event: SessionStreamEvent): void;
   completed(info: ExecCompletedInfo): void;
-  elicitationDeclined(info: ExecElicitationDeclinedInfo): void;
   /** A diagnostic for a person, never for stdout's reader. */
   notice(message: string): void;
   /** Resolves once everything written has been handed off. */
@@ -100,7 +87,6 @@ export function createJsonSink({ stdout, stderr }: SinkStreams): ExecSink {
     started: (info) => line({ v: 1, type: 'exec.started', ts: Date.now(), ...info } satisfies ExecStartedEvent),
     event: (event) => line(event),
     completed: (info) => line({ v: 1, type: 'exec.completed', ts: Date.now(), ...info } satisfies ExecCompletedEvent),
-    elicitationDeclined: (info) => line({ v: 1, type: 'exec.elicitation_declined', ts: Date.now(), ...info } satisfies ExecElicitationDeclinedEvent),
     notice: (message) => { stderr.write(`${message}\n`); },
     flush: async () => { await Promise.all([drained(stdout), drained(stderr)]); },
   };
@@ -204,10 +190,6 @@ export function createPlainSink({ stdout, stderr }: SinkStreams): ExecSink {
       }
       progress(parts.join(', '));
       if (info.error) progress(`${info.error.category}: ${info.error.message}`);
-    },
-    elicitationDeclined: (info) => {
-      const what = info.mode === 'url' ? 'to open a URL' : 'for input';
-      progress(`mcp: "${oneLine(info.serverName)}" asked ${what} and was declined (no one to answer): ${oneLine(info.message, 200)}`);
     },
     notice: (message) => progress(message),
     flush: async () => { await Promise.all([drained(stdout), drained(stderr)]); },

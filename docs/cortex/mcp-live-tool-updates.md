@@ -1,6 +1,6 @@
 # Live MCP tool-list updates
 
-> **STATUS: DESIGN, awaiting review.** Rewritten December 6, 2026 after tracing the tool path through Cortex, pi-agent-core and pi-ai, and checking how Anthropic, OpenAI, Claude Code and Codex handle tools that appear mid-session. Nothing here is built. Items marked **Verify** need a check before implementation; **Decide** needs an answer.
+> **STATUS: DESIGN, decided.** Rewritten December 6, 2026 after tracing the tool path through Cortex, pi-agent-core and pi-ai, and checking how Anthropic, OpenAI, Claude Code and Codex handle tools that appear mid-session. Nothing here is built.
 
 ## Goal
 
@@ -28,65 +28,37 @@ So on current frontier models, "append the change at the end right away" is alre
 2. **The inline-tools beta can be silently dropped.** An explicit `anthropic-beta` header on the model or request replaces pi's automatic list (`anthropic-messages.js:946-963`), so tool changes quietly fall back to collapsing. Detect and warn, or merge the beta in.
 3. **The `_available_tools` slot costs a near-full cache miss on every model** when its name list changes, because it sits right after the head.
 
-## Proposal: four tiers, chosen per model
+## Decision: apply every change immediately, through pi
 
-### Receiving changes (all tiers)
+Decided December 6, 2026: **no model-specific workarounds.** Cortex does not detect the model and switch strategies. Every tool change, from an MCP server or a consumer, goes into `agent.state.tools` right away and pi renders it. On models with native tool changes (the first rows of the table) the cache is kept; on the rest it breaks, as it always has. If pi gains provider-native deferral upstream, Cortex gets it with no change. Rejected: a Cortex-side deferral hook for older Claude and GPT-5.4/5.5, and a `CallTool` dispatcher with an ephemeral tool list for collapsing transports.
 
-The manager passes `listChanged: { tools: { onChanged } }` to each `Client` (the SDK opens the `subscriptions/listen` stream on 2026-07-28 and debounces). On a change it re-wraps that server's tools with the discovery naming and collision rules, re-fetches with `cacheMode: 'refresh'`, keeps the old list if the refresh fails (Claude Code and Codex both do), and fires tools-changed with the added and removed names. Per-server opt-out: `liveToolUpdates: false`. Consumer changes take the same path and apply immediately.
+## Proposal
 
-### Tier 1: native inline changes (cache kept)
+### Receiving changes
 
-Models in the first two table rows. Apply immediately through `agent.state.tools`; pi does the rest. Needs defect 1 fixed so a mid-turn change reaches the running turn.
+The manager passes `listChanged: { tools: { onChanged } }` to each `Client` (the SDK opens the `subscriptions/listen` stream on 2026-07-28 and debounces). On a change it re-wraps that server's tools with the discovery naming and collision rules, re-fetches with `cacheMode: 'refresh'`, keeps the old list if the refresh fails (Claude Code and Codex both do), and fires tools-changed with the added and removed names. Per-server opt-out: `liveToolUpdates: false`.
 
-### Tier 2: provider-native deferral (cache kept, pending verification)
+### Applying changes
 
-Anthropic's tool search mechanism works on Sonnet 4.5, Haiku 4.5, Opus 4.5 and later, GA with no beta header: tools declared with `defer_loading: true` stay out of the cached prefix, and a tool result can return `tool_reference` blocks that load them. OpenAI's `tool_search` with `defer_loading` works on gpt-5.4 and later and injects loaded tools at the end of the context. This is how Claude Code keeps its tool list byte-stable for late MCP tools (changelog 2.1.267, 2.1.268).
-
-That would cover the older Claude and GPT-5.4/5.5 models in the last row. Two gaps:
-
-- **Verify:** that adding a new `defer_loading` tool to the top-level `tools` array really leaves the cached prefix intact (the docs say deferred tools are excluded from it, which is not quite the same as saying the array may change).
-- **pi does not support it.** pi uses `defer_loading` only for its own placeholder, never for real tools, and the catalog does not flag `supportsToolSearch` on gpt-5.4/5.5 although OpenAI documents tool search for them. Tier 2 needs either an upstream pi change (a per-tool deferred flag rendered natively, and ToolSearch returning `tool_reference`) or a provider hook in Cortex. **Decide:** pursue upstream with pi, or skip Tier 2 for now and let these models use Tier 3.
-
-### Tier 3: dispatcher fallback (cache kept, weaker schema enforcement)
-
-For everything else (Google, Bedrock, OpenRouter, older GPT; older Claude until Tier 2 exists). This is the ephemeral-section idea:
-
-- One `CallTool` dispatcher tool, always registered, so its declaration never changes. Arguments: `{ name, arguments }`.
-- New tools are listed with their schemas in the volatile injections after the cache breakpoint: "These tools were added this session; call them through CallTool."
-- `CallTool` runs the real tool through pi's `runToolCall`, which applies argument validation, `beforeToolCall` (permissions) and `afterToolCall`, so the dispatcher does not bypass the permission system. Tool events and the inspector report the real tool name.
-- When the cache is lost anyway (`isCacheCold()`, a compaction swap, a prompt or slot change, a model switch), the pending tools move into `agent.state.tools` and drop out of the notice.
-- Removed tools: the wrapper answers at once with "Tool x__y is no longer provided by server x", and the tool leaves the declared list at the next cache-lost point. No cache cost.
-
-Costs: the provider does not enforce the schema on a dispatched call (Cortex still validates), and models tend to treat a listed set as complete. Pi's own codemode uses this pattern for MCP tools; mitsuhiko's earlier experiment reported the efficiency gains were not worth it, which matters less here because Tier 3 is a short-lived bridge, not the main path.
-
-### Tier 4: none
-
-`liveToolUpdates: false`, or `policy: 'immediate'` to apply changes at once and accept the cache miss.
+`ToolRegistry.refresh()` runs on every tools-changed event, and the change reaches the running turn (defect 1), so a tool added mid-turn is callable on the next request. Consumer `addTool` / `removeTool` and skill-loaded tools take the same path.
 
 ### Deferred tools
 
-Route newly discovered deferred names through the same mechanism instead of rewriting `_available_tools`: list them in the volatile notice until the next cache-lost point, then fold them into the slot (defect 3). With Tier 2, the slot could eventually be replaced by native deferral altogether.
+Defect 3 is model-independent: any change to the `_available_tools` name list costs a near-full cache miss on every model, because the slot sits right after the head. Fixing it means moving that list out of the early slot region (for example to the volatile injections after the cache breakpoint). That is a general Cortex change, not a model workaround; decide it separately.
 
 ## Consumer surface
 
 ```ts
-interface AgentLoopConfig {
-  toolChanges?: {
-    /** 'cache-aware' (default) picks a tier per model; 'immediate' always applies at once. */
-    policy?: 'cache-aware' | 'immediate';
-  };
-}
-// McpStdioConfig / McpHttpConfig: liveToolUpdates?: boolean (default true)
+// McpStdioConfig / McpHttpConfig
+liveToolUpdates?: boolean; // default true
 ```
 
 ## Build order
 
 1. Defects 1 and 2, with tests.
-2. Receiving `list_changed` in the manager (real-server test: the legacy fixture's `add_tool` already sends it).
-3. Tier 1 end to end on a native model.
-4. Tier 3: `CallTool` on `runToolCall`, the volatile notice, promotion at cache-lost points; deferred-name routing.
-5. Tier 2, if decided, once pi supports it or Cortex has the hook.
-6. Event-bridge and inspector labels: `mcp.tools.changed`, and the reason a pending batch was promoted.
+2. Receiving `list_changed` in the manager (real-server test: the legacy fixture's `add_tool` already sends it), applied immediately end to end.
+3. Event-bridge and inspector label: `mcp.tools.changed` (server, added, removed), so a cache break caused by a tool change is attributed.
+4. Defect 3, if decided.
 
 ## Sources
 

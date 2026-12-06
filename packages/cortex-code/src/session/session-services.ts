@@ -13,7 +13,6 @@ import type {
   CortexAgent,
   CortexAgentConfig,
   McpElicitationHandler,
-  McpElicitationRequest,
   ProviderManager,
   SandboxRung,
   ThinkingLevel,
@@ -68,8 +67,6 @@ export interface SessionServicesOptions {
   getHookHandlers: () => Record<HookEvent, HookHandler[]> | null;
   /** The end-of-work UI, applied once per settled exchange. */
   onWorkSettled: () => void;
-  /** Told about each MCP elicitation declined because there is no app to ask. */
-  onUnattendedElicitation?: (request: McpElicitationRequest) => void;
 }
 
 export interface SessionServices {
@@ -164,7 +161,6 @@ export function createSessionServices(options: SessionServicesOptions): SessionS
   const elicitation = createElicitationHandler({
     getApp,
     promptLock,
-    ...(options.onUnattendedElicitation ? { onUnattended: options.onUnattendedElicitation } : {}),
   });
   const work = new WorkTracker({
     getAgent,

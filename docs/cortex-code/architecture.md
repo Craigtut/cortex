@@ -122,7 +122,7 @@ The composition root for one interactive session (`src/session.ts`). It creates 
 | Model, provider, utility model, thinking effort | `session/model-selection.ts` |
 | `getAuth` credentials over the pi-ai credential store | `providers/api-key-resolver.ts` |
 | Tool and network permission prompts, one prompt at a time | `permissions/prompt-broker.ts` |
-| MCP elicitation: the prompt with a TUI, a reported decline without one | `mcp/elicitation.ts`, `tui/elicitation-prompt.ts` |
+| MCP elicitation: the prompt in the TUI (exec registers no handler) | `mcp/elicitation.ts`, `tui/elicitation-prompt.ts` |
 | Sandbox rung and status | `session/sandbox-state.ts` |
 | Trust gates for project MCP servers, hooks and skills | `session/trust-gates.ts` |
 | MCP config hot reload between turns | `mcp/reload-scheduler.ts` |

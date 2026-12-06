@@ -47,8 +47,12 @@ export interface AgentSetupDeps {
   models: Pick<ModelSelection, 'applyInitialUtilityModel' | 'reconcileEffort'>;
   status: Pick<SessionStatusView, 'refreshEnvironment'>;
   trust: Pick<ProjectTrustGates, 'connectMcpServers' | 'loadHooks' | 'registerSkills'>;
-  /** Answers MCP servers' requests for user input (session-services). */
-  elicitation: McpElicitationHandler;
+  /**
+   * Answers MCP servers' requests for user input (session-services). Omit
+   * when no one can answer (exec): servers are then told this client cannot
+   * elicit and use their own fallbacks.
+   */
+  elicitation?: McpElicitationHandler;
 
   /**
    * Called the moment the agent exists, before anything configures it. The
@@ -104,7 +108,7 @@ export async function setUpAgent(deps: AgentSetupDeps): Promise<AgentSetupResult
   deps.onCreated(agent);
   // Before any MCP server connects: the elicitation capability is declared
   // in the handshake only when a handler is set.
-  agent.setMcpElicitationHandler(deps.elicitation);
+  if (deps.elicitation) agent.setMcpElicitationHandler(deps.elicitation);
   deps.sandbox.applyState(agent.getSandboxState());
 
   if (deps.initialUtilityModelId) {
