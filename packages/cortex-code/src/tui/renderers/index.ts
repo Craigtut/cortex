@@ -18,8 +18,8 @@ export type { ToolTheme } from '../theme.js';
 // Components
 export { ActivityLine } from './activity-line.js';
 export { ToolExecutionComponent } from './tool-execution.js';
-export { ToolGroupComponent } from './tool-group.js';
-export type { ToolGroupKind } from './tool-group.js';
+export { WorkBlock } from './work-block.js';
+export type { WorkRow, WorkRowFactory } from './work-block.js';
 
 // Utilities
 export { collapseContent } from './collapsible-content.js';

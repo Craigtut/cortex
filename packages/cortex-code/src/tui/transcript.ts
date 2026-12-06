@@ -3,8 +3,7 @@ import type { TUI } from '@earendil-works/pi-tui';
 import { stripWorkingTags } from '@animus-labs/cortex';
 import { colors, markdownTheme } from './theme.js';
 import { addSplitFlapBoard } from './split-flap.js';
-import { ToolExecutionComponent } from './renderers/tool-execution.js';
-import { ToolGroupComponent, type ToolGroupKind } from './renderers/tool-group.js';
+import { WorkBlock } from './renderers/work-block.js';
 // Import renderers to trigger their self-registration with the registry
 import './renderers/read-renderer.js';
 import './renderers/edit-renderer.js';
@@ -26,19 +25,6 @@ import type { FreezeDiagnostics } from '../diagnostics/freeze.js';
  * the tool component.
  */
 
-/**
- * Low-signal and work-product tools that fold into a single living group line
- * rather than each getting their own row.
- */
-const GROUPED_TOOLS = new Map<string, ToolGroupKind>([
-  ['Read', 'exploration'],
-  ['Glob', 'exploration'],
-  ['Grep', 'exploration'],
-  ['WebFetch', 'web'],
-  ['Edit', 'changes'],
-  ['Write', 'changes'],
-]);
-
 type TranscriptItemCategory = 'activity' | 'routine-notification' | 'other' | 'spacer' | null;
 
 interface ExpandableTranscriptItem {
@@ -46,8 +32,6 @@ interface ExpandableTranscriptItem {
   toggleExpand(): void;
   dispose(): void;
 }
-
-type ToolTranscriptComponent = ToolExecutionComponent | ToolGroupComponent;
 
 /**
  * Visual severity of a notification. It drives the leading glyph and its color;
@@ -98,9 +82,12 @@ export class TranscriptManager {
   private assistantTurnText = '';
   /** Raw offset where the current visible assistant segment started. */
   private currentAssistantSegmentStart = 0;
-  /** Map of active tool call components by tool call ID. */
-  private toolCalls = new Map<string, ToolTranscriptComponent>();
-  private activeToolGroups = new Map<ToolGroupKind, ToolGroupComponent>();
+  /** The work block each tool call landed in, by tool call ID. */
+  private toolCalls = new Map<string, WorkBlock>();
+  /** Every work block in the transcript, oldest first. */
+  private workBlocks: WorkBlock[] = [];
+  /** The block tool calls are joining now; prose or the turn's end closes it. */
+  private activeBlock: WorkBlock | null = null;
   private lastExpandable: ExpandableTranscriptItem | null = null;
   /** Track running sub-agent IDs for the activity indicator. */
   private runningSubAgents = new Set<string>();
@@ -211,7 +198,7 @@ export class TranscriptManager {
   /** Add a user message to the transcript. */
   addUserMessage(text: string): void {
     this.finalizeCurrentAssistant();
-    this.closeActiveToolGroups();
+    this.closeWorkBlock();
     this.chatContainer.addChild(new Spacer(1));
     this.chatContainer.addChild(new Text(text, 2, 1, colors.userMessageBg));
     this.chatContainer.addChild(new Spacer(1));
@@ -236,7 +223,7 @@ export class TranscriptManager {
     // Strip working tags for display; raw text stays in currentAssistantText
     const displayText = stripWorkingTags(this.currentAssistantText);
     if (displayText.trim()) {
-      this.closeActiveToolGroups();
+      this.closeWorkBlock();
     }
     if (!this.currentAssistantMarkdown) {
       if (!displayText.trim()) {
@@ -267,7 +254,7 @@ export class TranscriptManager {
         : displayText ?? '';
     }
     if (displayText?.trim()) {
-      this.closeActiveToolGroups();
+      this.closeWorkBlock();
     }
     if (finalText !== undefined && displayText?.trim() && !this.currentAssistantMarkdown) {
       this.maybeAddSpacer(false);
@@ -290,26 +277,10 @@ export class TranscriptManager {
     // Freeze current assistant message (Mastra Code pattern)
     this.freezeCurrentAssistant();
 
-    const groupKind = GROUPED_TOOLS.get(toolName);
-    if (groupKind) {
-      const toolGroup = this.getOrCreateToolGroup(groupKind);
-      toolGroup.startToolCall(toolCallId, toolName, args);
-      this.toolCalls.set(toolCallId, toolGroup);
-      this.lastExpandable = toolGroup;
-      this.diagnostics?.recordTranscriptMutation('tool_group_start');
-      this.throttledRender();
-      return;
-    }
-
-    this.closeActiveToolGroups();
-    this.maybeAddSpacer(true);
-
-    const toolComponent = new ToolExecutionComponent(toolName, this.tui);
-    toolComponent.start(args);
-    this.toolCalls.set(toolCallId, toolComponent);
-    this.lastExpandable = toolComponent;
-    this.chatContainer.addChild(toolComponent);
-    this.lastAddedItemCategory = 'activity';
+    const block = this.getOrCreateWorkBlock();
+    block.startToolCall(toolCallId, toolName, args);
+    this.toolCalls.set(toolCallId, block);
+    this.lastExpandable = block;
     this.diagnostics?.recordTranscriptMutation('tool_start');
     this.throttledRender();
   }
@@ -323,9 +294,9 @@ export class TranscriptManager {
 
   /** Update a tool call with streaming partial result. */
   updateToolCall(toolCallId: string, partialResult: unknown): void {
-    const tc = this.toolCalls.get(toolCallId);
-    if (tc instanceof ToolExecutionComponent) {
-      tc.streamUpdate(partialResult);
+    const block = this.toolCalls.get(toolCallId);
+    if (block) {
+      block.updateToolCall(toolCallId, partialResult);
       this.diagnostics?.recordTranscriptMutation('tool_update');
       this.throttledRender();
     }
@@ -333,12 +304,7 @@ export class TranscriptManager {
 
   /** Complete a tool call with its result. */
   completeToolCall(toolCallId: string, result: unknown, details: unknown, durationMs: number): void {
-    const tc = this.toolCalls.get(toolCallId);
-    if (tc instanceof ToolGroupComponent) {
-      tc.completeToolCall(toolCallId, result, details, durationMs);
-    } else if (tc) {
-      tc.complete(result, details, durationMs);
-    }
+    this.toolCalls.get(toolCallId)?.completeToolCall(toolCallId, result, details, durationMs);
     this.currentAssistantText = '';
     this.currentAssistantMarkdown = null;
     this.diagnostics?.recordTranscriptMutation('tool_complete');
@@ -371,12 +337,7 @@ export class TranscriptManager {
 
   /** Fail a tool call with an error. */
   failToolCall(toolCallId: string, error: string, durationMs: number): void {
-    const tc = this.toolCalls.get(toolCallId);
-    if (tc instanceof ToolGroupComponent) {
-      tc.failToolCall(toolCallId, error, durationMs);
-    } else if (tc) {
-      tc.fail(error, durationMs);
-    }
+    this.toolCalls.get(toolCallId)?.failToolCall(toolCallId, error, durationMs);
     this.currentAssistantText = '';
     this.currentAssistantMarkdown = null;
     this.diagnostics?.recordTranscriptMutation('tool_failed');
@@ -404,7 +365,7 @@ export class TranscriptManager {
     message: string,
     options?: { severity?: NotificationSeverity; action?: string },
   ): void {
-    this.closeActiveToolGroups();
+    this.closeWorkBlock();
     const severity = options?.severity ?? this.inferSeverity(title, message);
     const body = message.trim();
     if (body.includes('\n')) {
@@ -418,9 +379,8 @@ export class TranscriptManager {
 
   /** Toggle expand/collapse for the most recent tool (Ctrl+E). */
   toggleExpand(): void {
-    const lastFocused = this.lastExpandable ?? ToolExecutionComponent.lastFocused;
-    if (lastFocused) {
-      lastFocused.toggleExpand();
+    if (this.lastExpandable) {
+      this.lastExpandable.toggleExpand();
       this.tui.requestRender();
     }
   }
@@ -429,7 +389,7 @@ export class TranscriptManager {
   toggleExpandAll(): void {
     // Detect majority state: if any are collapsed, expand all; otherwise collapse all
     let anyCollapsed = false;
-    const components = new Set(this.toolCalls.values());
+    const components = this.workBlocks;
     for (const tc of components) {
       if (!tc.isExpanded) {
         anyCollapsed = true;
@@ -452,8 +412,8 @@ export class TranscriptManager {
       clearTimeout(this.renderTimer);
       this.renderTimer = null;
     }
-    for (const tc of new Set(this.toolCalls.values())) {
-      tc.dispose();
+    for (const block of this.workBlocks) {
+      block.dispose();
     }
     this.chatContainer.clear();
     this.currentAssistantMarkdown = null;
@@ -461,7 +421,8 @@ export class TranscriptManager {
     this.assistantTurnText = '';
     this.currentAssistantSegmentStart = 0;
     this.toolCalls.clear();
-    this.activeToolGroups.clear();
+    this.workBlocks = [];
+    this.activeBlock = null;
     this.lastExpandable = null;
     this.runningSubAgents.clear();
     this.lastAddedItemCategory = null;
@@ -608,32 +569,21 @@ export class TranscriptManager {
     return fullDisplayText;
   }
 
-  private getOrCreateToolGroup(groupKind: ToolGroupKind): ToolGroupComponent {
-    const activeGroup = this.activeToolGroups.get(groupKind);
-    if (activeGroup) {
-      return activeGroup;
-    }
-
-    for (const [kind, group] of this.activeToolGroups) {
-      if (kind !== groupKind) {
-        group.close();
-        this.activeToolGroups.delete(kind);
-      }
-    }
-
+  private getOrCreateWorkBlock(): WorkBlock {
+    if (this.activeBlock) return this.activeBlock;
     this.maybeAddSpacer(true);
-    const group = new ToolGroupComponent(groupKind);
-    this.chatContainer.addChild(group);
-    this.activeToolGroups.set(groupKind, group);
+    const block = WorkBlock.forTui(this.tui);
+    this.chatContainer.addChild(block);
+    this.workBlocks.push(block);
+    this.activeBlock = block;
     this.lastAddedItemCategory = 'activity';
-    return group;
+    return block;
   }
 
-  closeActiveToolGroups(): void {
-    for (const group of this.activeToolGroups.values()) {
-      group.close();
-    }
-    this.activeToolGroups.clear();
+  /** End the current stretch of work: prose, a notification, or the turn's end follows. */
+  closeWorkBlock(): void {
+    this.activeBlock?.close();
+    this.activeBlock = null;
   }
 
   /**

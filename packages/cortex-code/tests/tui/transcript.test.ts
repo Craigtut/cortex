@@ -67,48 +67,32 @@ vi.mock('../../src/tui/renderers/glob-renderer.js', () => ({}));
 vi.mock('../../src/tui/renderers/web-fetch-renderer.js', () => ({}));
 vi.mock('../../src/tui/renderers/sub-agent-renderer.js', () => ({}));
 vi.mock('../../src/tui/renderers/task-output-renderer.js', () => ({}));
-vi.mock('../../src/tui/renderers/tool-execution.js', () => ({
-  ToolExecutionComponent: class MockToolExecutionComponent {
-    static lastFocused: MockToolExecutionComponent | null = null;
+vi.mock('../../src/tui/renderers/work-block.js', () => ({
+  WorkBlock: class MockWorkBlock {
     isExpanded = false;
-
-    constructor(..._args: unknown[]) {}
-
-    start(): void {}
-    streamUpdate(): void {}
-    complete(): void {}
-    fail(): void {}
-
-    toggleExpand(): void {
-      this.isExpanded = !this.isExpanded;
-    }
-
-    dispose(): void {
-      toolDisposeSpy();
-    }
-  },
-}));
-
-vi.mock('../../src/tui/renderers/tool-group.js', () => ({
-  ToolGroupComponent: class MockToolGroupComponent {
-    readonly groupKind: string;
-    isExpanded = false;
-    starts: string[] = [];
+    closed = false;
+    starts: Array<[string, string]> = [];
     completeArgs: unknown[][] = [];
 
-    constructor(groupKind: string) {
-      this.groupKind = groupKind;
+    static forTui(): MockWorkBlock {
+      return new MockWorkBlock();
     }
 
-    startToolCall(id: string): void {
-      this.starts.push(id);
+    startToolCall(id: string, toolName: string): void {
+      this.starts.push([id, toolName]);
     }
+
+    updateToolCall(): void {}
 
     completeToolCall(...args: unknown[]): void {
       this.completeArgs.push(args);
     }
+
     failToolCall(): void {}
-    close(): void {}
+
+    close(): void {
+      this.closed = true;
+    }
 
     toggleExpand(): void {
       this.isExpanded = !this.isExpanded;
@@ -172,19 +156,40 @@ describe('TranscriptManager', () => {
     expect(chat.children).toHaveLength(1);
   });
 
-  it('groups consecutive exploration tools into one transcript row', () => {
+  type Block = { starts: Array<[string, string]>; completeArgs: unknown[][]; closed: boolean };
+
+  it('folds every tool call between two pieces of prose into one work block', () => {
     const chat = new Container();
     const tui = { requestRender: requestRenderSpy };
     const transcript = new TranscriptManager(chat as never, tui as never);
 
-    transcript.startToolCall('tool-1', 'Glob', { pattern: '**/*.ts' });
-    transcript.completeToolCall('tool-1', {}, { totalCount: 3 }, 10);
-    transcript.startToolCall('tool-2', 'Read', { file_path: '/tmp/project/src/index.ts' });
+    transcript.startToolCall('tool-1', 'Grep', { pattern: 'x' });
+    transcript.completeToolCall('tool-1', {}, { totalMatches: 3 }, 10);
+    transcript.startToolCall('tool-2', 'Bash', { command: 'npm test' });
+    transcript.startToolCall('tool-3', 'Read', { file_path: '/tmp/project/src/index.ts' });
+    transcript.startToolCall('tool-4', 'mcp__github__search', {});
 
     expect(chat.children).toHaveLength(1);
+    expect((chat.children[0] as Block).starts.map(([, name]) => name)).toEqual(['Grep', 'Bash', 'Read', 'mcp__github__search']);
   });
 
-  it('forwards the tool result (not just details) to the grouped component', () => {
+  it('closes the block at visible prose and starts a new one after it', () => {
+    const chat = new Container();
+    const tui = { requestRender: requestRenderSpy };
+    const transcript = new TranscriptManager(chat as never, tui as never);
+
+    transcript.startToolCall('tool-1', 'Read', { file_path: '/a.ts' });
+    transcript.startAssistantMessage();
+    transcript.appendAssistantChunk('Let me check the registry next.');
+    transcript.startToolCall('tool-2', 'Bash', { command: 'npm view x' });
+
+    const blocks = chat.children.filter((child): child is Block => Array.isArray((child as Block).starts));
+    expect(blocks).toHaveLength(2);
+    expect(blocks[0]!.closed).toBe(true);
+    expect(blocks[1]!.closed).toBe(false);
+  });
+
+  it('forwards the tool result (not just details) to the work block', () => {
     const chat = new Container();
     const tui = { requestRender: requestRenderSpy };
     const transcript = new TranscriptManager(chat as never, tui as never);
@@ -194,14 +199,13 @@ describe('TranscriptManager', () => {
     const details = { filePath: '/etc/hosts', isCreate: false, bytesWritten: 0, diff: null };
     transcript.completeToolCall('w-1', result, details, 5);
 
-    // The grouped component must receive (id, result, details, durationMs) so it
-    // can detect a refusal and show the message. Dropping result was the bug.
-    const group = chat.children[0] as { completeArgs: unknown[][] };
-    expect(group.completeArgs).toHaveLength(1);
-    expect(group.completeArgs[0]).toEqual(['w-1', result, details, 5]);
+    // The block must receive (id, result, details, durationMs) so the row can
+    // detect a refusal and show the message. Dropping result was a past bug.
+    const block = chat.children[0] as Block;
+    expect(block.completeArgs).toEqual([['w-1', result, details, 5]]);
   });
 
-  it('keeps exploration grouped across hidden assistant turns', () => {
+  it('keeps one block across hidden assistant turns', () => {
     const chat = new Container();
     const tui = { requestRender: requestRenderSpy };
     const transcript = new TranscriptManager(chat as never, tui as never);
@@ -325,7 +329,7 @@ describe('TranscriptManager', () => {
     expect(activity.children).toHaveLength(0);
   });
 
-  it('disposes transcript rows when clearing', () => {
+  it('disposes work blocks when clearing', () => {
     const chat = new Container();
     const tui = { requestRender: requestRenderSpy };
     const transcript = new TranscriptManager(chat as never, tui as never);
@@ -335,8 +339,10 @@ describe('TranscriptManager', () => {
       instructions: 'do work',
       background: true,
     });
+    // Both calls landed in one block; clearing disposes it, and it its rows.
+    expect(chat.children).toHaveLength(1);
     transcript.clear();
 
-    expect(toolDisposeSpy).toHaveBeenCalledTimes(2);
+    expect(toolDisposeSpy).toHaveBeenCalledTimes(1);
   });
 });

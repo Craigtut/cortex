@@ -288,7 +288,7 @@ export class App {
    * is pinned, so the prompt is visible even while the transcript is scrolled.
    */
   private showPrompt(prompt: InlinePromptComponent): void {
-    this.transcript.closeActiveToolGroups();
+    this.transcript.closeWorkBlock();
     this.promptContainer.addChild(prompt);
     this.editor.activePermissionPrompt = prompt;
     this.diagnostics?.recordTranscriptMutation('permission_prompt_added');

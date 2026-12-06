@@ -375,7 +375,7 @@ export class Session {
    * waiting for me". Fires once per settled exchange, not once per loop.
    */
   private applyWorkSettledUi(): void {
-    this.app?.transcript.closeActiveToolGroups();
+    this.app?.transcript.closeWorkBlock();
     this.app?.hideStatusSpinner();
     this.app?.focusEditor();
     void this.activity.recordAwaitingInput();

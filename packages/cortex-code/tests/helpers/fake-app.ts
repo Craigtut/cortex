@@ -53,7 +53,7 @@ export function createFakeApp(): FakeApp {
         calls.push('transcript.finalizeAssistantMessage');
         finalized.push(text);
       }),
-      closeActiveToolGroups: record('transcript.closeActiveToolGroups'),
+      closeWorkBlock: record('transcript.closeWorkBlock'),
       startToolCall: record('transcript.startToolCall'),
       updateToolCall: record('transcript.updateToolCall'),
       completeToolCall: record('transcript.completeToolCall'),

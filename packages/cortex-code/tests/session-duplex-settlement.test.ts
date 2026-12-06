@@ -141,7 +141,7 @@ describe('passthrough: the mode cortex-code actually ships is unchanged', () => 
     await turn;
     await waitUntil(() => !internals.work.isRunning, 2000, 'session settles');
     expect(app.spinnerVisible).toBe(false);
-    expect(app.calls).toContain('transcript.closeActiveToolGroups');
+    expect(app.calls).toContain('transcript.closeWorkBlock');
   });
 
   it('steers a second message typed into a running turn', async () => {

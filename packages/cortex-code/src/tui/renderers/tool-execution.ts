@@ -21,14 +21,21 @@ import type {
 
 const SPINNER_INTERVAL_MS = 250;
 
+export interface ToolExecutionOptions {
+  /**
+   * Render only the header line until expanded. A row inside a work block is
+   * already a level down: its output (a preview, an error body) is one more
+   * expand away, not shown by default.
+   */
+  headerOnlyUntilExpanded?: boolean;
+}
+
 interface SpinnerGroup {
   components: Set<ToolExecutionComponent>;
   timer: ReturnType<typeof setInterval> | null;
 }
 
 export class ToolExecutionComponent implements Component {
-  /** Tracks the most recently started tool for Ctrl+E toggle. */
-  static lastFocused: ToolExecutionComponent | null = null;
   private static readonly spinnerGroups = new Map<TUI, SpinnerGroup>();
 
   private readonly box = new ActivityLine();
@@ -49,10 +56,18 @@ export class ToolExecutionComponent implements Component {
   private lastStreamUpdate?: unknown;
   private resultTokens?: number;
 
-  constructor(toolName: string, tui?: TUI) {
+  private readonly headerOnlyUntilExpanded: boolean;
+
+  constructor(toolName: string, tui?: TUI, options: ToolExecutionOptions = {}) {
     this.toolName = toolName;
     this.renderer = getRenderer(toolName);
     this.tui = tui ?? null;
+    this.headerOnlyUntilExpanded = options.headerOnlyUntilExpanded === true;
+  }
+
+  /** Current lifecycle status; a soft rejection (an Edit that changed nothing) reads as error. */
+  get toolStatus(): ToolStatus {
+    return this.status;
   }
 
   /**
@@ -62,7 +77,6 @@ export class ToolExecutionComponent implements Component {
     this.args = args;
     this.status = 'pending';
     this.startTime = Date.now();
-    ToolExecutionComponent.lastFocused = this;
     this.startSpinner();
     this.rebuildDisplay();
   }
@@ -140,7 +154,8 @@ export class ToolExecutionComponent implements Component {
   }
 
   render(width: number): string[] {
-    return this.box.render(width);
+    const lines = this.box.render(width);
+    return this.headerOnlyUntilExpanded && !this.expanded ? lines.slice(0, 1) : lines;
   }
 
   dispose(): void {
