@@ -486,6 +486,7 @@ Muted warning. The session continues without those tools. The agent is informed 
 | Ctrl+C | Anywhere | Interrupt current operation |
 | Ctrl+E | Editor | Expand or collapse the latest work block (fullscreen: click it, then click a call for its output) |
 | Ctrl+Shift+E | Editor | Expand or collapse every work block |
+| Ctrl+G | Editor | Browse running subagents (Up/Down to select, Enter to open, Esc to close) |
 | PageUp/PageDown | Fullscreen | Scroll the transcript one page |
 | Ctrl+Home/Ctrl+End | Fullscreen | Jump to the top or the latest output |
 | Ctrl+Up/Ctrl+Down | Fullscreen | Jump to the previous or next prompt |
@@ -520,7 +521,6 @@ Cortex Code uses a JSON theme system (implemented at the application level, not 
     "tokenCritical": "#FF6B6B",
     "spinnerColor": "#00E5CC",
     "codeBackground": "#1a1a2e"
-| Ctrl+G | Editor | Browse running subagents (Up/Down to select, Enter to open, Esc to close) |
   }
 }
 ```

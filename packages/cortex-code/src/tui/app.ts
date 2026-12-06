@@ -94,8 +94,8 @@ export class App {
       onExitHint: () => this.statusBar.showHint('Press Ctrl+C again to exit', 500),
       onToggleExpand: () => this.transcript.toggleExpand(),
       onToggleExpandAll: () => this.transcript.toggleExpandAll(),
-      onInputActivity: (kind) => this.diagnostics?.recordKeypress(kind),
       onSubAgentInput: (data) => this.transcript.subAgents.handleInput(data),
+      onInputActivity: (kind) => this.diagnostics?.recordKeypress(kind),
     };
     this.editor = new CustomEditor(this.tui, editorTheme, editorCallbacks, cwd);
 
@@ -117,8 +117,8 @@ export class App {
       this.tui,
       this.activityContainer,
       this.diagnostics,
-    );
       () => !this.editor.activePermissionPrompt && !this.tui.hasOverlay(),
+    );
     this.transcript.setHoverTracker(hover);
     this.transcript.onRunCommand = (command) => callbacks.onSubmit(command);
   }
@@ -133,8 +133,8 @@ export class App {
   beginShutdown(): void {
     if (this.shuttingDown || this.stopped) return;
     this.shuttingDown = true;
-    this.tui.addInputListener(() => ({ consume: true }));
     this.transcript.subAgents.closeDetails();
+    this.tui.addInputListener(() => ({ consume: true }));
     this.tui.setFocus(null);
     this.hideStatusSpinner();
     this.statusBar.showShutdown();
@@ -152,8 +152,8 @@ export class App {
   stop(): void {
     if (this.stopped) return;
     this.stopped = true;
-    this.hideStatusSpinner();
     this.transcript.subAgents.closeDetails();
+    this.hideStatusSpinner();
     this.statusBar.destroy();
     this.diagnostics?.stop();
     this.host.stop();
@@ -315,6 +315,7 @@ export class App {
    * is pinned, so the prompt is visible even while the transcript is scrolled.
    */
   private showPrompt(prompt: InlinePromptComponent): void {
+    this.transcript.subAgents.closeDetails();
     this.transcript.closeWorkBlock();
     this.promptContainer.addChild(prompt);
     this.editor.activePermissionPrompt = prompt;
@@ -331,4 +332,3 @@ export class App {
     this.tui.requestRender();
   }
 }
-    this.transcript.subAgents.closeDetails();
