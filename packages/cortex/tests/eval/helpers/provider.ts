@@ -3,8 +3,7 @@
  *
  * Wraps pi-ai to provide:
  *   - Model resolution (Haiku for evals)
- *   - completeFn compatible with Cortex's CompleteFn type
- *   - Usage extraction from pi-ai AssistantMessage responses
+ *   - Tracked completions with usage extraction from pi-ai AssistantMessage responses
  *   - Automatic authentication via the auth module
  */
 
@@ -14,7 +13,6 @@ import type { CortexUsage } from '../../../src/types.js';
 import { streamModel } from '../../../src/model-runtime.js';
 import type { ModelRequestOptions } from '../../../src/model-runtime.js';
 import { assistantText, assistantUsage } from '../../../src/pi-message.js';
-import type { CompleteFn } from '../../../src/compaction/observational/types.js';
 import { costTracker } from './cost-tracker.js';
 import {
   resolveEvalApiKey,
@@ -104,17 +102,4 @@ export async function evalComplete(
   }
 
   return { text, usage, raw: result };
-}
-
-/**
- * Create a CompleteFn compatible with Cortex's compaction system.
- * Wraps evalComplete to match the (context) => Promise<string> signature.
- *
- * @param providerName - Provider to use (default: 'anthropic')
- */
-export function createEvalCompleteFn(providerName: string = DEFAULT_EVAL_PROVIDER): CompleteFn {
-  return async (context) => {
-    const { text } = await evalComplete(context, undefined, providerName);
-    return text;
-  };
 }

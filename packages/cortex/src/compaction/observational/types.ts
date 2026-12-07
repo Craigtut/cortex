@@ -554,29 +554,6 @@ export interface ContinuationHint {
 }
 
 /**
- * Internal state for the buffering coordinator.
- *
- * Tracks the observation watermark, accumulated chunks, and in-flight
- * async operations for both the observer and reflector.
- */
-export interface BufferState {
-  /**
-   * Index into agent.state.messages marking where the last completed
-   * observation ended. Messages from this index onward are "unobserved."
-   */
-  watermark: number;
-
-  /** Completed observation chunks awaiting activation. */
-  chunks: ObservationChunk[];
-
-  /** Promise for the currently in-flight async observer call, or null. */
-  inFlightObserver: Promise<ObserverOutput | null> | null;
-
-  /** Promise for the currently in-flight async reflector call, or null. */
-  inFlightReflector: Promise<ReflectorOutput | null> | null;
-}
-
-/**
  * Observational memory as the loop and consumers reach it: configuration,
  * events, persisted state, status, and the reconciliation hooks for source
  * rewrites the loop makes itself. The passes that rewrite context

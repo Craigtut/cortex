@@ -324,8 +324,6 @@ function buildConfig(overrides: Partial<AgentLoopConfig> = {}): AgentLoopConfig 
     model: wrapModel(rawModel, rawModel.provider, rawModel.name, 200_000),
     workingDirectory: '/tmp/tool-search-test',
     slots: [],
-    // Use classic compaction strategy to avoid the `_observations` slot
-    // distracting from deferred tool slot placement assertions.
     ...overrides,
   };
 }

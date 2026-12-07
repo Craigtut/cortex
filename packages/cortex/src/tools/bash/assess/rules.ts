@@ -8,7 +8,7 @@
  * Windows each supply a pair; see `posix-rules.ts` and `windows-rules.ts`.
  */
 
-import type { ParsedCommand, ParsedScript, Redirect, Word } from '../parse/model.js';
+import type { ParsedCommand, Redirect, Word } from '../parse/model.js';
 import type { WriteLocation } from './locations.js';
 import type { WriteTarget } from './write-targets.js';
 
@@ -129,5 +129,3 @@ export interface AssessRules {
   paths: PathRules;
   shell: ShellRules;
 }
-
-export type RulesFor = (script: ParsedScript, context: AssessContext) => AssessRules;
