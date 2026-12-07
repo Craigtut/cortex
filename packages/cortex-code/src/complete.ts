@@ -7,8 +7,10 @@ import {
   structuredCompletionRequest,
   parseSchemaCompletion,
   parseStructuredOutput,
+  THINKING_LEVEL_ORDER,
   type CortexModel,
   type ModelAuth,
+  type ThinkingLevel,
 } from '@animus-labs/cortex';
 
 import { loadConfig } from './config/config.js';
@@ -28,6 +30,7 @@ interface CompleteArgs {
   pretty: boolean;
   /** Where to write what the call used: provider, model, tokens and cost. */
   usageFile: string | undefined;
+  thinkingLevel: ThinkingLevel | undefined;
   help: boolean;
 }
 
@@ -38,6 +41,8 @@ export interface CompletionUsageRecord {
   model: string;
   /** The model the provider says answered, when it says. */
   responseModel?: string;
+  /** The thinking level asked for with --thinking. */
+  thinkingLevel?: ThinkingLevel;
   usage: { input: number; output: number; cacheRead: number; cacheWrite: number; costUsd: number | null };
 }
 
@@ -85,14 +90,15 @@ export async function runComplete(argv: string[], options: { version: string }):
     systemPrompt,
     prompt,
     schema,
+    thinkingLevel: args.thinkingLevel,
   });
 
   const output = schema !== null ? JSON.stringify(result, null, args.pretty ? 2 : 0) : String(result);
-  if (args.usageFile) await writeFile(args.usageFile, `${JSON.stringify(usageRecord(resolved, message))}\n`);
+  if (args.usageFile) await writeFile(args.usageFile, `${JSON.stringify(usageRecord(resolved, message, args.thinkingLevel))}\n`);
   process.stdout.write(`${output}\n`);
 }
 
-function usageRecord(resolved: ResolvedCompletionModel, message: unknown): CompletionUsageRecord {
+function usageRecord(resolved: ResolvedCompletionModel, message: unknown, thinkingLevel: ThinkingLevel | undefined): CompletionUsageRecord {
   const msg = (message && typeof message === 'object' ? message : {}) as Record<string, unknown>;
   const usage = (msg['usage'] && typeof msg['usage'] === 'object' ? msg['usage'] : {}) as Record<string, unknown>;
   const count = (key: string): number => typeof usage[key] === 'number' ? usage[key] : 0;
@@ -101,6 +107,7 @@ function usageRecord(resolved: ResolvedCompletionModel, message: unknown): Compl
     provider: resolved.provider,
     model: resolved.modelId,
     ...(typeof msg['responseModel'] === 'string' ? { responseModel: msg['responseModel'] } : {}),
+    ...(thinkingLevel !== undefined ? { thinkingLevel } : {}),
     usage: {
       input: count('input'),
       output: count('output'),
@@ -123,6 +130,7 @@ function parseCompleteArgs(argv: string[]): CompleteArgs {
     usePrimary: false,
     pretty: false,
     usageFile: undefined,
+    thinkingLevel: undefined,
     help: false,
   };
 
@@ -159,6 +167,14 @@ function parseCompleteArgs(argv: string[]): CompleteArgs {
       case '--usage-file':
         args.usageFile = requireValue(argv, ++i, '--usage-file');
         break;
+      case '--thinking': {
+        const level = requireValue(argv, ++i, '--thinking');
+        if (!(THINKING_LEVEL_ORDER as readonly string[]).includes(level)) {
+          throw new Error(`--thinking must be one of ${THINKING_LEVEL_ORDER.join(', ')}`);
+        }
+        args.thinkingLevel = level as ThinkingLevel;
+        break;
+      }
       case '--help':
       case '-h':
         args.help = true;
@@ -257,13 +273,17 @@ async function completeWithModel(input: {
   systemPrompt: string;
   prompt: string;
   schema: unknown | null;
+  thinkingLevel: ThinkingLevel | undefined;
 }): Promise<{ value: unknown; message: unknown }> {
   const toolName = 'structured_output';
   const context: Record<string, unknown> = {
     systemPrompt: input.systemPrompt,
     messages: [{ role: 'user', content: input.prompt, timestamp: Date.now() }],
   };
-  const completeOptions: Record<string, unknown> = input.auth ? { auth: input.auth } : {};
+  const completeOptions: Record<string, unknown> = {
+    ...(input.auth ? { auth: input.auth } : {}),
+    ...(input.thinkingLevel !== undefined ? { thinkingLevel: input.thinkingLevel } : {}),
+  };
   if (input.schema !== null) {
     const request = structuredCompletionRequest(input.model, input.schema, {
       name: toolName, description: 'Produce structured output', parameters: input.schema,
@@ -377,6 +397,8 @@ Options:
   --primary                Use the primary model instead of the utility model
   --pretty                 Pretty-print structured JSON
   --usage-file <path>      Write the provider, model, tokens and cost of the call as JSON
+  --thinking <level>       How hard the model thinks: off, minimal, low, medium, high, xhigh
+                           or max. A level the model lacks becomes the nearest it has.
   --help                   Show this help
 `.trim());
 }
