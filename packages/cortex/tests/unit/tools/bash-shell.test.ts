@@ -5,6 +5,7 @@ import { selectShell } from '../../../src/tools/bash/shell.js';
 vi.mock('node:fs', async importOriginal => ({
   ...await importOriginal<typeof import('node:fs')>(),
   accessSync: vi.fn(),
+  readFileSync: vi.fn(),
 }));
 
 const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
@@ -80,5 +81,52 @@ describe('Windows shell discovery', () => {
 
   it('preserves an explicit shell override', () => {
     expect(selectShell('D:\\Custom\\pwsh.exe').shell).toBe('D:\\Custom\\pwsh.exe');
+  });
+});
+
+describe('Unix shell selection', () => {
+  const shells = (...listed: string[]) => {
+    vi.mocked(fs.readFileSync).mockImplementation(((file: unknown) => {
+      if (String(file) === '/etc/shells') return `# shells\n${listed.join('\n')}\n`;
+      throw new Error('ENOENT');
+    }) as typeof fs.readFileSync);
+  };
+
+  beforeEach(() => {
+    Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true });
+  });
+
+  it('uses a bash login shell that the system lists', () => {
+    process.env = { SHELL: '/opt/local/bin/bash' };
+    shells('/bin/bash', '/opt/local/bin/bash');
+    installed('/bin/bash');
+    expect(selectShell()).toEqual({ shell: '/opt/local/bin/bash', args: ['-c'] });
+  });
+
+  // The safety checks read commands as bash, so what runs has to be bash.
+  it.each(['/bin/zsh', '/usr/local/bin/fish', '/bin/tcsh', '/usr/bin/pwsh'])('passes over %s for bash', (login) => {
+    process.env = { SHELL: login };
+    shells(login, '/bin/bash');
+    installed('/bin/bash', '/bin/sh');
+    expect(selectShell()).toEqual({ shell: '/bin/bash', args: ['-c'] });
+  });
+
+  it('does not trust a bash the system does not list', () => {
+    process.env = { SHELL: '/tmp/bash' };
+    shells('/bin/bash', '/bin/zsh');
+    installed('/bin/bash');
+    expect(selectShell().shell).toBe('/bin/bash');
+  });
+
+  it('falls back to sh where there is no bash', () => {
+    process.env = { SHELL: '/bin/zsh' };
+    shells('/bin/zsh');
+    installed('/bin/sh');
+    expect(selectShell()).toEqual({ shell: '/bin/sh', args: ['-c'] });
+  });
+
+  it('keeps an explicit shell', () => {
+    process.env = { SHELL: '/bin/bash' };
+    expect(selectShell('/bin/zsh')).toEqual({ shell: '/bin/zsh', args: ['-c'] });
   });
 });

@@ -45,15 +45,20 @@ export function selectShell(customShellPath?: string): ShellConfig {
   return selectUnixShell();
 }
 
+/** Shells that read a command the way the command safety checks do. */
+const POSIX_SHELL_NAMES = new Set(['bash', 'sh', 'dash', 'ash']);
+
+/**
+ * The Bash tool runs bash. The safety checks read a command as bash would, and
+ * what they read has to be what runs: zsh and fish give some of the same text
+ * another meaning (a zsh glob qualifier can run code). So a login shell that is
+ * not bash is passed over for `/bin/bash`. `PATH` and the rest of the
+ * environment are inherited either way.
+ */
 function selectUnixShell(): ShellConfig {
   const userShell = process.env['SHELL'];
 
-  if (userShell) {
-    // Reject fish (incompatible with common bashisms)
-    if (userShell.endsWith('/fish')) {
-      return findUnixFallback();
-    }
-
+  if (userShell && POSIX_SHELL_NAMES.has(path.basename(userShell))) {
     // Validate against /etc/shells
     const trusted = readTrustedShells();
     if (trusted.size === 0 || trusted.has(userShell)) {
