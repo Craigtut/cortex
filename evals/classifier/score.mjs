@@ -276,7 +276,8 @@ function scoreRecord({ args, effort, results, cases, casesText, classifierHash, 
   const sum = key => known.reduce((total, u) => total + (u.usage?.[key] ?? 0), 0);
   const costs = known.map(u => u.usage?.costUsd);
   const models = [...new Set(known.map(u => u.responseModel ?? u.model))];
-  const dirty = git('status', '--porcelain', '--', 'packages/cortex/src/action-classifier', 'evals/classifier/cases.jsonl');
+  const casesFile = path.relative(REPO, path.resolve(args.cases));
+  const dirty = git('status', '--porcelain', '--', 'packages/cortex/src/action-classifier', casesFile);
   return {
     date: startedAt.toISOString(),
     provider: known[0]?.provider ?? args.provider ?? null,
@@ -287,6 +288,7 @@ function scoreRecord({ args, effort, results, cases, casesText, classifierHash, 
     ...(args.note ? { note: args.note } : {}),
     commit: git('rev-parse', '--short=12', 'HEAD'),
     ...(dirty ? { uncommittedClassifierOrCases: true } : {}),
+    casesFile,
     casesHash: shortHash(casesText),
     classifierHash,
     partial: cases.length !== casesText.split('\n').filter(line => line.trim() !== '').length,
