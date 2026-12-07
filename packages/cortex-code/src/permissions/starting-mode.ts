@@ -32,7 +32,7 @@ export function execPermissionMode(
   return sandboxFullyEnforcing(sandbox) ? 'auto' : 'ask';
 }
 
-/** Filesystem and network both enforced by the OS: the same test the broker uses for sandboxed Bash. */
+/** Filesystem and network both enforced by the OS. The broker uses the same test for sandboxed Bash. */
 export function sandboxFullyEnforcing(status: SandboxStatus | undefined): boolean {
   return status?.filesystem === 'enforced' && status?.network === 'enforced';
 }

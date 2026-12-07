@@ -29,6 +29,7 @@ import { preflightPermission, type PreflightDeps } from './preflight.js';
 import type { ActionJudge } from './action-judge.js';
 import { ReadGrants } from './read-grants.js';
 import type { PermissionMode } from './mode.js';
+import { sandboxFullyEnforcing } from './starting-mode.js';
 import { isPathWithinRealCwd } from './path-containment.js';
 import {
   NetworkAccessController,
@@ -166,9 +167,7 @@ export class PermissionBroker {
       // auto-run inside the OS boundary instead of prompting. Gate on BOTH axes:
       // a filesystem-only backend (fs enforced but network none) must keep
       // prompting rather than auto-run with open egress.
-      sandboxBashEnforced:
-        sandboxStatus?.filesystem === 'enforced' &&
-        sandboxStatus?.network === 'enforced',
+      sandboxBashEnforced: sandboxFullyEnforcing(sandboxStatus),
       // Broad read auto-approve for Read/Grep/Glob, matching the sandboxed
       // shell's view: reads are broad by policy design, denyRead is the only
       // read-side restriction. Requires FULL filesystem enforcement, not
