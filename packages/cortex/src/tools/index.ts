@@ -101,6 +101,12 @@ export { findCatastrophicCommand } from './bash/catastrophic.js';
 export { assessBashCommand, type BashAssessContext } from './bash/assess/assess-command.js';
 export { describeConcern } from './bash/assess/describe.js';
 export { proveReadOnly, type ReadOnlyProof, type ReadScope } from './bash/assess/read-only.js';
+export {
+  listShellCommands,
+  type ListedCommand,
+  type ListShellCommandsOptions,
+  type ShellCommandListing,
+} from './bash/list-commands.js';
 export type { CommandAssessment, Concern } from './bash/assess/assess.js';
 export type {
   CatastrophicCategory,
