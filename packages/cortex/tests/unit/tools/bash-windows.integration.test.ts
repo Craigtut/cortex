@@ -17,7 +17,9 @@ const shells = [
 ];
 
 // Real process tests, runnable on the Windows runner without credentials.
-describe.skipIf(process.platform !== 'win32').each(shells)('$name execution', ({ shellPath }) => {
+// A cold Windows PowerShell 5.1 start on a CI runner has taken from 2 to 10
+// seconds, so these tests get more room than the default 10.
+describe.skipIf(process.platform !== 'win32').each(shells)('$name execution', { timeout: 30_000 }, ({ shellPath }) => {
   let directory: string;
   let tool: ReturnType<typeof createBashTool>;
 
@@ -29,7 +31,8 @@ describe.skipIf(process.platform !== 'win32').each(shells)('$name execution', ({
   });
 
   afterEach(() => {
-    fs.rmSync(directory, { recursive: true, force: true });
+    // A shell that is still exiting keeps the folder open for a moment.
+    fs.rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   });
 
   it('spawns PowerShell and can run a second command in the captured directory', async () => {
@@ -84,7 +87,8 @@ describe.skipIf(process.platform !== 'win32')('command assessment on a Windows h
   });
 
   afterEach(() => {
-    fs.rmSync(directory, { recursive: true, force: true });
+    // A shell that is still exiting keeps the folder open for a moment.
+    fs.rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   });
 
   const assess = (command: string) => assessBashCommand(command, { cwd: directory, projectRoots: [directory] });
