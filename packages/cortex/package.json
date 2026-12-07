@@ -83,6 +83,7 @@
     "@types/turndown": "^5.0.5",
     "pdf-lib": "^1.17.1",
     "tree-sitter-bash": "0.25.1",
+    "tree-sitter-powershell": "0.26.6",
     "typescript": "^5.6.0",
     "vitest": "^2.1.0"
   }
