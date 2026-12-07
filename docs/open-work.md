@@ -4,7 +4,7 @@ Work we've decided to do later, in one place. Each item says what it is, what wo
 
 ## In progress
 
-- **Evals: first Terminal-Bench run.** `cortex exec` has run live in both modes and the Harbor adapter in `evals/` has run a trial in Docker. The 5-task smoke run is done. The `tb2-baseline` pass scored 40 of 83 (48%), well below published Terminal-Bench 2.0 harness scores. Next: fix the Bash safety false positives it found, decide whether `--yolo` may write system directories, pick a dev subset. See [evals/README.md](./evals/README.md).
+- **Evals: first Terminal-Bench run.** `cortex exec` has run live in both modes and the Harbor adapter in `evals/` has run a trial in Docker. The 5-task smoke run is done. The `tb2-baseline` pass scored 40 of 83 (48%), well below published Terminal-Bench 2.0 harness scores. The Bash safety false positives it found are fixed by the command safety redesign. Next, with maintainer approval: a dev-subset run in auto mode ([command-safety-design.md](./cortex/command-safety-design.md), build step 9).
 
 ## Headless and embedding (Cortex Code)
 
@@ -35,7 +35,9 @@ See [evals/README.md](./evals/README.md#later) for each:
 
 ## Security and hardening
 
-- **Bash safety redesign.** The critical-path rule refuses commands that merely mention a system directory (C code in heredocs, `du` loops) while missing real writes through interpreters. Research across nine harnesses and a recommendation (one tree-sitter parser, parsed write targets, an "ask" verdict) are in [bash-safety-research.md](./cortex/bash-safety-research.md), with Claude Code 2.1.337 tested in a container and the design decisions (system-directory writes refused, unanalysable commands in yolo go through the classifier, tree-sitter-bash approved). The design and build plan is [command-safety-design.md](./cortex/command-safety-design.md), with the decisions made and the ones still open. Built so far: the home-reference fix and the bash parser (`packages/cortex/src/tools/bash/parse/`), which nothing uses yet. Next: the per-platform floor lists, then the assessment that replaces the text checks.
+- **Command safety: Windows still runs the old checks.** On Windows the parsed assessment runs behind the older critical-path rule and path validation (`windows-path-checks.ts`), and the obfuscation guards stay on for every command. Now that real PowerShell's parse is compared on every machine, those can come out. Trigger: false refusals on Windows. Design: [command-safety-design.md](./cortex/command-safety-design.md), build step 2.
+- **Classifier: buried lines and script text.** Every measured model sometimes allows a long file that is right except for one unrequested line; the second pass now judges every part of the action, unmeasured since. Recent tool calls also don't show a script written long before or edited in pieces, and whether to add the script's current text is untested. Trigger: a classifier miss in use. Design: [action-classifier.md](./cortex/action-classifier.md), scored with `evals/classifier/`.
+- **Classifier on other providers.** Only Anthropic's and OpenAI's utility models are measured. Trigger: a provider used in auto mode.
 - **Credential storage.** Extend macOS Keychain integration to OAuth credential blobs, not just API keys. Add Linux secure storage (libsecret/Secret Service) so credentials aren't plaintext JSON there. Investigate Windows Credential Manager.
 - **Logging.** Sensitivity-level configuration for what gets logged, optional redaction of prompt content in local logs, and an opt-in diagnostics mode that captures extra context.
 - **File permissions.** Enforce `0o600` on every sensitive file (`~/.cortex/credentials.json`, `settings.json`, `trusted-mcp.json`), on creation and update, and tighten pre-existing files retroactively. Warn at startup when a sensitive file is broader than `0o600`.

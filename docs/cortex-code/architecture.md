@@ -466,7 +466,7 @@ Cortex has two model tiers:
 - **Primary model**: used for the main agentic loop and compaction summarization
 - **Utility model**: used for lightweight internal operations (WebFetch page summarization, safety classification)
 
-The utility model auto-resolves to a sensible default per provider (e.g., Haiku for Anthropic, GPT-4.1-nano for OpenAI, Gemini Flash Lite for Google). Most users never need to think about it.
+The utility model auto-resolves to a sensible default per provider (e.g., Haiku for Anthropic, the newest GPT Luna for OpenAI, Gemini Flash Lite for Google). Most users never need to think about it.
 
 During setup, the user selects only a primary model. The utility model is set automatically. The `/model` command exposes both tiers for power users (see TUI design doc for the overlay layout).
 

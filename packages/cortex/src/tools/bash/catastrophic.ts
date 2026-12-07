@@ -4,7 +4,7 @@
  * Some shell commands do irreparable, machine-wide damage: wiping the
  * filesystem root or a top-level system directory, deleting the entire home
  * directory, overwriting a raw disk, or fork-bombing the host. These must
- * NEVER run: before yolo/auto-approve modes, before any allow rule, and
+ * NEVER run: before bypass and auto modes, before any allow rule, and
  * despite explicit user approval. `findCatastrophicCommand` is the single
  * shared detector both the framework Bash tool (`safety.ts`) and downstream
  * permission systems (cortex-code `resolvePermission`) call first, with no
