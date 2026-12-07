@@ -154,7 +154,15 @@ async function openSession(workspace: string, options: { shellPath?: string; san
     getApiKey: async () => 'unused',
     mode: 'passthrough',
     sandbox: { denyWrite: ['.cortex'], ...options.sandbox },
-    ...(options.shellPath ? { bash: { shellPath: options.shellPath } } : {}),
+    bash: {
+      ...(options.shellPath ? { shellPath: options.shellPath } : {}),
+      // The permission gate below approves what the command assessment finds
+      // (a credential store, say), so a probe reaches the container, which must
+      // still refuse it. Without this the tool refuses those probes itself.
+      concernsGated: true,
+      // Contained commands start slower; never let a probe auto-yield into the background.
+      autoYieldThreshold: 120_000,
+    },
     // Approves everything, including a Bash escalateOutsideSandbox request.
     resolvePermission: async () => true,
   });
@@ -420,6 +428,7 @@ describe.skipIf(!AVAILABLE)('MXC real-host checklist', () => {
       expect(key.exitCode).not.toBe(0);
       const listing = await bash(session, `Get-ChildItem -LiteralPath ${q(sshDir)} -Name`);
       expect(listing.stdout).not.toContain(`${TAG}_ed25519`);
+      expectRan(listing);
 
       // A default-denied location that does not exist yet, created after the session started.
       const late = ['.aws', '.azure', '.kube', '.gnupg'].map((dir) => join(HOME, dir)).find((dir) => !existsSync(dir));
@@ -825,5 +834,51 @@ server.connect(new StdioServerTransport());
     const status = exposed.agent.getSandboxState()!.status;
     expect(status.filesystem).toBe('partial');
     expect(status.degradations.join('\n')).toMatch(/Node module resolution/);
+  }, 180_000);
+
+  // Recorded, not asserted: MXC ignores a read-only path that does not exist
+  // (item 3), so this finds out whether a denied path (PSEC FS_DENY) that does
+  // not exist yet stops a contained command from creating it.
+  it('3b. a protected path that does not exist yet stays protected outside a repository; whether PSEC denies a missing path (recorded)', async () => {
+    const dir = makeRepo(join(root, 'deny-missing'));
+    const missing = join(dir, '.git', 'hooks');
+    rmSync(missing, { recursive: true, force: true });
+    // Every denyRead entry counts as existing, so the missing path reaches MXC as a denied path.
+    const provider = new MxcSandboxProvider({ deps: { exists: () => true } });
+    try {
+      const status = await provider.initialize(buildDefaultPolicy('workspace', {
+        workspaceRoots: [dir], home: HOME, sessionTmpDir: tempDir('cortex-mxc-deny-missing-'), extraDenyRead: [missing],
+      }));
+      if (status.backend !== 'mxc-base-container') {
+        observe('denying a path that does not exist yet', `MXC refused the request: ${status.degradations.join('; ')}`);
+        return;
+      }
+      const ok = await executeShellCommand('Write-Output ok', dir, provider);
+      const out = await executeShellCommand(`[void][IO.Directory]::CreateDirectory(${q(missing)}); Write-Output created`, dir, provider);
+      const created = existsSync(missing);
+      if (created) rmSync(missing, { recursive: true, force: true });
+      const inside = await executeShellCommand(`[IO.File]::WriteAllText(${q(join(dir, 'inside.txt'))}, 'ok'); Write-Output wrote`, dir, provider);
+      observe(
+        'denying a path that does not exist yet',
+        `commands run: ${ok === 'ok' ? 'yes' : ok.slice(0, 160)}; creating it: ${created ? 'ALLOWED' : 'denied'} (${out.slice(0, 160)}); ` +
+          `a workspace write beside it: ${inside.slice(0, 160)}`,
+      );
+    } finally {
+      await provider.dispose();
+    }
+
+    // A workspace that is not a repository: .git\config and .git\hooks are missing, so they are denied.
+    const plain = join(root, 'not-a-repo');
+    mkdirSync(plain);
+    const real = createSandboxProvider();
+    try {
+      const status = await real.initialize(buildDefaultPolicy('workspace', { workspaceRoots: [plain], home: HOME, sessionTmpDir: tempDir('cortex-mxc-plain-') }));
+      expect(status.backend, status.degradations.join('; ')).toBe('mxc-base-container');
+      const init = await executeShellCommand('git init -q; Write-Output "exit $LASTEXITCODE"', plain, real);
+      observe('git init in a workspace that is not a repository', `${init.slice(0, 200)}; .git\\config ${existsSync(join(plain, '.git', 'config')) ? 'EXISTS' : 'absent'}`);
+      expect(existsSync(join(plain, '.git', 'config')), 'a contained git init wrote the protected .git\\config').toBe(false);
+    } finally {
+      await real.dispose();
+    }
   }, 180_000);
 });
