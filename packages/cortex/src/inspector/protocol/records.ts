@@ -20,7 +20,8 @@ export type CallPurpose =
   | 'observer'
   | 'reflector'
   | 'webfetch'
-  | 'bash_classifier'
+  | 'action_classifier'
+  | 'bash_classifier' // Legacy recordings only.
   | 'utility'
   | 'structured'
   | 'direct'

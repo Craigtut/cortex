@@ -153,6 +153,18 @@ describe('Session builds a passthrough CortexAgent', () => {
     expect(state.talkerHistory).toEqual([]);
   });
 
+  it('forwards the session classifier category to the agent utility completion', async () => {
+    const { internals } = makeSession();
+    const agent = await agentFromSessionConfig(internals);
+    internals.agent = agent;
+    const complete = vi.spyOn(agent, 'utilityComplete').mockResolvedValue('ALLOW');
+    const { judge } = internals as SessionInternals & { judge: import('../src/permissions/action-judge.js').ActionJudge };
+
+    await expect(judge.judge('Read', { path: 'README.md' }, [])).resolves.toEqual({ verdict: 'allow', passes: 1 });
+    expect(complete).toHaveBeenCalledOnce();
+    expect(complete).toHaveBeenCalledWith(expect.anything(), { usageCategory: 'action_classifier', effort: 'off' });
+  });
+
   it('carries the session wiring through the facade to the reasoner', async () => {
     const { internals } = makeSession();
     const agent = await agentFromSessionConfig(internals);
