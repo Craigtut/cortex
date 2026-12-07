@@ -16,6 +16,7 @@ import {
   attachRuntimeAwareTool,
   globalBackgroundTaskStore,
 } from './runtime.js';
+import { signalProcessTree } from './shared/process-tree.js';
 
 // ---------------------------------------------------------------------------
 // Schema
@@ -188,7 +189,7 @@ export function createTaskOutputTool(config?: TaskOutputToolConfig): {
 
           const signal = (params.signal ?? 'SIGTERM') as NodeJS.Signals;
           try {
-            task.process.kill(signal);
+            signalProcessTree(task.process, signal);
             // Deliberate termination: do not wake the loop when the process
             // exits in response to this signal.
             task.notified = true;

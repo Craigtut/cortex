@@ -106,6 +106,44 @@ describe('TaskOutput tool', () => {
     expect(task?.completed).toBe(true);
   }, 10000);
 
+  it.skipIf(process.platform === 'win32')('kills what the task started, not only its shell', async () => {
+    // The shell starts a child and waits on it, as `npm run dev` leaves a server running.
+    const pidFile = path.join(tmpDir, 'child.pid');
+    const bashResult = await bashTool.execute({
+      command: `sleep 30 & echo $! > ${JSON.stringify(pidFile)}; wait`,
+      background: true,
+    });
+    const taskId = bashResult.details.taskId!;
+    const alive = (pid: number) => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    let deadline = Date.now() + 5000;
+    while (!fs.existsSync(pidFile) || fs.readFileSync(pidFile, 'utf8').trim() === '') {
+      if (Date.now() > deadline) throw new Error('the task never started its child');
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    const child = Number(fs.readFileSync(pidFile, 'utf8').trim());
+    // Precondition: the child is running before the kill.
+    expect(alive(child)).toBe(true);
+
+    await taskOutputTool.execute({ task_id: taskId, action: 'kill', signal: 'SIGTERM' });
+
+    deadline = Date.now() + 5000;
+    while (alive(child) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(alive(child)).toBe(false);
+    let task = runtime.backgroundTasks.get(taskId);
+    while (!task?.completed && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      task = runtime.backgroundTasks.get(taskId);
+    }
+    expect(task?.completed).toBe(true);
+  }, 15000);
+
   it('refuses to send input to completed task', async () => {
     const bashResult = await bashTool.execute({
       command: 'echo "quick"',
