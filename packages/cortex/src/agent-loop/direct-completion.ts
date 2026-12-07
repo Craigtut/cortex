@@ -15,12 +15,12 @@ import type { ClientIdentity, Context, ModelAuth } from '@earendil-works/pi-ai';
 import { MemoryReplyError, ObserverTransportError } from '../compaction/observational/reply.js';
 import { toError } from '../error-classifier.js';
 import { completeObserver } from './observer-completion.js';
-import { streamModel } from '../model-runtime.js';
+import { completeAtThinkingLevel, streamModel } from '../model-runtime.js';
 import type { ModelRequestOptions } from '../model-runtime.js';
 import type { CortexModel } from '../model-wrapper.js';
 import { assistantText, assistantUsage, toolCallArguments } from '../pi-message.js';
 import { parseSchemaCompletion, parseStructuredOutput, structuredCompletionRequest } from '../structured-completion.js';
-import type { CortexLogger, CortexUsage } from '../types.js';
+import type { CortexLogger, CortexUsage, ThinkingLevel } from '../types.js';
 import type { CacheRetention, PiModel } from './pi-agent.js';
 import type { LoopUsage } from './loop-usage.js';
 import type { InspectScope } from '../inspector/scope.js';
@@ -59,6 +59,12 @@ export interface DirectCompletionOptions {
    * it; a consumer tool making its own utility call may.
    */
   parentToolCallId?: string;
+  /**
+   * How hard the model thinks before answering (see completeAtThinkingLevel).
+   * Unset leaves it to the provider library's default, which on Anthropic's
+   * current models is thinking at high effort.
+   */
+  thinkingLevel?: ThinkingLevel;
 }
 
 export interface DirectCompletionPorts {
@@ -228,9 +234,13 @@ export class DirectCompletions {
       } as ModelRequestOptions;
       let result: Awaited<ReturnType<typeof completeObserver>>;
       try {
-        result = spec.observer
-          ? await completeObserver(piModel, providerContext, providerOptions, spec.observer.onProgress)
-          : await streamModel(piModel, providerContext, providerOptions).result();
+        if (spec.observer) {
+          result = await completeObserver(piModel, providerContext, providerOptions, spec.observer.onProgress);
+        } else if (options?.thinkingLevel !== undefined) {
+          result = await completeAtThinkingLevel(piModel, providerContext, providerOptions, options.thinkingLevel);
+        } else {
+          result = await streamModel(piModel, providerContext, providerOptions).result();
+        }
       } catch (err) {
         // An interrupted observer stream still billed what it streamed.
         if (err instanceof ObserverTransportError) this.recordFailedUsage(err.partial, category);

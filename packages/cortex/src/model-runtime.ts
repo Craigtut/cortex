@@ -65,6 +65,8 @@ import { builtinProviders } from '@earendil-works/pi-ai/providers/all';
 import { unwrapModel } from './model-wrapper.js';
 import type { CortexModel } from './model-wrapper.js';
 import { ollamaProvider } from './providers/ollama/provider.js';
+import { clampToSupported, modelThinkingCapabilities } from './agent-loop/pi-agent.js';
+import type { ThinkingLevel } from './types.js';
 
 /** The credential policy of one request. */
 export interface CredentialOptions {
@@ -413,7 +415,28 @@ export function streamModelSimple(
 export function completeModel(
   model: CortexModel,
   context: Context,
-  options: ModelRequestOptions = {},
+  options: ModelRequestOptions & { thinkingLevel?: ThinkingLevel | undefined } = {},
 ): Promise<AssistantMessage> {
-  return streamModel(unwrapModel(model) as Model<Api>, context, options).result();
+  const { thinkingLevel, ...request } = options;
+  const piModel = unwrapModel(model) as Model<Api>;
+  return thinkingLevel === undefined
+    ? streamModel(piModel, context, request).result()
+    : completeAtThinkingLevel(piModel, context, request, thinkingLevel);
+}
+
+/**
+ * One completion at a chosen thinking level, through pi's reasoning-level
+ * request. A level the model lacks becomes the strongest one it has below
+ * it, or its weakest if there is none below: 'off' on a model that always
+ * thinks runs at that model's lowest level, never at the library's default.
+ */
+export async function completeAtThinkingLevel(
+  model: Model<Api>,
+  context: Context,
+  options: ModelRequestOptions,
+  level: ThinkingLevel,
+): Promise<AssistantMessage> {
+  const effective = clampToSupported(level, (await modelThinkingCapabilities(model)).supportedLevels);
+  const request = { ...options, ...(effective === 'off' ? {} : { reasoning: effective }) } as SimpleModelRequestOptions;
+  return streamModelSimple(model, context, request).result();
 }
