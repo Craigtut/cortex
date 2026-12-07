@@ -107,3 +107,18 @@ describe('utility-model-inference', () => {
     ])).toBe('provider-model-2');
   });
 });
+
+describe('defaultUtilityModel', () => {
+  it("gives the provider's fast model for a primary model that has one, as a session would", async () => {
+    const { defaultUtilityModel } = await import('../../src/agent-loop/model-settings.js');
+    const { wrapModel } = await import('../../src/model-wrapper.js');
+    const catalog = getBuiltinModels('anthropic') as unknown as Array<Record<string, unknown> & { id: string }>;
+    const opus = catalog.find(entry => /opus/.test(entry.id));
+    expect(opus, 'precondition: the catalog has an Opus model').toBeDefined();
+    const primary = wrapModel(opus as never, 'anthropic', opus!.id);
+    const utility = defaultUtilityModel(primary);
+    expect(utility.provider).toBe('anthropic');
+    expect(utility.modelId).toBe(inferUtilityModelId(catalog));
+    expect(utility.modelId).toMatch(/haiku/);
+  });
+});

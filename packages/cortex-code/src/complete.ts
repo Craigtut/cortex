@@ -3,6 +3,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import {
   ProviderManager,
   completeModel,
+  defaultUtilityModel,
   structuredCompletionRequest,
   parseSchemaCompletion,
   parseStructuredOutput,
@@ -235,15 +236,18 @@ async function resolveCompletionModel(input: {
     ?? config.defaultModel
     ?? defaults.model
     ?? providerDefaultModel();
-  const utilityModelId = input.usePrimary
+  const resolve = (modelId: string) =>
+    resolveConfiguredModel(input.providerManager, provider, modelId, entry, config.ollama, config.contextWindowLimit);
+  const configuredUtilityId = input.usePrimary
     ? primaryModelId
     : input.modelOverride
       ?? config.defaultUtilityModel
-      ?? await input.credentialStore.getDefaultUtilityModel(provider)
-      ?? primaryModelId;
+      ?? await input.credentialStore.getDefaultUtilityModel(provider);
+  if (configuredUtilityId) return { provider, modelId: configuredUtilityId, model: await resolve(configuredUtilityId) };
 
-  const model = await resolveConfiguredModel(input.providerManager, provider, utilityModelId, entry, config.ollama, config.contextWindowLimit);
-  return { provider, modelId: utilityModelId, model };
+  // Nothing names a utility model: use the one a session on the primary model would.
+  const model = defaultUtilityModel(await resolve(primaryModelId));
+  return { provider, modelId: model.modelId, model };
 }
 
 async function completeWithModel(input: {

@@ -476,6 +476,7 @@ export type {
 export { wrapModel, unwrapModel, isCortexModel } from './model-wrapper.js';
 export type { CortexModel } from './model-wrapper.js';
 export { inferUtilityModel, inferUtilityModelId } from './utility-model-inference.js';
+export { defaultUtilityModel } from './agent-loop/model-settings.js';
 
 // Model requests outside an agent loop (one-shot completions)
 export { completeModel } from './model-runtime.js';

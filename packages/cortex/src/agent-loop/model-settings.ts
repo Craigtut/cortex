@@ -317,6 +317,15 @@ function inferDefaultUtilityModel(primary: CortexModel): PiModel | null {
   }
 }
 
+/**
+ * The utility model an agent on `primary` uses when none is configured: the
+ * provider's cheap, fast model where one is known, else `primary` itself. For
+ * a caller outside an agent that must match what a session would use.
+ */
+export function defaultUtilityModel(primary: CortexModel): CortexModel {
+  return resolveUtilityModels(primary, unwrapModel(primary) as PiModel).utilityModel;
+}
+
 export function resolveUtilityModels(
   primaryModel: CortexModel,
   primaryPiModel: PiModel,
