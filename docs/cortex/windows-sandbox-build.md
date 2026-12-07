@@ -180,7 +180,12 @@ The suite records which of these it skipped.
     25,000-character skill marker command (near the command-line limit; it
     reaches the launcher in environment chunks), credential scrubbing, and an approved
     `escalateOutsideSandbox` run that executes uncontained. Skill shell markers
-    are contained too.
+    are contained too. Seen once on the ARM64 image (December 2026): the
+    escalated, uncontained `pwsh` died with "Fatal error. Internal CLR error.
+    (0x80131506)" and exit 0xC0000005. Nothing in the sandbox or tool code had
+    changed, and a rerun of the job passed. If it recurs, look at the
+    unsandboxed spawn (environment, handle inheritance) before treating it as
+    a runner fault.
 13. **Failure handling.** Renaming the SDK directory mid-session makes the next
     command fail with `cortex-mxc-launcher:` and exit 125, and the command does
     not run. A workspace that contains `node_modules\@microsoft\mxc-sdk`
