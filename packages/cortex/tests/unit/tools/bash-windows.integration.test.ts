@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { assessBashCommand } from '../../../src/tools/bash/assess/assess-command.js';
 import { createBashTool } from '../../../src/tools/bash/index.js';
+import { runSafetyChecks } from '../../../src/tools/bash/safety.js';
 import { CwdTracker } from '../../../src/tools/shared/cwd-tracker.js';
 
 const shells = [
@@ -67,5 +69,49 @@ describe.skipIf(process.platform !== 'win32').each(shells)('$name execution', ({
     expect(result.details.exitCode).toBe(0);
     expect(result.details.stdout.trim()).toBe('hello');
     expect(result.details.finalCwd).toBe(directory);
+  });
+});
+
+// The command assessment as a Windows host gets it: this machine's
+// environment and file system. These calls only read the command text;
+// nothing here is handed to a shell.
+describe.skipIf(process.platform !== 'win32')('command assessment on a Windows host', () => {
+  let directory: string;
+
+  beforeEach(() => {
+    // Left as os.tmpdir() gives it, which can be an 8.3 short path.
+    directory = fs.mkdtempSync(path.join(os.tmpdir(), 'cortex windows '));
+  });
+
+  afterEach(() => {
+    fs.rmSync(directory, { recursive: true, force: true });
+  });
+
+  const assess = (command: string) => assessBashCommand(command, { cwd: directory, projectRoots: [directory] });
+
+  it('loads the PowerShell grammar and finds nothing in ordinary project work', async () => {
+    for (const command of ['Write-Output "hello"', 'Set-Content notes.txt x', 'Remove-Item .\\build -Recurse -Force']) {
+      expect(await assess(command), command).toEqual({ refusal: null, concerns: [], humanOnly: false });
+    }
+  });
+
+  it('takes the system directories from the environment', async () => {
+    const systemRoot = process.env['SystemRoot'] ?? 'C:\\Windows';
+    for (const command of [
+      `Set-Content ${systemRoot}\\cortex-assessment-check.txt x`,
+      'Set-Content "$env:SystemRoot\\cortex-assessment-check.txt" x',
+      'Set-Content "$env:ProgramData\\cortex-assessment-check.txt" x',
+    ]) {
+      expect((await assess(command)).refusal?.category, command).toBe('system-directory-write');
+    }
+  });
+
+  it('refuses in the tool what only the assessment sees', async () => {
+    // Neither command is caught by the older Windows path checks, so the layer shows the assessment was applied.
+    const system = await runSafetyChecks('Set-ItemProperty HKLM:\\SOFTWARE\\CortexAssessmentCheck -Name a -Value b', directory, directory);
+    expect(system).toMatchObject({ allowed: false, layer: 'system_write' });
+    const outside = await runSafetyChecks('Set-ItemProperty HKCU:\\Software\\CortexAssessmentCheck -Name a -Value b', directory, directory);
+    expect(outside).toMatchObject({ allowed: false, layer: 'concern' });
+    expect((await runSafetyChecks('Write-Output "hello"', directory, directory)).allowed).toBe(true);
   });
 });

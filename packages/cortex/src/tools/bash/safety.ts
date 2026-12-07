@@ -3,11 +3,10 @@
  *
  * Defense-in-depth for shell command execution:
  * 0. The floor (hard block, no override): catastrophic commands (see
- *    catastrophic.ts) and, on POSIX, any parsed write into a system directory
+ *    catastrophic.ts) and any parsed write into a system directory
  * 1. Environment variable stripping
- * 2. On POSIX, the command assessment's concerns (see assess/). On Windows,
- *    critical path protection and path validation for write commands, until
- *    the PowerShell parser exists
+ * 2. The command assessment's concerns (see assess/). On Windows, the older
+ *    critical path protection and path validation for write commands run first
  * 3. Command classification
  * 5. Obfuscation and injection detection
  * 6. Script preflight
@@ -1492,16 +1491,14 @@ export async function runSafetyChecks(
     projectRoots?: readonly string[] | undefined;
   },
 ): Promise<SafetyCheckResult> {
-  const assessment = process.platform === 'win32'
-    ? undefined
-    : await assessBashCommand(command, {
-      cwd: currentCwd,
-      projectRoots: [workingDirectory, ...(options?.projectRoots ?? [])],
-    });
+  const assessment = await assessBashCommand(command, {
+    cwd: currentCwd,
+    projectRoots: [workingDirectory, ...(options?.projectRoots ?? [])],
+  });
   // A gate assesses the command from the working directory, because it cannot
   // see where an earlier `cd` left this shell. When the shell is elsewhere,
   // what the gate judged is that reading, not this one.
-  const judged = assessment !== undefined && options?.concernsGated === true
+  const judged = options?.concernsGated === true
     ? path.resolve(currentCwd) === path.resolve(workingDirectory)
       ? assessment.concerns
       : (await assessBashCommand(command, {
@@ -1509,13 +1506,15 @@ export async function runSafetyChecks(
         projectRoots: [workingDirectory, ...(options?.projectRoots ?? [])],
       })).concerns
     : [];
-  const front = assessment
-    ? checkAssessment(assessment, judged, currentCwd)
-    : checkWindowsPaths(command, workingDirectory, currentCwd);
+  // Windows keeps its older path checks beside the assessment for now, so it
+  // refuses whatever either one would: nothing it blocked before is let through.
+  const windows = process.platform === 'win32';
+  const front = (windows ? checkWindowsPaths(command, workingDirectory, currentCwd) : null)
+    ?? checkAssessment(assessment, judged, currentCwd);
   if (front) return { ...front, classification: classifyCommand(command), assessment };
 
-  // Layer 5: Obfuscation detection
-  const parsedInFull = assessment !== undefined && !assessment.concerns.some(concern => concern.kind === 'uncertain');
+  // Layer 5: Obfuscation detection. On Windows the text guards stay on whatever the parse says.
+  const parsedInFull = !windows && !assessment.concerns.some(concern => concern.kind === 'uncertain');
   const obfuscationResult = checkObfuscation(command, { parsedInFull });
   if (!obfuscationResult.allowed) return { ...obfuscationResult, layer: 'obfuscation' };
 
@@ -1588,7 +1587,10 @@ function checkAssessment(
   };
 }
 
-/** Windows, until the PowerShell parser exists: the floor and the older path checks. */
+/**
+ * The path checks Windows had before the PowerShell front end. They run beside
+ * the assessment until the two have been compared on a Windows machine.
+ */
 function checkWindowsPaths(command: string, workingDirectory: string, currentCwd: string): SafetyCheckResult | null {
   // Layer 0: Catastrophic command floor. A hard block that no configuration,
   // permission mode, or approval can disable; it protects the machine itself

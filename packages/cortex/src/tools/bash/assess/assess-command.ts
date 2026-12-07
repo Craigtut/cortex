@@ -1,20 +1,22 @@
 /**
- * The entry point for assessing a Bash command: loads the parser once, and
- * falls back to the floor alone when the parser or the platform cannot give a
- * full reading.
+ * The entry point for assessing a Bash command: loads the parser for the
+ * platform's shell once, and falls back to the floor alone when the parser
+ * cannot be loaded.
  */
 
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { findCatastrophicCommand } from '../catastrophic.js';
 import { loadBashParser, type BashParser } from '../parse/parse-bash.js';
+import { loadPowerShellParser, type PowerShellParser } from '../parse/parse-powershell.js';
 import { selectShell } from '../shell.js';
 import {
   assessCommandWith,
+  assessPowerShellCommandWith,
   assessWithoutParser,
   type AssessContext,
   type CommandAssessment,
+  type WindowsDirectories,
 } from './assess.js';
 import { proveReadOnly } from './read-only.js';
 
@@ -29,11 +31,9 @@ export type BashAssessContext = Omit<AssessContext, 'home'> & {
 const POSIX_SHELLS = new Set(['bash', 'sh', 'dash', 'ash']);
 
 /**
- * Assess a command the Bash tool is asked to run.
- *
- * On Windows the command is PowerShell, which the parser does not read yet:
- * only the catastrophic floor is reported there, and the Bash tool keeps its
- * older path checks for that platform.
+ * Assess a command the Bash tool is asked to run. On Windows the command is
+ * PowerShell and is read by the PowerShell front end; everywhere else it is
+ * read as bash. Both give the same kind of assessment.
  */
 export async function assessBashCommand(command: string, context: BashAssessContext): Promise<CommandAssessment> {
   const platform = context.platform ?? process.platform;
@@ -44,19 +44,24 @@ export async function assessBashCommand(command: string, context: BashAssessCont
     tempDirs: [...(context.tempDirs ?? []), ...systemTempDirs()],
     ...(searchPath ? { searchPath } : {}),
   };
+  const unavailable = (error: unknown) =>
+    assessWithoutParser(command, full, error instanceof Error ? error.message : String(error));
   if (platform === 'win32') {
-    const finding = findCatastrophicCommand(command, full);
-    return {
-      refusal: finding ? { category: finding.category, reason: finding.reason } : null,
-      concerns: [],
-      humanOnly: false,
-    };
+    let powershell: PowerShellParser;
+    try {
+      powershell = await loadPowerShellParser();
+    } catch (error) {
+      return unavailable(error);
+    }
+    // The read-only proof reads bash, so it is not offered for a PowerShell command.
+    const windows = { ...windowsDirectories(), ...context.windows };
+    return assessPowerShellCommandWith(powershell, command, { ...full, windows });
   }
   let parser: BashParser;
   try {
     parser = await loadBashParser();
   } catch (error) {
-    return assessWithoutParser(command, full, error instanceof Error ? error.message : String(error));
+    return unavailable(error);
   }
   const assessment = assessCommandWith(parser, command, full);
   return { ...assessment, readOnly: isProvenReadOnly(parser, command, assessment, full, context.shell) };
@@ -83,6 +88,25 @@ function isProvenReadOnly(
     home: context.home,
     readableRoots: [...context.projectRoots, ...(context.tempDirs ?? []), '/tmp'],
   }).readOnly;
+}
+
+/** Where this machine keeps the system, from its environment. Empty when this is not Windows. */
+function windowsDirectories(): WindowsDirectories {
+  if (process.platform !== 'win32') return {};
+  const from = (name: string) => {
+    const value = process.env[name];
+    return value === undefined || value === '' ? undefined : value;
+  };
+  const systemRoot = from('SystemRoot') ?? from('windir');
+  const programFiles = from('ProgramW6432') ?? from('ProgramFiles');
+  const programFilesX86 = from('ProgramFiles(x86)');
+  const programData = from('ProgramData');
+  return {
+    ...(systemRoot !== undefined && { systemRoot }),
+    ...(programFiles !== undefined && { programFiles }),
+    ...(programFilesX86 !== undefined && { programFilesX86 }),
+    ...(programData !== undefined && { programData }),
+  };
 }
 
 function systemTempDirs(): string[] {

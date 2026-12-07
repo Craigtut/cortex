@@ -2,9 +2,8 @@
  * Where a write lands: in the project, in a temp directory, on a harmless
  * device, in a system directory, or somewhere else outside the project.
  *
- * POSIX paths only (macOS and Linux). Windows keeps the older critical-path
- * list until its PowerShell front end exists; see
- * docs/cortex/command-safety-design.md, "Platforms".
+ * POSIX paths only (macOS and Linux). Windows paths are classified by
+ * `windows-paths.ts`; see docs/cortex/command-safety-design.md, "Platforms".
  */
 
 import * as fs from 'node:fs';

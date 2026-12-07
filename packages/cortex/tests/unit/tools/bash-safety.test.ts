@@ -26,7 +26,7 @@ import {
 } from '../../../src/tools/bash/safety.js';
 
 const POSIX = process.platform !== 'win32';
-// Windows keeps the older critical-path rule until its PowerShell parser exists.
+// Windows still runs its older critical-path rule in front of the assessment, so that layer answers there.
 const SYSTEM_WRITE_LAYER = POSIX ? 'system_write' : 'critical_path';
 
 describe('Bash safety layers', () => {
