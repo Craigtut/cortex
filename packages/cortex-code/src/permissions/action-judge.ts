@@ -19,6 +19,10 @@ import {
 /** One classifier outcome, for the activity stream and for `cortex exec` output. */
 export interface JudgedAction {
   tool: string;
+  /** The tool call judged, as its tool events name it. Absent for a network request, which is not a tool call. */
+  toolCallId?: string;
+  /** The loop that made the call (a sub-agent's is `main/<task>`). */
+  loopPath?: string;
   verdict: ClassifierVerdict['verdict'];
   /** Why it was blocked, or why there was no verdict. */
   detail?: string;
@@ -84,7 +88,13 @@ export class ActionJudge {
   }
 
   /** Ask the classifier about one action. Never throws. */
-  async judge(tool: string, input: unknown, findings: readonly string[], signal?: AbortSignal): Promise<ClassifierVerdict> {
+  async judge(
+    tool: string,
+    input: unknown,
+    findings: readonly string[],
+    signal?: AbortSignal,
+    call: { toolCallId?: string; loopPath?: string } = {},
+  ): Promise<ClassifierVerdict> {
     const complete = this.deps.complete();
     const verdict: ClassifierVerdict = complete === null
       ? { verdict: 'none', cause: 'no model is available to judge the action', passes: 0 }
@@ -104,6 +114,8 @@ export class ActionJudge {
     }
     this.deps.onJudged?.({
       tool,
+      ...(call.toolCallId !== undefined ? { toolCallId: call.toolCallId } : {}),
+      ...(call.loopPath !== undefined ? { loopPath: call.loopPath } : {}),
       verdict: verdict.verdict,
       passes: verdict.passes,
       ...(verdict.verdict === 'block' ? { detail: verdict.reason } : {}),

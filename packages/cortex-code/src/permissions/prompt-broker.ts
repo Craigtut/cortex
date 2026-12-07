@@ -217,7 +217,10 @@ export class PermissionBroker {
       : {};
     let unattendedReason = UNATTENDED_BLOCK_REASON;
     if (pre.decision === 'judge') {
-      const verdict = await this.judge.judge(toolName, toolArgs, pre.notes ?? [], abortSignal);
+      const verdict = await this.judge.judge(toolName, toolArgs, pre.notes ?? [], abortSignal, {
+        ...(context?.toolCallId !== undefined ? { toolCallId: context.toolCallId } : {}),
+        ...(context?.loopPath !== undefined ? { loopPath: context.loopPath } : {}),
+      });
       if (verdict.verdict === 'allow') {
         if (pre.readTarget) this.readGrants.grantFolderOf(pre.readTarget);
         return true;

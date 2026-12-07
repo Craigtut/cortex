@@ -54,6 +54,13 @@ describe('ActionJudge', () => {
     ]);
   });
 
+  it('names the tool call it judged in the outcome', async () => {
+    const outcomes: JudgedAction[] = [];
+    const judge = new ActionJudge({ complete: () => null, onJudged: outcome => outcomes.push(outcome) });
+    await judge.judge('Bash', { command: 'make' }, [], undefined, { toolCallId: 'call-3', loopPath: 'main' });
+    expect(outcomes[0]).toMatchObject({ tool: 'Bash', toolCallId: 'call-3', loopPath: 'main' });
+  });
+
   it('passes the consumer policy to the classifier', async () => {
     const systems: string[] = [];
     const complete: ClassifierComplete = async (context) => { systems.push(context.systemPrompt); return 'ALLOW'; };

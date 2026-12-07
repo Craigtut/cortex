@@ -27,7 +27,7 @@ function makeBroker(options: {
   blockLimit?: 'consecutive' | 'total';
 }) {
   const networkShown: string[] = [];
-  const judged: Array<{ tool: string; input: unknown; findings: readonly string[] }> = [];
+  const judged: Array<{ tool: string; input: unknown; findings: readonly string[]; call?: unknown }> = [];
   const actions: Array<[string, unknown]> = [];
   const refusals: Array<[string, unknown, string]> = [];
   const shown: Shown[] = [];
@@ -61,7 +61,10 @@ function makeBroker(options: {
     }) as never),
     getMode: () => options.mode,
     judge: {
-      judge: async (tool, input, findings) => { judged.push({ tool, input, findings }); return options.verdict; },
+      judge: async (tool, input, findings, _signal, call) => {
+        judged.push({ tool, input, findings, ...(call && Object.keys(call).length > 0 ? { call } : {}) });
+        return options.verdict;
+      },
       recordAction: (tool, input) => { actions.push([tool, input]); },
       recordRefusal: (tool, input, reason) => { refusals.push([tool, input, reason]); },
       blockLimitReached: () => options.blockLimit ?? null,
@@ -88,6 +91,12 @@ describe('PermissionBroker and the classifier', () => {
     expect(shown).toEqual([]);
     expect(actions).toEqual([['Bash', PUSH]]);
     expect(refusals).toEqual([]);
+  });
+
+  it('tells the classifier record which tool call it judged', async () => {
+    const { broker, judged } = makeBroker({ mode: 'auto', verdict: ALLOW });
+    await broker.resolvePermission('Bash', PUSH, { askId: 'ask-1', toolCallId: 'call-9', loopPath: 'main/t1' });
+    expect(judged[0]!.call).toEqual({ toolCallId: 'call-9', loopPath: 'main/t1' });
   });
 
   it('blocks the call when the classifier blocks it, and tells the agent why', async () => {

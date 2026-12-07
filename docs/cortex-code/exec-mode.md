@@ -96,7 +96,9 @@ The stream is the Cortex [session stream](../cortex/session-stream.md), wrapped 
 
 | Field | Contents |
 |---|---|
-| `tool` | The tool it judged, such as `Bash` |
+| `tool` | The tool it judged, such as `Bash`, or `NetworkAccess` for a connection to a host not yet allowed |
+| `toolCallId?` | The judged call's id, the same as on its `tool.call_start` and `tool.call_end` events. Absent for `NetworkAccess`, which is not a tool call |
+| `loopPath?` | The loop that made the call (`main`, or `main/<task>` for a sub-agent) |
 | `verdict` | `'allow'`, `'block'`, or `'none'` when it gave no verdict (the model failed or its answer could not be read) |
 | `detail?` | Why it blocked, or why there was no verdict |
 | `passes` | Model calls it took: a first quick pass, and a second, more careful one when the first blocks |
