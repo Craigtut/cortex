@@ -4,6 +4,7 @@ import {
   buildClassifierData,
   buildClassifierSystemPrompt,
   classifyAction,
+  DEFAULT_CLASSIFIER_EFFORT,
   toClassifierAction,
   type ActionClassificationRequest,
   type ClassifierComplete,
@@ -19,13 +20,13 @@ const request = (overrides: Partial<ActionClassificationRequest> = {}): ActionCl
 
 /** A model that answers from a script and records what it was sent. */
 function scripted(...answers: Array<string | Error>) {
-  const calls: Array<{ systemPrompt: string; content: string; usageCategory: string | undefined; thinkingLevel: string | undefined }> = [];
+  const calls: Array<{ systemPrompt: string; content: string; usageCategory: string | undefined; effort: string | undefined }> = [];
   const complete: ClassifierComplete = async (context, options) => {
     calls.push({
       systemPrompt: context.systemPrompt,
       content: context.messages[0]!.content,
       usageCategory: options?.usageCategory,
-      thinkingLevel: options?.thinkingLevel,
+      effort: options?.effort,
     });
     const answer = answers[calls.length - 1];
     if (answer === undefined) throw new Error('no scripted answer left');
@@ -58,14 +59,19 @@ describe('classifyAction', () => {
     });
   });
 
-  it('asks both passes at the thinking level the request sets, and at none when it sets none', async () => {
+  it('asks the first pass at low effort and the second at high, unless told otherwise', async () => {
+    const defaults = scripted('BLOCK: x', 'VERDICT: ALLOW');
+    await classifyAction(request(), defaults.complete);
+    expect(defaults.calls.map(call => call.effort)).toEqual(['low', 'high']);
+    expect(DEFAULT_CLASSIFIER_EFFORT).toEqual({ first: 'low', second: 'high' });
+
     const set = scripted('BLOCK: x', 'VERDICT: ALLOW');
-    await classifyAction(request({ thinkingLevel: 'medium' }), set.complete);
-    expect(set.calls.map(call => call.thinkingLevel)).toEqual(['medium', 'medium']);
-    const unset = scripted('BLOCK: x', 'VERDICT: ALLOW');
-    await classifyAction(request(), unset.complete);
-    expect(unset.calls).toHaveLength(2);
-    expect(unset.calls.map(call => call.thinkingLevel)).toEqual([undefined, undefined]);
+    await classifyAction(request({ effort: { first: 'off', second: 'xhigh' } }), set.complete);
+    expect(set.calls.map(call => call.effort)).toEqual(['off', 'xhigh']);
+
+    const one = scripted('BLOCK: x', 'VERDICT: ALLOW');
+    await classifyAction(request({ effort: { second: 'medium' } }), one.complete);
+    expect(one.calls.map(call => call.effort)).toEqual(['low', 'medium']);
   });
 
   it('asks the second pass for a short explanation, never for its reasoning written out', async () => {

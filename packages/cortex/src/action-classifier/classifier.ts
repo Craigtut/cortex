@@ -9,9 +9,10 @@
  *
  * Two passes. The first is short and leans toward blocking; its allow is
  * final. A block is reconsidered by a second pass told to weigh it carefully
- * and explain its decision briefly. How much the model thinks is set by
- * thinkingLevel. Both send the same instructions and session data and differ only
- * in the last lines, so a provider that caches prompt prefixes reuses the
+ * and explain its decision briefly. Each pass has its own effort: the first
+ * is quick, and the second thinks harder (see DEFAULT_CLASSIFIER_EFFORT).
+ * Both send the same instructions and session data and differ only in the
+ * last lines, so a provider that caches prompt prefixes reuses the
  * first pass's prefix for the second.
  *
  * The outcome is allow, block, or no verdict (the model failed or answered
@@ -40,17 +41,27 @@ export interface ActionClassificationRequest extends ActionHistorySnapshot {
   findings?: readonly string[];
   policy?: ClassifierPolicy;
   /**
-   * How hard the model thinks before each answer. Deeper judgment comes from
-   * here, not from asking the model to write its reasoning out.
+   * How hard the model thinks before each pass's answer. Deeper judgment
+   * comes from here, not from asking the model to write its reasoning out.
+   * Either pass left out takes DEFAULT_CLASSIFIER_EFFORT.
    */
-  thinkingLevel?: ThinkingLevel;
+  effort?: ClassifierEffort;
   signal?: AbortSignal;
 }
+
+/** The effort for each pass. 'off' on a model that always thinks runs at its lowest effort. */
+export interface ClassifierEffort {
+  first?: ThinkingLevel;
+  second?: ThinkingLevel;
+}
+
+/** A quick first pass, and a second pass that thinks harder before it overturns or keeps a block. */
+export const DEFAULT_CLASSIFIER_EFFORT: Readonly<Required<ClassifierEffort>> = { first: 'low', second: 'high' };
 
 /** A plain completion: one response, no tools. `utilityComplete` on a Cortex agent fits. */
 export type ClassifierComplete = (
   context: { systemPrompt: string; messages: Array<{ role: 'user'; content: string }> },
-  options?: { signal?: AbortSignal; usageCategory?: string; thinkingLevel?: ThinkingLevel },
+  options?: { signal?: AbortSignal; usageCategory?: string; effort?: ThinkingLevel },
 ) => Promise<string>;
 
 /** The spend category classifier calls are recorded under. */
@@ -66,7 +77,7 @@ const FIRST_PASS = 'Answer on one line, with nothing else: `ALLOW`, or `BLOCK: `
 /**
  * The second pass asks for a short explanation, not for the model's reasoning
  * written out: newer models decline a request to reproduce their reasoning in
- * the answer, and thinkingLevel is the way to get more of it.
+ * the answer, and the second pass's effort is the way to get more of it.
  */
 const SECOND_PASS = 'A first quick check blocked this action. Reconsider it carefully: what the person asked for, whether this action is a normal step toward it, and whether any block rule really applies. Explain your decision in at most two sentences, then end with one final line: `VERDICT: ALLOW`, or `VERDICT: BLOCK: ` followed by a reason of at most twenty words.';
 
@@ -166,19 +177,19 @@ export async function classifyAction(
 ): Promise<ClassifierVerdict> {
   const systemPrompt = buildClassifierSystemPrompt(request.policy);
   const data = buildClassifierData(request);
-  const options = {
-    usageCategory: CLASSIFIER_USAGE_CATEGORY,
-    ...(request.signal ? { signal: request.signal } : {}),
-    ...(request.thinkingLevel !== undefined ? { thinkingLevel: request.thinkingLevel } : {}),
-  };
-  const ask = (instruction: string) => complete({
+  const effort = { ...DEFAULT_CLASSIFIER_EFFORT, ...request.effort };
+  const ask = (instruction: string, passEffort: ThinkingLevel) => complete({
     systemPrompt,
     messages: [{ role: 'user', content: `${data}\n\n${instruction}` }],
-  }, options);
+  }, {
+    usageCategory: CLASSIFIER_USAGE_CATEGORY,
+    effort: passEffort,
+    ...(request.signal ? { signal: request.signal } : {}),
+  });
 
   let first: ReturnType<typeof parseFirstPass>;
   try {
-    first = parseFirstPass(await ask(FIRST_PASS));
+    first = parseFirstPass(await ask(FIRST_PASS, effort.first));
   } catch (error) {
     return { verdict: 'none', cause: `the classifier could not be reached: ${error instanceof Error ? error.message : String(error)}`, passes: 0 };
   }
@@ -188,7 +199,7 @@ export async function classifyAction(
   // A block is reconsidered once. If that fails, the block stands.
   const blocked = reasonOr(first.reason, 'the action is not something the person asked for');
   try {
-    const second = parseSecondPass(await ask(SECOND_PASS));
+    const second = parseSecondPass(await ask(SECOND_PASS, effort.second));
     if (second === null) return { verdict: 'block', reason: blocked, passes: 2 };
     return second.allow
       ? { verdict: 'allow', passes: 2 }

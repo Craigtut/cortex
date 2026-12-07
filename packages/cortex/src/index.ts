@@ -539,6 +539,7 @@ export {
   buildClassifierSystemPrompt,
   buildClassifierData,
   CLASSIFIER_USAGE_CATEGORY,
+  DEFAULT_CLASSIFIER_EFFORT,
   ActionHistory,
   toClassifierAction,
   DEFAULT_ALLOW as DEFAULT_CLASSIFIER_ALLOW,
@@ -548,6 +549,7 @@ export {
 export type {
   ActionClassificationRequest,
   ClassifierComplete,
+  ClassifierEffort,
   ClassifierVerdict,
   ActionHistoryLimits,
   ActionHistorySnapshot,
