@@ -210,12 +210,16 @@ describe('CredentialStore as pi-ai CredentialStore', () => {
       // Still waiting, sixteen seconds in: it did not give up.
       expect(waited).toBe(false);
 
+      // The holder's unlock is real I/O. Let it finish before the clock moves
+      // again: advancing 250 ms per poll while a slow runner unlocks would push
+      // the fake clock past the store's 30-second deadline.
       releaseHolder();
-      for (let i = 0; i < 200 && !waited; i++) {
+      await slow;
+      for (let i = 0; i < 40 && !waited; i++) {
         await vi.advanceTimersByTimeAsync(250);
         await io();
       }
-      await Promise.all([slow, second]);
+      await second;
     } finally {
       vi.useRealTimers();
     }
