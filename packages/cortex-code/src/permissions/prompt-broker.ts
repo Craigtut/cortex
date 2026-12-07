@@ -34,6 +34,9 @@ import {
   type NetworkPromptChoice,
 } from './network.js';
 
+/** The name a network request goes to the classifier under. It is not a tool the agent can call. */
+export const NETWORK_ACCESS_ACTION = 'NetworkAccess';
+
 /** What the model is told when the classifier blocks a call. */
 export function classifierBlockReason(reason: string): string {
   return `The safety classifier blocked this action: ${reason}. `
@@ -345,7 +348,8 @@ export class PermissionBroker {
    * The single network egress decision, shared by sandboxed shell commands
    * (the provider's ask-callback) and WebFetch (Cortex's resolveNetworkAccess
    * seam). Auto-allows the seeded registry allowlist and prior grants;
-   * otherwise prompts once per host with once/session/always scope.
+   * otherwise a host not yet allowed goes to whoever the mode says decides:
+   * a person (once/session/always scope), the classifier in auto, nobody in bypass.
    */
   resolveNetworkAccess(req: NetworkAccessRequest): Promise<NetworkAccessDecision> {
     return this.networkAccess.resolve(req);
@@ -359,7 +363,12 @@ export class PermissionBroker {
   private async promptNetworkAccess(req: NetworkAccessRequest): Promise<NetworkPromptChoice> {
     // Bypass never prompts for a host. Allow this request only (no lasting
     // grant); deniedDomains and the restricted rung are enforced before we get here.
-    if (this.getMode() === 'bypass') return 'once';
+    const mode = this.getMode();
+    if (mode === 'bypass') return 'once';
+    if (mode === 'auto') {
+      const judged = await this.judgeNetworkAccess(req);
+      if (judged !== null) return judged;
+    }
     const app = this.getApp();
     if (!app) return 'deny';
 
@@ -370,6 +379,34 @@ export class PermissionBroker {
     } finally {
       releaseLock();
     }
+  }
+
+  /**
+   * Auto mode: the classifier decides a host that is not yet allowed. Null
+   * when it gave no verdict, which is never an allow: a person decides.
+   *
+   * How long its allow lasts depends on what it could see. A fetch carries
+   * the whole URL, so each one is judged on its own. A shell connection
+   * carries only the host, the command behind it was judged before it ran,
+   * and one command opens many connections, so the host is allowed for the
+   * rest of the session. Nothing the classifier allows is saved to disk.
+   */
+  private async judgeNetworkAccess(req: NetworkAccessRequest): Promise<NetworkPromptChoice | null> {
+    const action = {
+      host: req.host,
+      via: req.via,
+      ...(req.port !== undefined ? { port: req.port } : {}),
+      ...(req.url ? { url: req.url } : {}),
+    };
+    const finding = req.via === 'webfetch'
+      ? 'The agent is fetching this URL. Its host is not on the list of allowed hosts.'
+      : 'A shell command the agent ran is connecting to this host. It is not on the list of allowed hosts.';
+    const verdict = await this.judge.judge(NETWORK_ACCESS_ACTION, action, [finding]);
+    this.judge.recordAction(NETWORK_ACCESS_ACTION, action);
+    if (verdict.verdict === 'allow') return req.via === 'webfetch' ? 'once' : 'session';
+    if (verdict.verdict === 'none') return null;
+    this.judge.recordRefusal(NETWORK_ACCESS_ACTION, action, verdict.reason);
+    return 'deny';
   }
 
   /** Show the network prompt; the caller holds the prompt lock. */

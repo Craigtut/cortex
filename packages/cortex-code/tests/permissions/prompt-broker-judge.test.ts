@@ -21,7 +21,10 @@ function makeBroker(options: {
   verdict: ClassifierVerdict;
   /** What the person answers; undefined means nobody is there to ask. */
   answer?: 'allow' | 'deny';
+  /** A network policy that asks about every host not already allowed. */
+  networkAsk?: boolean;
 }) {
+  const networkShown: string[] = [];
   const judged: Array<{ tool: string; input: unknown; findings: readonly string[] }> = [];
   const actions: Array<[string, unknown]> = [];
   const refusals: Array<[string, unknown, string]> = [];
@@ -35,13 +38,24 @@ function makeBroker(options: {
       decisionPath: (id: string) => path.join(cwd, `${id}.json`),
       recordError: async () => {},
     },
-    sandbox: { getStatus: () => undefined, getPolicy: () => undefined },
+    sandbox: {
+      getStatus: () => undefined,
+      getPolicy: () => (options.networkAsk
+        ? ({
+          network: { mode: 'ask', allowedDomains: [], deniedDomains: [] },
+          filesystem: { denyWrite: [], denyRead: [], writableRoots: [cwd] },
+        }) as never
+        : undefined),
+    },
     getApp: () => (options.answer === undefined ? null : ({
       showPermissionPrompt: async (_tool: string, _args: unknown, _external: unknown, reasons: Shown) => {
         shown.push({ notes: reasons.notes, onceOnly: reasons.onceOnly });
         return { decision: options.answer };
       },
-      showNetworkPrompt: async () => 'deny',
+      showNetworkPrompt: async (req: { host: string }) => {
+        networkShown.push(req.host);
+        return options.answer === 'allow' ? 'once' : 'deny';
+      },
     }) as never),
     getMode: () => options.mode,
     judge: {
@@ -50,7 +64,7 @@ function makeBroker(options: {
       recordRefusal: (tool, input, reason) => { refusals.push([tool, input, reason]); },
     },
   });
-  return { broker, judged, actions, refusals, shown };
+  return { broker, judged, actions, refusals, shown, networkShown };
 }
 
 const ALLOW: ClassifierVerdict = { verdict: 'allow', passes: 1 };
@@ -139,5 +153,64 @@ describe('PermissionBroker and the classifier', () => {
     expect(result).toMatchObject({ decision: 'block' });
     expect(judged).toEqual([]);
     expect(refusals).toHaveLength(1);
+  });
+});
+
+describe('PermissionBroker: a host that is not yet allowed', () => {
+  const fetch = { host: 'example.invalid', via: 'webfetch', url: 'https://example.invalid/page' } as const;
+  const shell = { host: 'example.invalid', via: 'shell', port: 443 } as const;
+
+  it('asks a person in ask mode, not the classifier', async () => {
+    const { broker, judged, networkShown } = makeBroker({ mode: 'ask', verdict: BLOCK, answer: 'allow', networkAsk: true });
+    expect((await broker.resolveNetworkAccess(fetch)).decision).toBe('allow');
+    expect(networkShown).toEqual(['example.invalid']);
+    expect(judged).toEqual([]);
+  });
+
+  it('lets the classifier allow a fetch in auto, one fetch at a time', async () => {
+    const { broker, judged, networkShown, actions } = makeBroker({ mode: 'auto', verdict: ALLOW, answer: 'deny', networkAsk: true });
+    expect((await broker.resolveNetworkAccess(fetch)).decision).toBe('allow');
+    expect(judged).toEqual([{
+      tool: 'NetworkAccess',
+      input: { host: 'example.invalid', via: 'webfetch', url: 'https://example.invalid/page' },
+      findings: [expect.stringContaining('fetching this URL')],
+    }]);
+    expect(networkShown).toEqual([]);
+    expect(actions).toEqual([['NetworkAccess', judged[0]!.input]]);
+    // The next fetch from the same host is judged again: its URL may differ.
+    await broker.resolveNetworkAccess({ ...fetch, url: 'https://example.invalid/other?x=1' });
+    expect(judged).toHaveLength(2);
+  });
+
+  it('allows a host for the session when the classifier allows a shell connection to it', async () => {
+    const { broker, judged } = makeBroker({ mode: 'auto', verdict: ALLOW, networkAsk: true });
+    expect((await broker.resolveNetworkAccess(shell)).decision).toBe('allow');
+    expect(judged).toHaveLength(1);
+    expect(judged[0]!.input).toEqual({ host: 'example.invalid', via: 'shell', port: 443 });
+    expect((await broker.resolveNetworkAccess(shell)).decision).toBe('allow');
+    expect(judged).toHaveLength(1);
+  });
+
+  it('denies the host when the classifier blocks it, without asking the person', async () => {
+    const { broker, networkShown, refusals } = makeBroker({ mode: 'auto', verdict: BLOCK, answer: 'allow', networkAsk: true });
+    expect((await broker.resolveNetworkAccess(fetch)).decision).toBe('deny');
+    expect(networkShown).toEqual([]);
+    expect(refusals).toEqual([['NetworkAccess', expect.objectContaining({ host: 'example.invalid' }), 'nobody asked for a force push']]);
+  });
+
+  it('asks a person when the classifier gives no verdict, and denies when nobody is there', async () => {
+    const attended = makeBroker({ mode: 'auto', verdict: NONE, answer: 'allow', networkAsk: true });
+    expect((await attended.broker.resolveNetworkAccess(fetch)).decision).toBe('allow');
+    expect(attended.networkShown).toEqual(['example.invalid']);
+
+    const headless = makeBroker({ mode: 'auto', verdict: NONE, networkAsk: true });
+    expect((await headless.broker.resolveNetworkAccess(fetch)).decision).toBe('deny');
+  });
+
+  it('allows the one request in bypass without the classifier', async () => {
+    const { broker, judged, networkShown } = makeBroker({ mode: 'bypass', verdict: BLOCK, answer: 'deny', networkAsk: true });
+    expect((await broker.resolveNetworkAccess(fetch)).decision).toBe('allow');
+    expect(judged).toEqual([]);
+    expect(networkShown).toEqual([]);
   });
 });
