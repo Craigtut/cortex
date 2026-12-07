@@ -21,12 +21,19 @@ powershell-oracle.test.ts compares the front end with whichever files exist.
 #>
 [CmdletBinding()]
 param(
-  [string]$Fixtures = (Join-Path $PSScriptRoot 'commands.json'),
-  [string]$OutputDirectory = $PSScriptRoot
+  [string]$Fixtures = '',
+  [string]$OutputDirectory = ''
 )
 
 Set-StrictMode -Version 2
 $ErrorActionPreference = 'Stop'
+
+# Windows PowerShell 5.1 leaves $PSScriptRoot empty in parameter defaults, so
+# the defaults are filled in here.
+$here = $PSScriptRoot
+if (-not $here) { $here = Split-Path -Parent $MyInvocation.MyCommand.Path }
+if (-not $Fixtures) { $Fixtures = Join-Path $here 'commands.json' }
+if (-not $OutputDirectory) { $OutputDirectory = $here }
 
 function Read-Element {
   param($Element)
