@@ -32,6 +32,22 @@ export interface BlockLimits {
   total: number;
 }
 
+/**
+ * The policy one session's classifier is told: the person's configured
+ * policy, with the facts of where this session runs added to its
+ * environment so the classifier always knows the project and the sandbox.
+ */
+export function sessionClassifierPolicy(
+  configured: ClassifierPolicy | undefined,
+  facts: { cwd: string; sandbox: string },
+): ClassifierPolicy {
+  const where = configured?.environment ?? "A developer's project.";
+  return {
+    ...configured,
+    environment: `${where} Project: ${facts.cwd}. Sandbox: ${facts.sandbox}.`,
+  };
+}
+
 export const DEFAULT_BLOCK_LIMITS: BlockLimits = { consecutive: 3, total: 20 };
 
 export interface ActionJudgeDeps {

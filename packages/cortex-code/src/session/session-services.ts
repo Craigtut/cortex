@@ -26,7 +26,8 @@ import type { HookEvent, HookHandler } from '../hooks/types.js';
 import { createElicitationHandler } from '../mcp/elicitation.js';
 import { SessionFiles } from '../persistence/session-files.js';
 import type { Mode } from '../modes/types.js';
-import { ActionJudge } from '../permissions/action-judge.js';
+import { resolvePermissionSettings } from '../config/permission-settings.js';
+import { ActionJudge, sessionClassifierPolicy, type JudgedAction } from '../permissions/action-judge.js';
 import type { PermissionMode } from '../permissions/mode.js';
 import { PermissionBroker } from '../permissions/prompt-broker.js';
 import { PromptLock } from '../permissions/prompt-lock.js';
@@ -65,6 +66,8 @@ export interface SessionServicesOptions {
   getAgent: () => CortexAgent | null;
   getApp: () => App | null;
   getPermissionMode: () => PermissionMode;
+  /** Every classifier outcome, for a front end that records them. */
+  onJudged?: (outcome: JudgedAction) => void;
   getTitleManager: () => TitleManager | null;
   getHookHandlers: () => Record<HookEvent, HookHandler[]> | null;
   /** The end-of-work UI, applied once per settled exchange. */
@@ -153,12 +156,14 @@ export function createSessionServices(options: SessionServicesOptions): SessionS
   });
   // The classifier judges through the agent's utility model. Before an agent
   // exists there is nothing to ask, which the judge reports as "no verdict".
+  const configuredPolicy = resolvePermissionSettings(options.config.permissions).classifierPolicy;
   const judge = new ActionJudge({
     complete: () => {
       const agent = getAgent();
       return agent ? (context, completeOptions) => agent.utilityComplete(context, completeOptions) : null;
     },
-    policy: () => ({ environment: `A developer's project at ${cwd}. Sandbox: ${sandbox.getStatus()?.filesystem ?? 'off'}.` }),
+    policy: () => sessionClassifierPolicy(configuredPolicy, { cwd, sandbox: sandbox.getStatus()?.filesystem ?? 'off' }),
+    ...(options.onJudged ? { onJudged: options.onJudged } : {}),
   });
   // One prompt on screen at a time: tool, network and MCP elicitation asks.
   const promptLock = new PromptLock();

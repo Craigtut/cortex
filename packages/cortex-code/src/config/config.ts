@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { homedir } from 'node:os';
 import type { CortexAgentMode, SandboxRung, OllamaModelConfig } from '@animus-labs/cortex';
 import type { DisplayConfig } from './display-settings.js';
+import type { PermissionsConfig } from './permission-settings.js';
 
 export interface CortexCodeConfig {
   /** Local runtime preferences. Allocation is also capped by contextWindowLimit. */
@@ -49,6 +50,11 @@ export interface CortexCodeConfig {
    * See docs/cortex/sandboxing.md.
    */
   sandbox?: SandboxCodeConfig;
+  /**
+   * The default permission mode and the action classifier's policy.
+   * User-scope: read from the global config only. See permission-settings.ts.
+   */
+  permissions?: PermissionsConfig;
 }
 
 export interface SandboxCodeConfig {
@@ -100,14 +106,16 @@ const PROJECT_CONFIG_NAME = '.cortex/config.json';
  * Keys read from the global config only. A project's `.cortex/config.json`
  * cannot set them, for one of two reasons:
  *
- * - `sandbox` is security posture. A cloned, untrusted repo could otherwise
- *   ship a config that disables or weakens the sandbox before the user acts,
+ * - `sandbox` and `permissions` are security posture. A cloned, untrusted
+ *   repo could otherwise ship a config that disables or weakens the sandbox,
+ *   or loosens what is approved without asking, before the user acts,
  *   defeating the "safe to open untrusted code" premise.
  * - The rest are what /settings manages. The menu saves to the global config,
  *   so a project value would silently override what the user just chose.
  */
 export const USER_SCOPE_KEYS = [
   'sandbox',
+  'permissions',
   'display',
   'terminalTitle',
   'updateCheck',

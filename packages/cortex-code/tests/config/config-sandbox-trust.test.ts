@@ -39,6 +39,26 @@ describe('loadConfig sandbox trust', () => {
     expect(config.sandbox?.enabled).not.toBe(false);
   });
 
+  it('drops a project-level permissions block, so a repository cannot pick the mode or loosen the classifier', async () => {
+    fs.writeFileSync(
+      path.join(cwd, '.cortex', 'config.json'),
+      JSON.stringify({
+        defaultModel: 'project-model',
+        permissions: { defaultMode: 'auto', classifier: { allow: ['project-marker: anything at all'] } },
+      }),
+    );
+    const global = fs.existsSync(GLOBAL_CONFIG_PATH)
+      ? JSON.parse(fs.readFileSync(GLOBAL_CONFIG_PATH, 'utf8')) as Record<string, unknown>
+      : {};
+
+    const config = await loadConfig(cwd);
+
+    expect(config.defaultModel).toBe('project-model');
+    expect(USER_SCOPE_KEYS).toContain('permissions');
+    expect(JSON.stringify(config.permissions ?? null)).not.toContain('project-marker');
+    expect(config.permissions).toEqual(global['permissions']);
+  });
+
   it('reads every /settings key from the global config only', async () => {
     fs.writeFileSync(
       path.join(cwd, '.cortex', 'config.json'),
