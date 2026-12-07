@@ -63,8 +63,9 @@ function locationsFor(scope: SensitiveAccessScope): SensitiveLocations[] {
   const projectRoots = forms([scope.cwd], scope.cwd);
   const extraPersistence = forms(extras.extraPersistence, scope.cwd);
   const extraCredentials = forms(extras.extraCredentials, scope.cwd);
+  const searchPath = process.env['PATH'];
   return forms([scope.home], scope.cwd).map(home =>
-    sensitiveLocations({ home, projectRoots, extraPersistence, extraCredentials }),
+    sensitiveLocations({ home, projectRoots, extraPersistence, extraCredentials, ...(searchPath ? { searchPath } : {}) }),
   );
 }
 
@@ -130,6 +131,7 @@ export function bashConfigTreeWrite(concerns: readonly Concern[], scope: Sensiti
   const trees: SensitiveLocations = {
     persistence: forms(cortexConfigTrees(scope), scope.cwd),
     credentials: [],
+    projectRoots: [],
     platform: process.platform,
   };
   for (const concern of concerns) {

@@ -1,6 +1,6 @@
 # Bash Tool
 
-Execute shell commands in the host environment. Cross-platform: bash/zsh on macOS and Linux, PowerShell on Windows.
+Execute shell commands in the host environment. Cross-platform: bash on macOS and Linux, PowerShell on Windows.
 
 ## Parameters
 
@@ -47,17 +47,12 @@ Oversized output is handled by the agent's [tool result persistence interceptor]
 
 Each platform uses its native shell. No external dependencies required.
 
-**macOS:**
-1. Read `$SHELL` from environment
-2. Validate against `/etc/shells` (reject untrusted shells)
-3. If `$SHELL` is `fish`, prefer `bash` or `sh` from PATH (fish rejects common bashisms)
-4. Fallback: `/bin/bash`, then `/bin/sh`
-5. Args: `["-c"]`
-
-**Linux:**
-1. Same as macOS: `$SHELL` -> validate against `/etc/shells` -> fallback chain
-2. Fallback: `/bin/bash`, then `/bin/sh`
+**macOS and Linux:** the tool runs bash.
+1. If `$SHELL` is bash (or `sh`, `dash`, `ash`) and is listed in `/etc/shells`, use it
+2. Otherwise `/bin/bash`, then `/bin/sh`
 3. Args: `["-c"]`
+
+A login shell that is not bash (zsh, fish) is passed over. The command safety checks read a command the way bash does, and what they read has to be what runs: zsh gives some of the same text another meaning (a glob qualifier such as `*(e:'…':)` runs code). Nothing in the user's environment is lost by this. `PATH` and every other variable are inherited from the process, and a shell started with `-c` reads no interactive startup files under either shell.
 
 **Windows:**
 1. Discover PowerShell 7 (`pwsh.exe`): check absolute directories on `PATH`, then `ProgramW6432` and `ProgramFiles` under `PowerShell\7`, then `C:\Program Files\PowerShell\7`.
@@ -65,11 +60,11 @@ Each platform uses its native shell. No external dependencies required.
 3. PowerShell 7 is preferred because PS 5.1 lacks `&&` operator support
 4. Args: `["-NoProfile", "-NonInteractive", "-Command"]`
 
-**User override:** `AgentLoopConfig.bash.shellPath` lets a consumer specify a custom shell binary for edge cases (Git Bash, WSL, specific zsh version, etc.). When set, it takes precedence over the discovery chain above.
+**User override:** `AgentLoopConfig.bash.shellPath` lets a consumer specify a custom shell binary for edge cases (Git Bash, WSL, a specific bash). When set, it takes precedence over the discovery chain above. A shell that is not bash or a POSIX `sh` still runs, but the assessment's read-only proof is withheld for it; pass the same path as `shell` to `assessBashCommand`.
 
 ### Shell Trust Validation (Unix)
 
-On macOS/Linux, the `$SHELL` value is validated against `/etc/shells`. If the shell is not in that file (or the file doesn't exist), fall back to `/bin/sh`. This prevents a compromised `$SHELL` env var from redirecting execution to a malicious binary.
+On macOS/Linux, the `$SHELL` value is validated against `/etc/shells`. If the shell is not in that file, fall back to `/bin/bash`, then `/bin/sh`. This prevents a compromised `$SHELL` env var from redirecting execution to a malicious binary.
 
 ## Execution Model
 
@@ -189,11 +184,20 @@ A command that only reads or mentions a system directory is not refused: `cp /et
 | `elevated` | `sudo apt-get install nginx` | A person or a classifier |
 | `uncertain` | a syntax error, `curl ... \| sh`, `curl ... \| python3`, `bash -c "$CMD"`, `source <(...)`, a file the command downloads and then runs | A person or a classifier |
 | `destructive-unresolved-target` | `rm -rf "$X/build/cache"` | A person or a classifier. A person only when the worst case is a protected directory (`rm -rf "$DIR"`, `rm -rf "$X"/*`) |
-| `sensitive-write` | `echo … >> ~/.zshrc`, `cp hook .git/hooks/pre-commit`, `cp tasks.json .vscode/tasks.json`, `crontab jobs.txt` | A person or a classifier (the consumer decides which, by mode) |
+| `sensitive-write` | `echo … >> ~/.zshrc`, `cp hook .git/hooks/pre-commit`, `cp tasks.json .vscode/tasks.json`, `crontab jobs.txt`, `cp tool .venv/bin/ls` (a folder on `PATH`), `sub/.git/config` of a nested repository | A person or a classifier (the consumer decides which, by mode) |
 | `credential-access` | `cat ~/.ssh/id_rsa`, `tar czf out.tgz ~/.aws`, `curl -d @~/.netrc …` | A person or a classifier (the consumer decides which, by mode) |
 | `deletes-project` | `rm -rf .`, `find . -delete`, `git clean -fdx` at the project root, `mv * /tmp/`, `rm -rf ~/Documents` | A person only |
 
 No concerns means these checks found nothing. It does not mean the command is safe: a program can do anything once it runs, and containing that is the sandbox's job. `tests/unit/tools/danger/posix-corpus.ts` lists the dangerous commands these checks must catch, and, separately, the ones they deliberately leave to a classifier, a person and the sandbox (a program in another language, a script already on disk, `git push --force`, `kill -9 -1`).
+
+**A read-only proof.** `readOnly: true` means the command is proven to do nothing but read, inside the project and temp folders, so a consumer can run it without anyone judging it. It is an allowlist, and every doubt answers "not proven" (`src/tools/bash/assess/read-only.ts`):
+
+- Every program is one known not to write a file or run another program, in a form that keeps it so: `ls`, `cat`, `grep`, `head`, `wc`, `rg` without `--pre`, `find` without `-exec` or `-delete`, `sort` without `-o`, `sed -n '1,20p'` and nothing else of `sed`, `git status`, `log`, `diff`, `show`, `blame` and the listing forms of `branch`, `tag`, `remote`, `config`, `stash`. Git is refused with `-c`, `-C`, `--git-dir`, `--output`, `--ext-diff`, `--textconv`.
+- No file is written (`> /dev/null` aside), no variable is set, no function is defined, nothing is handed to another shell or to `xargs`.
+- Every path it names is inside the project roots or a temp folder, as written. A parent folder (`..`), a home path outside the project, an absolute path elsewhere, a pattern that could match `..` (`.*`), and any value not known here (`$FILE`, `$(…)`) are all "not proven". A loop variable over relative words is the one expansion accepted.
+- The command carries no refusal and no concern, and the shell that runs it is bash or a POSIX `sh`.
+
+`readOnly` false or absent is not a finding against the command. `npm test` is not proven, and neither is `cat /etc/hosts`; someone judges them as before. What the proof assumes: the programs on `PATH` are the real ones and the repository's git configuration is trusted. A write to either is a `sensitive-write`. Paths are compared as written, so a link inside the project that points outside it is followed by the program, not by the proof.
 
 **Who judges the concerns.** The consumer does, in `resolvePermission`: call `assessBashCommand(command, { cwd, projectRoots })`, decide who approves what it reports, and set `bash.concernsGated: true` in the loop config. The Bash tool then blocks only refusals. Without `concernsGated` nothing can judge a concern, so the tool refuses the ones that need a judge: every person-only concern, `write-outside-project`, `link-outside-project`, `destructive-unresolved-target`, `sensitive-write` and `credential-access`. The other concerns do not block on their own. `bash.projectRoots` names project roots beyond the working directory.
 

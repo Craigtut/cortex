@@ -45,6 +45,8 @@ export interface AssessContext {
   extraPersistence?: readonly string[];
   /** Credential stores beyond the built-in list, such as the consumer's own credentials file. */
   extraCredentials?: readonly string[];
+  /** The value of `PATH`. A write into one of its folders is reported as a sensitive write. */
+  searchPath?: string;
 }
 
 export type Concern = (
@@ -73,6 +75,12 @@ export interface CommandAssessment {
   refusal: { category: string; reason: string } | null;
   concerns: Concern[];
   humanOnly: boolean;
+  /**
+   * True when the command is proven to do nothing but read inside the project
+   * and temp folders (see `proveReadOnly`). Absent or false means not proven,
+   * which is no finding against the command: someone still has to judge it.
+   */
+  readOnly?: boolean;
 }
 
 /** Scopes whose changes to the working directory and variables stay inside them. */
@@ -164,6 +172,7 @@ class Assessment {
       platform: context.platform ?? process.platform,
       ...(context.extraPersistence && { extraPersistence: context.extraPersistence }),
       ...(context.extraCredentials && { extraCredentials: context.extraCredentials }),
+      ...(context.searchPath && { searchPath: context.searchPath }),
     });
 
     const names = script.commands.map(effectiveBase);

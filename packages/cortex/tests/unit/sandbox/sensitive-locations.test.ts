@@ -76,6 +76,48 @@ describe('sensitive locations', () => {
     expect(matchCredentialStore('C:\\work\\proj\\src\\app.ts', windows)).toBeNull();
   });
 
+  it('knows git configuration and hooks of any repository under the project', () => {
+    const linux = posix('linux');
+    for (const target of [
+      '/work/proj/vendor/lib/.git/config',
+      '/work/proj/vendor/lib/.git/hooks/post-checkout',
+      '/work/proj/.git/modules/lib/config',
+      '/work/proj/.git/worktrees/w1/config.worktree',
+      '/work/proj/.git/info/attributes',
+    ]) {
+      expect(matchPersistenceLocation(target, linux), target).not.toBeNull();
+    }
+    for (const target of [
+      '/work/proj/vendor/lib/config',
+      '/work/proj/src/config/hooks.ts',
+      '/work/proj/.git/objects/ab/cdef',
+      '/work/proj/.git/HEAD',
+      '/work/proj/.git/index.lock',
+      '/work/other/.git/config',
+    ]) {
+      expect(matchPersistenceLocation(target, linux), target).toBeNull();
+    }
+    expect(matchPersistenceLocation('C:\\work\\proj\\sub\\.GIT\\Config', windows)).not.toBeNull();
+  });
+
+  it('treats the folders on PATH as persistence locations', () => {
+    const locations = sensitiveLocations({
+      home: '/home/u',
+      projectRoots: ['/work/proj'],
+      platform: 'linux',
+      searchPath: '/opt/tools/bin::/work/proj/.venv/bin:node_modules/.bin:.',
+    });
+    expect(matchPersistenceLocation('/opt/tools/bin/ls', locations)).toBe('/opt/tools/bin');
+    expect(matchPersistenceLocation('/work/proj/.venv/bin/python', locations)).toBe('/work/proj/.venv/bin');
+    expect(matchPersistenceLocation('/work/proj/node_modules/.bin/tsc', locations)).toBe('/work/proj/node_modules/.bin');
+    // `.` on PATH does not turn every project file into one.
+    expect(matchPersistenceLocation('/work/proj/src/index.ts', locations)).toBeNull();
+    expect(matchPersistenceLocation('/opt/tools/lib/x', locations)).toBeNull();
+
+    const win = sensitiveLocations({ home: 'C:\\Users\\u', projectRoots: [], platform: 'win32', searchPath: 'C:\\Tools;D:\\bin' });
+    expect(matchPersistenceLocation('d:\\BIN\\git.exe', win)).toBe('D:\\bin');
+  });
+
   it('takes the consumer\'s own paths', () => {
     const locations = sensitiveLocations({
       home: '/home/u',

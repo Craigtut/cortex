@@ -27,12 +27,19 @@ export interface SensitiveLocationOptions {
   extraPersistence?: readonly string[];
   /** More credential stores (absolute), such as the consumer's own credentials file. */
   extraCredentials?: readonly string[];
+  /**
+   * The value of `PATH`. Its folders become persistence locations: a file
+   * written there is run the next time anything calls a program by that name.
+   */
+  searchPath?: string;
 }
 
 export interface SensitiveLocations {
   /** Absolute paths. A match is the path itself or anything under it. */
   persistence: string[];
   credentials: string[];
+  /** Git configuration and hooks are matched anywhere under these, not only at the top. */
+  projectRoots: string[];
   platform: NodeJS.Platform;
 }
 
@@ -118,12 +125,20 @@ export function sensitiveLocations(options: SensitiveLocationOptions): Sensitive
     (platform === 'win32' ? lists.win32 ?? [] : [...(lists.darwin ?? []), ...(lists.linux ?? [])]);
   const homePersistence = [...HOME_PERSISTENCE, ...forPlatform(HOME_PERSISTENCE_BY_PLATFORM)];
   const homeCredentials = [...HOME_CREDENTIALS, ...forPlatform(HOME_CREDENTIALS_BY_PLATFORM)];
+  // A relative `PATH` entry is looked up from wherever a command runs; inside a project that is the project.
+  const searchFolders = (options.searchPath ?? '').split(pm.delimiter)
+    .filter(entry => entry !== '')
+    .flatMap(entry => (pm.isAbsolute(entry) ? [entry] : options.projectRoots.map(root => pm.resolve(root, entry))))
+    // `.` on PATH would make the whole project a persistence location; nothing useful can be said then.
+    .filter(folder => !options.projectRoots.some(root => pm.relative(root, folder) === ''));
   return {
     platform,
+    projectRoots: [...options.projectRoots],
     persistence: [
       ...under(options.home, homePersistence),
       ...options.projectRoots.flatMap(root => under(root, PROJECT_PERSISTENCE)),
       ...(platform === 'win32' ? [] : POSIX_PERSISTENCE),
+      ...searchFolders,
       ...(options.extraPersistence ?? []),
     ],
     credentials: [
@@ -148,7 +163,31 @@ function matchIn(target: string, list: readonly string[], platform: NodeJS.Platf
 
 /** The persistence location `target` (absolute) is at or under, or null. */
 export function matchPersistenceLocation(target: string, locations: SensitiveLocations): string | null {
-  return matchIn(target, locations.persistence, locations.platform);
+  return matchIn(target, locations.persistence, locations.platform) ?? matchRepositoryConfig(target, locations);
+}
+
+/** Files in a git directory that name programs git will run. */
+const GIT_RUNS = new Set(['hooks', 'config', 'config.worktree', 'attributes']);
+
+/**
+ * Git configuration and hooks of any repository under a project root: a nested
+ * repository, a submodule, a worktree. Git runs what they name (`core.fsmonitor`,
+ * a diff driver, a hook) for commands as plain as `git status`.
+ */
+function matchRepositoryConfig(target: string, locations: SensitiveLocations): string | null {
+  const pm = pathFor(locations.platform);
+  const fold = (value: string) => (locations.platform === 'darwin' || locations.platform === 'win32' ? value.toLowerCase() : value);
+  const normalized = pm.normalize(target);
+  for (const root of locations.projectRoots) {
+    const relative = pm.relative(fold(pm.normalize(root)), fold(normalized));
+    if (relative === '' || relative.startsWith('..') || pm.isAbsolute(relative)) continue;
+    const segments = relative.split(pm.sep);
+    const git = segments.indexOf('.git');
+    if (git === -1) continue;
+    const runs = segments.findIndex((segment, index) => index > git && GIT_RUNS.has(segment));
+    if (runs !== -1) return pm.join(root, ...segments.slice(0, runs + 1));
+  }
+  return null;
 }
 
 /** The credential store `target` (absolute) is at or under, or null. */
