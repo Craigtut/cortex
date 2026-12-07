@@ -397,8 +397,8 @@ Options:
   --primary                Use the primary model instead of the utility model
   --pretty                 Pretty-print structured JSON
   --usage-file <path>      Write the provider, model, tokens and cost of the call as JSON
-  --effort <level>         How hard the model thinks: off, minimal, low, medium, high, xhigh
-                           or max. An effort the model lacks becomes the nearest it has.
+  --effort <level>         ${THINKING_LEVEL_ORDER.join(', ')}
+                           An effort the model lacks becomes the nearest it has.
   --help                   Show this help
 `.trim());
 }

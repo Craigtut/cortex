@@ -1,9 +1,22 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ProviderManager, wrapModel } from '@animus-labs/cortex';
+import { CredentialStore } from '../../src/config/credentials.js';
+import { resolveLaunchEffort } from '../../src/providers/launch-model.js';
 import { defaultModelFor, resolveConfiguredModel } from '../../src/providers/model-resolution.js';
 import { ModelSelection } from '../../src/session/model-selection.js';
 
 afterEach(() => vi.restoreAllMocks());
+
+describe('launch effort resolution', () => {
+  it('keeps a saved xhigh unless config or an explicit override takes precedence', async () => {
+    const store = new CredentialStore();
+    vi.spyOn(store, 'getDefaultEffort').mockResolvedValue('xhigh');
+    expect(await resolveLaunchEffort({}, store)).toBe('xhigh');
+    expect(await resolveLaunchEffort({ defaultEffort: 'high' }, store)).toBe('high');
+    expect(await resolveLaunchEffort({ defaultEffort: 'high' }, store, 'off')).toBe('off');
+    expect(await resolveLaunchEffort({ defaultEffort: 'invalid' }, store)).toBe('medium');
+  });
+});
 
 describe('connection model resolution', () => {
   it('resolves Ollama before the legacy custom credential method and preserves runtime preferences', async () => {

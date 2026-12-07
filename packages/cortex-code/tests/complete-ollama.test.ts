@@ -33,6 +33,12 @@ describe('standalone native Ollama completion', () => {
   });
 });
 
+it('lists every accepted effort in complete help, including max', async () => {
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  await runComplete(['--effort', 'max', '--help'], { version: 'test' });
+  expect(log).toHaveBeenCalledWith(expect.stringContaining('off, minimal, low, medium, high, xhigh, max'));
+});
+
 describe('cortex complete --usage-file', () => {
   it('records the provider, model and tokens of the call', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'cortex-complete-usage-'));

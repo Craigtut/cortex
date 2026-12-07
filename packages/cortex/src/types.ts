@@ -546,7 +546,7 @@ export interface AgentLoopConfig {
   /**
    * Initial thinking/effort level for the agentic loop.
    * Omit to use the pi-agent-core default (medium).
-   * "max" maps to pi-ai/pi-agent-core's "xhigh" internally.
+   * "xhigh" and "max" are distinct levels; support depends on the model.
    * Consumers can use getModelThinkingCapabilities() and clampThinkingLevel()
    * to avoid exposing unsupported levels.
    */

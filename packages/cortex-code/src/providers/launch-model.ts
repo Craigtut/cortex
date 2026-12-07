@@ -5,7 +5,7 @@
  * agent from the same inputs.
  */
 
-import type { CortexModel, ProviderManager, ThinkingLevel } from '@animus-labs/cortex';
+import { THINKING_LEVEL_ORDER, type CortexModel, type ProviderManager, type ThinkingLevel } from '@animus-labs/cortex';
 import type { CortexCodeConfig } from '../config/config.js';
 import type { CredentialStore } from '../config/credentials.js';
 import { defaultModelFor, resolveConfiguredModel } from './model-resolution.js';
@@ -81,10 +81,8 @@ export async function resolveLaunchUtilityModel(
   return config.defaultUtilityModel ?? await credentialStore.getDefaultUtilityModel(provider) ?? undefined;
 }
 
-export const THINKING_LEVELS: readonly ThinkingLevel[] = ['off', 'minimal', 'low', 'medium', 'high', 'max'];
-
 export function isThinkingLevel(value: unknown): value is ThinkingLevel {
-  return typeof value === 'string' && (THINKING_LEVELS as readonly string[]).includes(value);
+  return typeof value === 'string' && (THINKING_LEVEL_ORDER as readonly string[]).includes(value);
 }
 
 /** The starting effort: a flag, then config, then the stored default, then 'medium'. */

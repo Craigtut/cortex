@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseExecArgs } from '../../src/exec/args.js';
+import { execUsageText, parseExecArgs } from '../../src/exec/args.js';
 
 function args(argv: string[]) {
   const result = parseExecArgs(argv);
@@ -49,6 +49,12 @@ describe('parseExecArgs', () => {
     });
     expect(args(['--no-duplex', '--continue', '--output', 'x', '--cd', 'd']))
       .toMatchObject({ duplex: false, continueLast: true, output: 'x', cd: 'd', prompt: undefined });
+  });
+
+  it('accepts xhigh and max and lists them in exec help', () => {
+    expect(args(['--effort', 'xhigh']).effort).toBe('xhigh');
+    expect(args(['--effort', 'max']).effort).toBe('max');
+    expect(execUsageText('test')).toContain('off, minimal, low, medium, high, xhigh, max');
   });
 
   it('treats a missing prompt and "-" as stdin', () => {

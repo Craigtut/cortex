@@ -3,9 +3,9 @@
  * reading stdin and resolving paths belong to the run.
  */
 
-import type { SandboxRung, ThinkingLevel } from '@animus-labs/cortex';
+import { THINKING_LEVEL_ORDER, type SandboxRung, type ThinkingLevel } from '@animus-labs/cortex';
 import { PERMISSION_MODES, RETIRED_PERMISSION_FLAGS, parsePermissionMode, type PermissionMode } from '../permissions/mode.js';
-import { isThinkingLevel, THINKING_LEVELS } from '../providers/launch-model.js';
+import { isThinkingLevel } from '../providers/launch-model.js';
 
 export interface ExecArgs {
   /** The prompt argument; undefined or '-' means read stdin. */
@@ -103,7 +103,7 @@ export function parseExecArgs(argv: readonly string[]): ExecArgsResult {
         const v = value();
         if (v === null) return missing();
         if (!isThinkingLevel(v)) {
-          return { kind: 'error', message: `--effort must be one of ${THINKING_LEVELS.join(', ')}` };
+          return { kind: 'error', message: `--effort must be one of ${THINKING_LEVEL_ORDER.join(', ')}` };
         }
         args.effort = v;
         break;
@@ -199,10 +199,12 @@ Options:
   -o, --output <file>       Also write the final reply to a file
   --model <id>              Override the configured model
   --provider <id>           Override the configured provider
-  --effort <level>          ${THINKING_LEVELS.join(', ')}
+  --effort <level>          ${THINKING_LEVEL_ORDER.join(', ')}
   --duplex, --no-duplex     Agent mode (default from config)
-  --permission-mode <mode>  ${PERMISSION_MODES.join(', ')}. Default: auto when the sandbox is
-                            enforcing, otherwise ask (asks are refused: no one is there).
+  --permission-mode <mode>  ${PERMISSION_MODES.join(', ')}. An explicit flag wins, then a configured
+                            default of ask. With neither, the default is auto if the sandbox
+                            enforces both filesystem and network restrictions, or ask if not.
+                            Prompts are refused: no one is there.
                             Auto: a safety classifier approves in a person's place.
                             Bypass: run everything without asking, except what always
                             needs a person
