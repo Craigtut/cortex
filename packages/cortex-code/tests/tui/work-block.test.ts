@@ -43,7 +43,7 @@ describe('WorkBlock while working', () => {
   it('is one line: the current action, then the tally', () => {
     const lines = plain(busyBlock().b.render(120));
     expect(lines).toHaveLength(1);
-    expect(lines[0]).toMatch(/^⋯  Reading .*agent-loop\.ts/);
+    expect(lines[0]).toMatch(/^⋯ {2}Reading .*agent-loop\.ts/);
     expect(lines[0]).toContain('read 2 files, 1 search, ran 1 command (1 failed)');
   });
 
@@ -64,7 +64,7 @@ describe('WorkBlock while working', () => {
     const { b } = block();
     b.startToolCall('b1', 'Bash', { command: 'npm test\necho second line' });
     b.completeToolCall('b1', 'ok', { exitCode: 0 }, 5);
-    expect(plain(b.render(100))[0]).toMatch(/^⋯  Ran npm test(?!.*second)/);
+    expect(plain(b.render(100))[0]).toMatch(/^⋯ {2}Ran npm test(?!.*second)/);
   });
 });
 
@@ -76,7 +76,7 @@ describe('WorkBlock once settled', () => {
     b.close();
     const lines = plain(b.render(140));
     expect(lines).toHaveLength(1);
-    expect(lines[0]).toMatch(/^●  Read 2 files, 1 search, ran 1 command \(1 failed\)  1m 33s$/);
+    expect(lines[0]).toMatch(/^● {2}Read 2 files, 1 search, ran 1 command \(1 failed\) {2}1m 33s$/);
   });
 
   it('folds edits into a changed-files count with diff totals', () => {
