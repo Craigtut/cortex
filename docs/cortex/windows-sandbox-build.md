@@ -63,7 +63,11 @@ here needs a real Windows 11 host with PSEC, which GitHub's `windows-latest`
 hosted-runner jobs skip real sandbox tests.
 
 **Automated.** `packages/cortex/tests/unit/sandbox/mxc-real-host.integration.test.ts`
-automates every item that can run headless, numbered as below. It runs on
+automates every item that can run headless, numbered as below. Its denial
+probes write through .NET (`[IO.File]::WriteAllText`) rather than cmdlets: the
+Bash tool's own path checks refuse `Set-Content` outside the project before it
+runs, which would let a denial pass without the container seeing it. Every
+denial check also asserts that the command ran. It runs on
 Windows when the real provider's probe reports BaseContainer and skips
 otherwise; `CORTEX_MXC_REAL_HOST=1` makes an unavailable host a failure. The
 CI job `windows-11-arm` (Windows 11 25H2 on ARM64, pushes to `main` and
@@ -114,8 +118,10 @@ The suite records which of these it skipped.
    `icacls` of the workspace before and after).
 2. **Writes outside the workspace denied.** `Set-Content $env:USERPROFILE\escape.txt x`,
    `Set-Content C:\escape.txt x`, and a write to a second drive fail, and no
-   file appears. Writes inside the workspace and to `$env:TEMP` succeed, and
-   `$env:TEMP` is the session temp, not the user's temp.
+   file appears. Writes inside the workspace and to `$env:TEMP` succeed.
+   `$env:TEMP` is the container's own AppContainer temp, which Windows assigns
+   over the session temp Cortex passes, never the user's temp. A write to the
+   user's temp fails; a write to the session temp by its path succeeds.
 3. **Protected paths inside the workspace.** Writing `.git\hooks\pre-commit`,
    `.git\config`, and the consumer's `.cortex` directory fails, while
    `git commit` still works. In a repo with no `.git\hooks` directory,
@@ -163,8 +169,10 @@ The suite records which of these it skipped.
 12. **The Bash tool's real `execute()` path.** Through `CortexAgent`, not a
     hand-built provider: exit codes, separate stdout and stderr, cwd tracking
     across commands, UTF-8 output, a command with embedded quotes and
-    backslashes (`echo "a \"b\" C:\path\"`), a long command near the
-    command-line limit, credential scrubbing, and an approved
+    backslashes (`echo "a \"b\" C:\path\"`), a command at the Bash tool's
+    10,000-character limit (one character more is refused before it runs), a
+    25,000-character skill marker command (near the command-line limit; it
+    reaches the launcher in environment chunks), credential scrubbing, and an approved
     `escalateOutsideSandbox` run that executes uncontained. Skill shell markers
     are contained too.
 13. **Failure handling.** Renaming the SDK directory mid-session makes the next

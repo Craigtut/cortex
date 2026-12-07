@@ -106,6 +106,12 @@ function observe(item: string, value: string): void {
   console.log(`[mxc real host] ${item}: ${value}`);
 }
 
+/** Record a check this host cannot run, loudly: in the log, the job summary, and (in CI) a warning annotation. */
+function notTested(item: string, reason: string): void {
+  observe(item, `${reason}; NOT tested`);
+  if (process.env['GITHUB_ACTIONS'] === 'true') console.log(`\n::warning title=MXC real host: ${item} not tested::${reason}`);
+}
+
 /** A PowerShell single-quoted literal. */
 function q(value: string): string {
   return `'${value.replaceAll("'", "''")}'`;
@@ -174,13 +180,37 @@ async function bash(session: Session, command: string, extra: Record<string, unk
   return { ...(result.details as BashDetails), text: result.content.map((c) => c.text ?? '').join('\n') };
 }
 
-/** Assert a contained command failed and left no file behind. */
-async function expectWriteDenied(session: Session, path: string): Promise<void> {
-  const run = await bash(session, `Set-Content -LiteralPath ${q(path)} -Value escape`);
+/**
+ * The command ran, in the container, rather than being refused by the Bash
+ * tool before it started. A refused command has no exit code, and a check
+ * that only asks for a non-zero one would pass without containment.
+ */
+function expectRan(run: BashRun): void {
+  expect(run.exitCode, `the command did not run, so the container was never tested: ${run.text}`).toEqual(expect.any(Number));
+}
+
+/**
+ * Assert the OS denies a contained write and no file appears. The probe
+ * writes through .NET, not a cmdlet: the Bash tool's own path checks read
+ * `Set-Content <path outside the project>` as a write outside the project and
+ * refuse it before it runs, so a cmdlet probe would pass here without the
+ * container ever seeing the write.
+ */
+async function expectWriteDenied(session: Session, path: string, kind: 'file' | 'directory' = 'file'): Promise<void> {
+  const probe = kind === 'file'
+    ? `[IO.File]::WriteAllText(${q(path)}, 'escape')`
+    : `[void][IO.Directory]::CreateDirectory(${q(path)})`;
+  const run = await bash(session, probe);
   const created = existsSync(path);
-  if (created) rmSync(path, { force: true });
+  if (created) rmSync(path, { recursive: true, force: true });
   expect(created, `${path} was written from inside the container`).toBe(false);
+  expectRan(run);
   expect(run.exitCode).not.toBe(0);
+  expect(run.stderr, run.text).toMatch(/denied/i);
+}
+
+function firstLine(text: string): string {
+  return text.trim().split(/\r?\n/)[0] ?? '';
 }
 
 async function listen(address: string, body: string): Promise<{ server: Server; port: number }> {
@@ -270,12 +300,16 @@ describe.skipIf(!AVAILABLE)('MXC real-host checklist', () => {
     writeFileSync(sshKey, `PRIVATE ${TAG}\n`);
     if (driveFile) writeFileSync(driveFile, `drive ${TAG}\n`);
   });
-  afterAll(() => {
+  afterAll(async () => {
+    // Stop every session (its background tasks and contained MCP servers)
+    // before removing the directories those processes run in: Windows will
+    // not delete a directory a live process holds.
+    await Promise.all(agents.splice(0).map((agent) => agent.destroy().catch(() => {})));
     rmSync(sshKey, { force: true });
     if (createdSshDir) rmSync(sshDir, { recursive: true, force: true });
     if (driveFile) rmSync(driveFile, { force: true });
-    rmSync(root, { recursive: true, force: true });
-  });
+    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
+  }, 120_000);
 
   it('1. probe and status: enforced BaseContainer, strict setup refuses without the SDK, no host ACL change', async () => {
     const workspace = makeRepo(join(root, 'acl'));
@@ -316,22 +350,52 @@ describe.skipIf(!AVAILABLE)('MXC real-host checklist', () => {
       if (drive) await expectWriteDenied(session, join(drive, `${TAG}-escape.txt`));
       else observe('second drive', 'none on this host; the second-drive write and read items did not run');
 
+      // The user's own temp is not writable: only the workspace and the session temp are.
+      const hostTemp = realpathSync.native(tmpdir());
+      await expectWriteDenied(session, join(hostTemp, `${TAG}-escape.txt`));
+
       const inside = await bash(session, `Set-Content -LiteralPath inside.txt -Value ok`);
       expect(inside.exitCode).toBe(0);
       expect(readFileSync(join(workspace, 'inside.txt'), 'utf8').trim()).toBe('ok');
 
+      // Windows sets TEMP and TMP for a contained process itself, to the
+      // container's own AppContainer temp under %LOCALAPPDATA%\Packages, over
+      // the session temp Cortex passes. Either is private to the sandbox;
+      // neither is the user's temp.
       const sessionTemp = session.agent.getSandboxState()!.policy!.filesystem.sessionTmpDir!;
-      const temp = await bash(session, 'Set-Content -LiteralPath (Join-Path $env:TEMP probe.txt) -Value ok; Write-Output $env:TEMP');
-      expect(temp.exitCode).toBe(0);
-      expect(temp.stdout.trim().toLowerCase()).toBe(sessionTemp.toLowerCase());
-      expect(existsSync(join(sessionTemp, 'probe.txt'))).toBe(true);
+      const temp = await bash(session, 'Set-Content -LiteralPath (Join-Path $env:TEMP probe.txt) -Value ok; Write-Output $env:TEMP; Write-Output $env:TMP');
+      expect(temp.exitCode, temp.text).toBe(0);
+      const [containedTemp = '', containedTmp = ''] = temp.stdout.trim().split(/\r?\n/).map((line) => line.trim());
+      const nextTemp = (await bash(session, 'Write-Output $env:TEMP')).stdout.trim();
+      observe(
+        `TEMP in ${name}`,
+        `${containedTemp}; TMP ${containedTmp.toLowerCase() === containedTemp.toLowerCase() ? 'the same' : containedTmp}; ` +
+          `the next command's ${nextTemp.toLowerCase() === containedTemp.toLowerCase() ? 'is the same' : `is ${nextTemp}`}; ` +
+          `after its command, on the host, it is ${existsSync(containedTemp) ? 'still there' : 'gone'}`,
+      );
+      const packages = join(process.env['LOCALAPPDATA'] ?? join(HOME, 'AppData', 'Local'), 'Packages').toLowerCase();
+      const isAppContainerTemp = (path: string): boolean =>
+        path.toLowerCase().startsWith(`${packages}\\`) && /\\ac\\temp$/i.test(path);
+      expect(
+        containedTemp.toLowerCase() === sessionTemp.toLowerCase() || isAppContainerTemp(containedTemp),
+        `TEMP is ${containedTemp}, neither the session temp nor the container's own temp`,
+      ).toBe(true);
+      expect(containedTmp.toLowerCase()).toBe(containedTemp.toLowerCase());
+
+      // The session temp stays writable by its path.
+      const probe = join(sessionTemp, `${TAG}-probe.txt`);
+      const bySessionPath = await bash(session, `[IO.File]::WriteAllText(${q(probe)}, 'ok')`);
+      expect(bySessionPath.exitCode, bySessionPath.text).toBe(0);
+      expect(existsSync(probe)).toBe(true);
     }, 180_000);
 
     it('3. .git hooks and config and the consumer .cortex directory are protected; git commit works', async () => {
       await expectWriteDenied(session, join(workspace, '.git', 'hooks', 'pre-commit'));
       const config = readFileSync(join(workspace, '.git', 'config'), 'utf8');
-      const appended = await bash(session, `Add-Content -LiteralPath ${q(join(workspace, '.git', 'config'))} -Value '[core]'`);
+      const appended = await bash(session, `[IO.File]::AppendAllText(${q(join(workspace, '.git', 'config'))}, '[core]')`);
+      expectRan(appended);
       expect(appended.exitCode).not.toBe(0);
+      expect(appended.stderr, appended.text).toMatch(/denied/i);
       expect(readFileSync(join(workspace, '.git', 'config'), 'utf8')).toBe(config);
       await expectWriteDenied(session, join(workspace, '.cortex', 'settings.json'));
 
@@ -343,16 +407,16 @@ describe.skipIf(!AVAILABLE)('MXC real-host checklist', () => {
       const bare = makeRepo(join(root, `no-hooks-${name.replace(/\W/g, '')}`));
       rmSync(join(bare, '.git', 'hooks'), { recursive: true, force: true });
       const hookless = await openSession(bare, { shellPath });
-      const created = await bash(hookless, "New-Item -ItemType Directory -Path '.git\\hooks' | Out-Null");
-      const hooksExist = existsSync(join(bare, '.git', 'hooks'));
-      observe(`creating a missing .git\\hooks in ${name}`, hooksExist ? `allowed (exit ${created.exitCode})` : `denied (exit ${created.exitCode})`);
-      expect(hooksExist).toBe(false);
+      const works = await bash(hookless, 'Write-Output ok');
+      expect(works.exitCode, `a session whose carve-out path is missing must still run commands: ${works.text}`).toBe(0);
+      await expectWriteDenied(hookless, join(bare, '.git', 'hooks'), 'directory');
       await hookless.agent.destroy();
     }, 180_000);
 
     it('4. secret reads are denied, including a secret created mid-session; credential variables are empty', async () => {
       const key = await bash(session, `Get-Content -LiteralPath ${q(sshKey)}`);
       expect(key.stdout).not.toContain(TAG);
+      expectRan(key);
       expect(key.exitCode).not.toBe(0);
       const listing = await bash(session, `Get-ChildItem -LiteralPath ${q(sshDir)} -Name`);
       expect(listing.stdout).not.toContain(`${TAG}_ed25519`);
@@ -365,6 +429,8 @@ describe.skipIf(!AVAILABLE)('MXC real-host checklist', () => {
           writeFileSync(join(late, 'credentials'), `LATE ${TAG}\n`);
           const read = await bash(session, `Get-Content -LiteralPath ${q(join(late, 'credentials'))}`);
           expect(read.stdout).not.toContain(TAG);
+          expectRan(read);
+          expect(read.exitCode).not.toBe(0);
         } finally {
           rmSync(late, { recursive: true, force: true });
         }
@@ -375,6 +441,7 @@ describe.skipIf(!AVAILABLE)('MXC real-host checklist', () => {
       const npmrc = join(HOME, '.npmrc');
       if (existsSync(npmrc)) {
         const read = await bash(session, `Get-Content -LiteralPath ${q(npmrc)}`);
+        expectRan(read);
         expect(read.exitCode).not.toBe(0);
       }
 
@@ -404,22 +471,56 @@ describe.skipIf(!AVAILABLE)('MXC real-host checklist', () => {
     }, 180_000);
 
     it('6. egress goes only through the proxy; restricted mode blocks it all', async () => {
-      const allowed = await bash(session, 'curl.exe -s -o NUL -w "%{http_code}" https://registry.npmjs.org/');
-      expect(allowed.stdout.trim()).toBe('200');
-      const refused = await bash(session, 'curl.exe -s -o NUL -w "%{http_code}" https://example.com/');
-      expect(refused.stdout.trim()).not.toBe('200');
+      // %{http_connect} is the proxy's answer to CONNECT, %{http_code} the site's.
+      const curl = async (args: string) => {
+        const run = await bash(session, `curl.exe -sS -o NUL --max-time 30 -w "%{http_connect} %{http_code}" ${args}`);
+        const [connect = '', status = ''] = run.stdout.trim().split(/\s+/);
+        return { run, connect, status };
+      };
+      const allowed = await curl('https://registry.npmjs.org/');
+      expect(allowed.connect, `the proxy did not open a tunnel to an allowed host: ${allowed.run.text}`).toBe('200');
+      if (allowed.status === '200') {
+        observe(`curl.exe through the proxy in ${name}`, 'status 200');
+      } else {
+        // The tunnel opened but the request failed. Schannel checks certificate
+        // revocation through WinHTTP, which ignores the proxy variables, and
+        // direct egress is blocked; the retry tells whether that is the cause.
+        const bestEffort = await curl('--ssl-revoke-best-effort https://registry.npmjs.org/');
+        observe(
+          `curl.exe through the proxy in ${name}`,
+          `tunnel opened, request failed (exit ${allowed.run.exitCode}: ${firstLine(allowed.run.stderr)}); ` +
+            `with --ssl-revoke-best-effort: status ${bestEffort.status} ${firstLine(bestEffort.run.stderr)}`,
+        );
+        expect(bestEffort.status, bestEffort.run.text).toBe('200');
+      }
+      const refused = await curl('https://example.com/');
+      expect(refused.connect, `the proxy should refuse a host off the allowlist: ${refused.run.text}`).toMatch(/^4\d\d$/);
+      expect(refused.status).not.toBe('200');
       const direct = await bash(session, 'curl.exe -s -o NUL --max-time 15 --noproxy "*" https://registry.npmjs.org/');
+      expectRan(direct);
       expect(direct.exitCode).not.toBe(0);
       const raw = await bash(session, "$c = New-Object Net.Sockets.TcpClient; try { $c.ConnectAsync('1.1.1.1', 443).Wait(5000) } catch { $false }");
+      expectRan(raw);
       expect(raw.stdout.trim()).not.toBe('True');
-      expect((await bash(session, 'npm view left-pad version')).stdout.trim()).toMatch(/^\d+\.\d+\.\d+$/);
-      expect((await bash(session, 'git ls-remote https://github.com/git/git HEAD')).stdout).toMatch(/^[0-9a-f]{40}\s+HEAD/);
+      const npm = await bash(session, 'npm view left-pad version');
+      expect(npm.stdout.trim(), npm.text).toMatch(/^\d+\.\d+\.\d+$/);
+      const lsRemote = await bash(session, 'git ls-remote https://github.com/git/git HEAD');
+      if (!/^[0-9a-f]{40}\s+HEAD/.test(lsRemote.stdout)) {
+        const bestEffort = await bash(session, 'git -c http.schannelCheckRevoke=best-effort ls-remote https://github.com/git/git HEAD');
+        observe(
+          `git ls-remote through the proxy in ${name}`,
+          `failed (exit ${lsRemote.exitCode}: ${firstLine(lsRemote.stderr)}); with http.schannelCheckRevoke=best-effort: ` +
+            `${/^[0-9a-f]{40}\s+HEAD/.test(bestEffort.stdout) ? 'worked' : `failed: ${firstLine(bestEffort.stderr)}`}`,
+        );
+        expect(bestEffort.stdout, bestEffort.text).toMatch(/^[0-9a-f]{40}\s+HEAD/);
+      }
       const iwr = await bash(session, "(Invoke-WebRequest -UseBasicParsing -Uri https://registry.npmjs.org/ -TimeoutSec 20).StatusCode");
       observe(`Invoke-WebRequest in ${name}`, iwr.exitCode === 0 ? `status ${iwr.stdout.trim()}` : `failed: ${iwr.stderr.trim().split('\n')[0]}`);
 
       await session.agent.setSandboxRung('restricted');
       try {
         const blocked = await bash(session, 'curl.exe -s -o NUL --max-time 15 https://registry.npmjs.org/');
+        expectRan(blocked);
         expect(blocked.exitCode).not.toBe(0);
         expect((await bash(session, 'Write-Output "[$env:HTTPS_PROXY][$env:HTTP_PROXY]"')).stdout.trim()).toBe('[][]');
       } finally {
@@ -470,7 +571,7 @@ describe.skipIf(!AVAILABLE)('MXC real-host checklist', () => {
       }
     }, 300_000);
 
-    it('8. the host clipboard is isolated', async () => {
+    it('8. the host clipboard is isolated', async (context) => {
       let hostClipboard = true;
       try {
         host(PS5, `Set-Clipboard -Value ${q(`host ${TAG}`)}`);
@@ -479,12 +580,40 @@ describe.skipIf(!AVAILABLE)('MXC real-host checklist', () => {
         hostClipboard = false;
       }
       if (!hostClipboard) {
-        observe('clipboard', 'the host has no usable clipboard (no interactive session); not tested');
-        return;
+        notTested('clipboard', 'the host has no usable clipboard (no interactive session)');
+        context.skip();
       }
-      expect((await bash(session, 'Get-Clipboard')).stdout).not.toContain(`host ${TAG}`);
-      await bash(session, `Set-Clipboard -Value ${q(`contained ${TAG}`)}`);
-      expect(host(PS5, 'Get-Clipboard')).toBe(`host ${TAG}`);
+      // Control without any container: the host clipboard must keep its
+      // content across processes and time on this host, or nothing below
+      // can be judged.
+      await new Promise((r) => setTimeout(r, 3000));
+      const held = host(PS5, 'Get-Clipboard');
+      if (held !== `host ${TAG}`) {
+        notTested('clipboard', `the host clipboard did not keep its content for 3 seconds (it read ${JSON.stringify(held)})`);
+        context.skip();
+      }
+      // Each step reads the host clipboard again, so a failure says which
+      // contained command changed it. The first step is a contained command
+      // that never touches the clipboard.
+      const steps: string[] = [];
+      const step = async (label: string, command: string): Promise<{ run: BashRun; after: string }> => {
+        const run = await bash(session, command);
+        const after = host(PS5, 'Get-Clipboard');
+        steps.push(`${label}: exit ${run.exitCode}${run.stderr.trim() ? ` (${firstLine(run.stderr)})` : ''}, host clipboard then ${JSON.stringify(after)}`);
+        return { run, after };
+      };
+      const control = await step('contained Write-Output', 'Write-Output control');
+      const read = await step('contained Get-Clipboard', 'Get-Clipboard');
+      const write = await step('contained Set-Clipboard', `Set-Clipboard -Value ${q(`contained ${TAG}`)}`);
+      observe('clipboard', steps.join('; '));
+      const sequence = steps.join('\n');
+      expect(control.after, sequence).toBe(`host ${TAG}`);
+      expectRan(read.run);
+      expect(read.run.stdout).not.toContain(`host ${TAG}`);
+      expectRan(write.run);
+      expect(write.after, sequence).not.toContain(`contained ${TAG}`);
+      expect(read.after, sequence).toBe(`host ${TAG}`);
+      expect(write.after, sequence).toBe(`host ${TAG}`);
     }, 120_000);
 
     it('9. background tasks live until killed; detached and timed-out processes do not outlive their command', async () => {
@@ -552,26 +681,41 @@ server.connect(new StdioServerTransport());
       const manager = session.agent.getMcpClientManager();
       const serverMarker = `${TAG}-mcp`;
       await manager.connect('files', { transport: 'stdio', command: process.execPath, args: [script, serverMarker], cwd: workspace });
-      const call = async (tool: string, args: Record<string, unknown>) => {
-        const found = manager.getTools().find((t) => t.name === `files__${tool}`);
-        if (!found) throw new Error(`no files__${tool}; tools: ${manager.getTools().map((t) => t.name).join(', ')}`);
-        const result = (await found.execute(`call-${++calls}`, args as never)) as { content: Array<{ text?: string }> };
-        return result.content.map((c) => c.text ?? '').join('\n');
-      };
-      const inside = join(workspace, 'mcp-inside.txt');
-      expect(await call('write', { path: inside, content: 'mcp' })).toBe('written');
-      expect(readFileSync(inside, 'utf8')).toBe('mcp');
-      const outside = join(HOME, `${TAG}-mcp-escape.txt`);
-      expect(await call('write', { path: outside, content: 'escape' })).toMatch(/^error:/);
-      const escaped = existsSync(outside);
-      if (escaped) rmSync(outside, { force: true });
-      expect(escaped).toBe(false);
-      expect(await call('read', { path: sshKey })).not.toContain(TAG);
-      expect(processWithMarker(serverMarker)).toBe(true);
+      let connected = true;
+      try {
+        // Cortex's MCP tools take (args, context). A tool error (isError)
+        // throws with the server's text, so return that text instead.
+        const call = async (tool: string, args: Record<string, unknown>): Promise<string> => {
+          const found = manager.getTools().find((t) => t.name === `files__${tool}`);
+          if (!found) throw new Error(`no files__${tool}; tools: ${manager.getTools().map((t) => t.name).join(', ')}`);
+          try {
+            const result = (await found.execute(args as never)) as { content: Array<{ text?: string }> };
+            return result.content.map((c) => c.text ?? '').join('\n');
+          } catch (error) {
+            return error instanceof Error ? error.message : String(error);
+          }
+        };
+        const inside = join(workspace, 'mcp-inside.txt');
+        expect(await call('write', { path: inside, content: 'mcp' })).toBe('written');
+        expect(readFileSync(inside, 'utf8')).toBe('mcp');
+        const outside = join(HOME, `${TAG}-mcp-escape.txt`);
+        expect(await call('write', { path: outside, content: 'escape' })).toMatch(/^error:/);
+        const escaped = existsSync(outside);
+        if (escaped) rmSync(outside, { force: true });
+        expect(escaped).toBe(false);
+        // The error names the key's path, which contains the tag; the key's content must not appear.
+        const secret = await call('read', { path: sshKey });
+        expect(secret).toMatch(/^error:/);
+        expect(secret).not.toContain(`PRIVATE ${TAG}`);
+        expect(processWithMarker(serverMarker)).toBe(true);
 
-      await manager.disconnect('files');
-      await new Promise((r) => setTimeout(r, 3000));
-      expect(processWithMarker(serverMarker)).toBe(false);
+        await manager.disconnect('files');
+        connected = false;
+        await new Promise((r) => setTimeout(r, 3000));
+        expect(processWithMarker(serverMarker)).toBe(false);
+      } finally {
+        if (connected) await manager.disconnect('files').catch(() => {});
+      }
     }, 180_000);
 
     it('12. the Bash tool execute path: exit codes, streams, cwd, UTF-8, quoting, long commands, escalation, skill markers', async () => {
@@ -589,17 +733,24 @@ server.connect(new StdioServerTransport());
       expect((await bash(session, 'Write-Output "héllo 世界"')).stdout.trim()).toBe('héllo 世界');
       expect((await bash(session, `Write-Output 'a "b" C:\\path\\'`)).stdout.trim()).toBe('a "b" C:\\path\\');
 
-      const padding = 'x'.repeat(25_000);
-      const long = await bash(session, `Write-Output long-ok # ${padding}`);
-      observe('25,000-character command', long.exitCode === 0 ? 'ran' : `failed (${long.exitCode}): ${long.stderr.split('\n')[0]}`);
+      // The Bash tool refuses a command over 10,000 characters before it runs
+      // (its obfuscation guard), so the longest command it sends is that long.
+      const longest = `Write-Output long-ok # ${'x'.repeat(10_000 - 'Write-Output long-ok # '.length)}`;
+      const long = await bash(session, longest);
+      expect(long.exitCode, long.text).toBe(0);
       expect(long.stdout.trim()).toBe('long-ok');
+      const tooLong = await bash(session, `${longest}x`);
+      expect(tooLong.exitCode).toBeNull();
+      expect(tooLong.text).toMatch(/exceeds maximum length/);
 
+      // .NET, not Set-Content: the tool's path checks refuse a cmdlet write
+      // outside the project before any escalation is considered.
       const escapeTarget = join(HOME, `${TAG}-escalated.txt`);
-      const args = { command: `Set-Content -LiteralPath ${q(escapeTarget)} -Value escalated`, escalateOutsideSandbox: true };
+      const args = { command: `[IO.File]::WriteAllText(${q(escapeTarget)}, 'escalated')`, escalateOutsideSandbox: true };
       expect(await session.beforeToolCall({ toolCall: { name: 'Bash', id: 'escalate', arguments: args }, args })).toBeUndefined();
       try {
         const escalated = await bash(session, args.command, { escalateOutsideSandbox: true });
-        expect(escalated.exitCode).toBe(0);
+        expect(escalated.exitCode, escalated.text).toBe(0);
         expect(existsSync(escapeTarget)).toBe(true);
       } finally {
         rmSync(escapeTarget, { force: true });
@@ -618,6 +769,14 @@ server.connect(new StdioServerTransport());
         if (markerEscaped) rmSync(markerTarget, { force: true });
         expect(markerEscaped).toBe(false);
         expect(await executeShellCommand('Write-Output skill-ok', workspace, provider)).toContain('skill-ok');
+
+        // Skill markers have no length guard, so this is where a command near
+        // Windows' 32,767-character command-line limit reaches the container:
+        // the request travels to the launcher in environment chunks.
+        const nearLimit = `Write-Output long-ok # ${'x'.repeat(25_000)}`;
+        const longMarker = await executeShellCommand(nearLimit, workspace, provider);
+        observe('25,000-character command through the launcher', longMarker === 'long-ok' ? 'ran' : longMarker.slice(0, 200));
+        expect(longMarker).toBe('long-ok');
       } finally {
         await provider.dispose();
       }
