@@ -6,6 +6,9 @@ import { homedir } from 'node:os';
 import {
   findCatastrophicCommand,
   isPathSameOrDescendant,
+  listShellCommands,
+  type ListedCommand,
+  type ShellCommandListing,
   resolveThroughExistingAncestor,
 } from '@animus-labs/cortex';
 import { extractPattern } from './patterns.js';
@@ -31,6 +34,8 @@ interface SettingsFile {
 
 interface PermissionRuleManagerOptions {
   configDir?: string;
+  /** The commands in a Bash script, or null where none can be listed. Defaults to Cortex's parser. */
+  listCommands?: (command: string) => Promise<ShellCommandListing | null>;
 }
 
 /**
@@ -108,6 +113,38 @@ function unique(values: string[]): string[] {
   return [...new Set(values.filter(Boolean))];
 }
 
+/** The texts one command is matched as: fewer ways to be allowed than to be denied. */
+interface RuleCandidates {
+  allow: string[];
+  deny: string[];
+}
+
+/**
+ * Allow matching may only strip *safe* env vars, so `PATH=/evil cmd` can't be
+ * normalized to satisfy an allow rule. Deny matching strips all leading
+ * assignments, so `FOO=bar denied-cmd` still matches a deny rule.
+ */
+function textCandidates(subcommand: string): RuleCandidates {
+  const allow = unique([subcommand, stripLeadingAssignments(subcommand, true)]);
+  return { allow, deny: unique([...allow, stripLeadingAssignments(subcommand, false)]) };
+}
+
+/**
+ * A command from the parser's list. To be allowed it is matched with the
+ * files it redirects into written after it, so an exact rule (`npm test`)
+ * does not cover `npm test > some/file` while a prefix rule (`npm test *`)
+ * still does. To be denied it is also matched as its bare words and as the
+ * command a wrapper hands control to, so `rm *` denies `sudo rm x`.
+ */
+function listedCandidates(command: ListedCommand): RuleCandidates {
+  const written = [command.source, ...command.writes.map(file => `> ${file}`)].join(' ');
+  const text = textCandidates(written);
+  return {
+    allow: text.allow,
+    deny: unique([...text.deny, command.source, command.words, command.wraps ?? '']),
+  };
+}
+
 function parseRuleString(rule: string): { toolName: string; pattern: string } {
   const parenIdx = rule.indexOf('(');
   if (parenIdx === -1) {
@@ -173,9 +210,11 @@ export class PermissionRuleManager {
   private workspaceSettingsPath: string;
   private userSettingsPath: string;
   private readonly cwd: string;
+  private readonly listCommands: (command: string) => Promise<ShellCommandListing | null>;
 
   constructor(cwd: string, options: PermissionRuleManagerOptions = {}) {
     this.cwd = cwd;
+    this.listCommands = options.listCommands ?? (command => listShellCommands(command));
     const configDir = options.configDir ?? join(homedir(), '.cortex');
     this.workspaceSettingsPath = workspaceSettingsPath(cwd, configDir);
     this.userSettingsPath = join(configDir, 'settings.json');
@@ -338,36 +377,44 @@ export class PermissionRuleManager {
   }
 
   /**
-   * Decide a whole Bash command by evaluating each simple-command separately.
+   * Decide a whole Bash command by deciding each command in it.
    *
    * - Catastrophic commands (e.g. `rm -rf /`) are denied unconditionally, even
    *   if an allow rule would otherwise match.
-   * - A deny on any subcommand denies the whole command.
-   * - The command is allowed only if *every* subcommand is allowed.
-   * - Otherwise null (prompt).
+   * - A deny on any command denies the whole thing. Commands are the ones
+   *   Cortex's parser lists, so a deny rule reaches inside a substitution, a
+   *   loop, `bash -c '…'` and what a wrapper such as `sudo` runs; the text
+   *   split is checked as well, so nothing it used to catch is lost.
+   * - The whole thing is allowed only if the parser read all of it and every
+   *   command in it is allowed.
+   * - Otherwise null (someone decides).
+   *
+   * Where the parser has no list (Windows, where the commands are PowerShell),
+   * the text split decides both ways, as it always has.
    */
-  private matchBashCommand(command: string, narrowOnly: boolean): PermissionDecision | null {
+  private async matchBashCommand(command: string, narrowOnly: boolean): Promise<PermissionDecision | null> {
     // A destructive command whose target cannot be worked out is not on the
     // floor: preflight puts it in front of a person or the classifier.
     const finding = findCatastrophicCommand(command, { cwd: this.cwd, home: homedir() });
     if (finding && finding.category !== 'unresolved-target') return 'deny';
 
-    let allAllowed = true;
-    for (const sub of splitBashCommand(command)) {
-      const decision = this.decideBashSubcommand(sub, narrowOnly);
-      if (decision === 'deny') return 'deny';
-      if (decision !== 'allow') allAllowed = false;
+    const pieces = splitBashCommand(command).map(textCandidates);
+    const listing = await this.listCommands(command);
+    const listed = listing?.commands.map(listedCandidates) ?? [];
+
+    for (const candidates of [...listed, ...pieces]) {
+      if (this.decideBashSubcommand(candidates, narrowOnly) === 'deny') return 'deny';
     }
-    return allAllowed ? 'allow' : null;
+    if (listing === null) {
+      return pieces.every(candidates => this.decideBashSubcommand(candidates, narrowOnly) === 'allow') ? 'allow' : null;
+    }
+    if (!listing.complete || listed.length === 0) return null;
+    return listed.every(candidates => this.decideBashSubcommand(candidates, narrowOnly) === 'allow') ? 'allow' : null;
   }
 
-  /** Apply scope precedence (session > project > user, deny before allow) to one subcommand. */
-  private decideBashSubcommand(subcommand: string, narrowOnly: boolean): PermissionDecision | null {
-    // Allow matching may only strip *safe* env vars, so `PATH=/evil cmd` can't
-    // be normalized to satisfy an allow rule. Deny matching strips all leading
-    // assignments, so `FOO=bar denied-cmd` still matches a deny rule.
-    const allowCandidates = unique([subcommand, stripLeadingAssignments(subcommand, true)]);
-    const denyCandidates = unique([...allowCandidates, stripLeadingAssignments(subcommand, false)]);
+  /** Apply scope precedence (session > project > user, deny before allow) to one command. */
+  private decideBashSubcommand(candidates: RuleCandidates, narrowOnly: boolean): PermissionDecision | null {
+    const { allow: allowCandidates, deny: denyCandidates } = candidates;
 
     for (const rules of [this.sessionRules, this.projectRules, this.userRules]) {
       for (const rule of rules) {
