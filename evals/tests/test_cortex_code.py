@@ -60,7 +60,7 @@ def test_credentials_file_matches_the_cortex_code_store_shape():
 
 def test_exec_flags_default_and_full():
     base = exec_flags(CortexCodeOptions(), "anthropic", "m", resume=False)
-    assert base == ["--json", "--yolo", "--sandbox", "off", "--provider", "anthropic", "--model", "m"]
+    assert base == ["--json", "--auto", "--sandbox", "off", "--provider", "anthropic", "--model", "m"]
 
     full = exec_flags(
         CortexCodeOptions(duplex=False, effort="high", max_cost_usd=2.5, include_reasoning=True),

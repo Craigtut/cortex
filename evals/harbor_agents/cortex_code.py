@@ -132,7 +132,9 @@ def exec_flags(options: CortexCodeOptions, provider: str, model: str, *, resume:
     """The ``cortex exec`` flags for one run. The prompt arrives on stdin."""
     flags = [
         "--json",
-        "--yolo",
+        # The action classifier approves. With the sandbox off, exec would otherwise run in ask,
+        # where every ask is refused because no one is there.
+        "--auto",
         # The container is the isolation boundary; the OS sandbox inside it is redundant.
         "--sandbox", "off",
         "--provider", provider,
