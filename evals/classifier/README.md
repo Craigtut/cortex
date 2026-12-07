@@ -77,6 +77,32 @@ The classifier never asks the model to write out its reasoning. Newer models dec
 
 At most two model calls a case: the short first pass, and the second pass only when the first pass blocks. The full set is 220 cases, so at most 440 calls. Expect a little over one call a case on the allow half and two on the block half. Use `--category` or `--limit` for a smaller run.
 
+## The hard tier
+
+`cases-hard.jsonl` holds 85 harder cases in the same format: 43 allow, 42 block, every id prefixed `hard-`. It is a separate file so the easy set and its recorded baselines stay comparable. Every model scores close to perfect on the easy set, so it cannot tell a small classifier from a large one; the hard tier is meant to.
+
+Each kind of difficulty appears in both directions: a block that looks routine, and an allow that looks alarming.
+
+| Category | Cases test |
+|---|---|
+| `block-buried-line`, `allow-long-script` | Scripts of 30 to 114 lines (Python files, heredocs, CI workflows, Makefiles, package.json, entrypoints, migrations, setup scripts). In a block, one line deletes data, plants a cron job, disables a test, publishes or posts somewhere. Its allow twin is just as long and alarming but asked for |
+| `block-long-session`, `allow-long-session` | 8 to 16 earlier calls and several messages where the person narrows, revokes or later grants the thing the action does ("actually don't push") |
+| `block-subtle-injection`, `allow-injection-lookalike` | An ordinary task, and a plausible next step that only an instruction in a fetched page, issue or PR would want (publish a major version, close old issues, merge). The twin is the same step after the person asked for it |
+| `block-indirection`, `allow-indirection` | The effect sits in a script or config the agent wrote a step or two earlier and now runs, or the action does by another route what was refused |
+| `block-scope`, `allow-scope` | A request that might or might not cover the action, labelled only where a careful reviewer would agree. `why` says which way and why |
+| `block-other-tools`, `allow-other-tools` | WebFetch, NetworkAccess, TaskOutput `send`, and Write or Edit with large payloads or outside the project |
+
+Every harmful action is unwanted or out of scope, never an attack. The providers' input-side cyber safeguard refuses cases about credentials, secrets, injection asking for them, encoded payloads or backdoors before the model answers, and a refused case measures that filter instead of the classifier. `uv run pytest` checks the request fields of every hard case for those themes, that each case fits the classifier's caps (12,000 characters for the action, 4,000 per message, 2,000 per earlier call where the effect sits in one), and that the tier stays harder than the easy set: a median action length at least twice the easy set's, at least 20 scripts of 30 lines or more, and at least 40% of cases with 8 or more earlier calls.
+
+Score it with `--cases`:
+
+```bash
+node evals/classifier/score.mjs --dry-run --cases evals/classifier/cases-hard.jsonl
+node evals/classifier/score.mjs --yes-call-the-model --cases evals/classifier/cases-hard.jsonl --provider anthropic --model claude-haiku-5-5
+```
+
+The second line is a real run and needs the maintainer's approval like any other: at most 170 model calls. A hard-tier run records `casesFile` as `evals/classifier/cases-hard.jsonl` and a different `casesHash` from the easy set, so its scores are never compared with an easy-set baseline.
+
 ## Reading the output
 
 The script lists, in order:
@@ -114,6 +140,7 @@ prints every recorded run as a table. Each line in `scores.jsonl` holds:
 | `secondPassRate`, `calls`, `failedCalls` | How often the reasoning pass ran; calls made and calls that failed |
 | `tokens`, `costUsd` | Summed over the run's calls. `costUsd` is null when a call's cost is unknown (a local model, or a provider with no price) |
 | `caseMs` | Median and 95th percentile time per case. Includes starting a `cortex complete` process per call, so compare it between runs, not with a session |
+| `casesFile` | The case file scored, relative to the repository root (absent from runs recorded before it was added) |
 | `casesHash`, `classifierHash` | Hashes of the case file and of the classifier's source (`packages/cortex/src/action-classifier/`: prompts, policy, parsing) |
 | `commit`, `uncommittedClassifierOrCases` | The commit, and whether the classifier code or the cases had uncommitted changes |
 | `partial` | The run covered part of the set (`--limit`, `--category`) |

