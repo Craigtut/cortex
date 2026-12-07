@@ -37,6 +37,7 @@ import {
   decideProxyRequest,
   deleteWindowsEnv,
   isWindowsPathWithin,
+  normalizeWindowsPath,
   proxyEnvironment,
   setWindowsEnv,
   windowsCommandLine,
@@ -242,6 +243,14 @@ export class MxcSandboxProvider implements SandboxProvider {
     for (const pattern of WINDOWS_DENIAL_MARKERS) {
       const match = pattern.exec(failure.stderr);
       if (match) {
+        const protectedPath = this.namedMissingProtectedPath(failure.stderr);
+        if (protectedPath) {
+          return {
+            dimension: 'filesystem-write',
+            detail: `the sandbox does not allow creating ${protectedPath} here: it protects that path even before it exists, so in a folder that is not a repository a contained git init fails. Run the command outside the sandbox or ask the person to create it`,
+            escalatable: true,
+          };
+        }
         return {
           dimension: 'unknown',
           detail: `stderr reports "${match[0]}" while the MXC sandbox was enforcing`,
@@ -312,6 +321,17 @@ export class MxcSandboxProvider implements SandboxProvider {
       if (parent !== top && this.deps.isDirectory(parent)) missing.push(top);
     }
     return missing;
+  }
+
+  /**
+   * A missing protected path that a failed command's stderr names, in either
+   * slash direction (git writes `C:/...`). A hint only: it words the denial
+   * note and decides nothing about containment.
+   */
+  private namedMissingProtectedPath(stderr: string): string | undefined {
+    if (!this.policy) return undefined;
+    const text = stderr.replace(/\//g, '\\').toLowerCase();
+    return this.missingDenyWrite(this.policy).find((path) => text.includes(normalizeWindowsPath(path)));
   }
 
   private payload(base: MxcRequestBase, command: string, environment: Record<string, string> = {}): LauncherPayload {

@@ -335,6 +335,24 @@ describe('MxcSandboxProvider failures and teardown', () => {
     expect(p.classifyFailure({ command: 'x', exitCode: 0, stderr: 'Access is denied.', stdout: '' })).toBeNull();
   });
 
+  it('names a missing protected path the failure names, so a contained git init explains itself', async () => {
+    const h = harness();
+    h.existing.delete(`${WS}\\.git`);
+    h.existing.delete(`${WS}\\.git\\hooks`);
+    const p = provider(h);
+    await p.initialize(policy());
+    // git writes forward slashes.
+    const stderr = "fatal: Invalid path 'C:/Users/dev/project/.git': Permission denied";
+    const denial = p.classifyFailure({ command: 'git init', exitCode: 1, stderr, stdout: '' });
+    expect(denial).toMatchObject({ dimension: 'filesystem-write', escalatable: true });
+    expect(denial!.detail).toContain(`does not allow creating ${WS}\\.git here`);
+    expect(denial!.detail).toMatch(/outside the sandbox or ask the person/);
+    // Once .git exists nothing is missing, and the same text gets the generic note.
+    h.existing.add(`${WS}\\.git`);
+    h.existing.add(`${WS}\\.git\\hooks`);
+    expect(p.classifyFailure({ command: 'git init', exitCode: 1, stderr, stdout: '' })).toMatchObject({ dimension: 'unknown' });
+  });
+
   it('closes the proxy and removes the launcher copy on dispose', async () => {
     const h = harness();
     const p = provider(h);
