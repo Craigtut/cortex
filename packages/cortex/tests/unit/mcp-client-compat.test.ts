@@ -6,7 +6,7 @@
  * the message cap).
  */
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fileURLToPath } from 'node:url';
 import { AgentLoop } from '../../src/agent-loop.js';
 import type { PiAgent, PiModel } from '../../src/agent-loop.js';
@@ -88,7 +88,9 @@ describe('McpClientManager against real servers', () => {
       manager.addToolCallProgressListener((event) => progress.push(event.progress));
       await manager.connect('legacy', stdio(LEGACY_SERVER, { toolTimeoutMs: 5_000 }));
       await tool(manager, 'legacy__slow').execute({});
-      expect(progress).toEqual([1, 2, 3]);
+      // The server sends the last progress just before the result, and the SDK
+      // can hand the result over first, so the last one may land a tick later.
+      await vi.waitFor(() => expect(progress).toEqual([1, 2, 3]), { timeout: 1_000 });
     });
 
     it('cancels the server-side call when the turn aborts', async () => {
