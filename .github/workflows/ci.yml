@@ -102,6 +102,33 @@ jobs:
           packages/cortex-code/tests/providers/setup-tui-render.test.ts
           packages/cortex-code/tests/providers/setup-tui-input.test.ts
 
+      # PowerShell's own parser is the reference for Cortex's PowerShell front
+      # end. The script only parses each fixture with Parser::ParseInput; no
+      # fixture is ever run. Its output is kept as an artifact so it can be
+      # committed as a fixture, then the front end is compared with it.
+      - name: Ask PowerShell 7 and Windows PowerShell how they parse the fixtures (parse only)
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -File packages/cortex/tests/unit/tools/powershell-oracle/parse-with-powershell.ps1
+          powershell.exe -NoProfile -File packages/cortex/tests/unit/tools/powershell-oracle/parse-with-powershell.ps1
+
+      - name: Keep the PowerShell parse output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: powershell-oracle
+          path: packages/cortex/tests/unit/tools/powershell-oracle/oracle.*.json
+          if-no-files-found: warn
+
+      - name: Test the PowerShell front end and the Windows command assessment
+        run: >-
+          npx vitest run
+          packages/cortex/tests/unit/tools/powershell-oracle.test.ts
+          packages/cortex/tests/unit/tools/powershell-parse.test.ts
+          packages/cortex/tests/unit/tools/powershell-assess.test.ts
+          packages/cortex/tests/unit/tools/bash-danger.test.ts
+          packages/cortex/tests/unit/tools/bash-list-commands.test.ts
+
   # Windows 11 on ARM64, the one hosted Windows 11 image (free for public
   # repositories). MXC needs Windows 11 with the process security environment,
   # which KB5120998 rolls out gradually, so each run's probe decides whether
