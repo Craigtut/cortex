@@ -10,7 +10,7 @@ import {
 } from '@animus-labs/cortex';
 import { extractPattern } from './patterns.js';
 import { isPathWithinRealCwd } from './path-containment.js';
-import { splitBashCommand, stripLeadingAssignments, isCompoundBash } from './bash-command.js';
+import { splitBashCommand, stripLeadingAssignments, isBroadBashPattern, isCompoundBash } from './bash-command.js';
 import { withFileLock } from '../utils/file-lock.js';
 
 export type PermissionDecision = 'allow' | 'deny';
@@ -198,12 +198,16 @@ export class PermissionRuleManager {
    * tool's own `path.resolve()` complete a traversal. The method is async
    * because that containment check reads the filesystem (realpath).
    */
-  async matchRule(toolName: string, toolArgs: unknown): Promise<PermissionDecision | null> {
+  async matchRule(
+    toolName: string,
+    toolArgs: unknown,
+    options: { narrowOnly?: boolean } = {},
+  ): Promise<PermissionDecision | null> {
     // Bash is evaluated per simple-command so a prefix rule cannot auto-approve
     // a second command chained on with && / ; / | etc.
     if (toolName === 'Bash') {
       const args = toolArgs as Record<string, unknown>;
-      return this.matchBashCommand(String(args['command'] ?? ''));
+      return this.matchBashCommand(String(args['command'] ?? ''), options.narrowOnly === true);
     }
 
     if (toolName === 'Edit' || toolName === 'Write' || toolName === 'Read') {
@@ -342,7 +346,7 @@ export class PermissionRuleManager {
    * - The command is allowed only if *every* subcommand is allowed.
    * - Otherwise null (prompt).
    */
-  private matchBashCommand(command: string): PermissionDecision | null {
+  private matchBashCommand(command: string, narrowOnly: boolean): PermissionDecision | null {
     // A destructive command whose target cannot be worked out is not on the
     // floor: preflight puts it in front of a person or the classifier.
     const finding = findCatastrophicCommand(command, { cwd: this.cwd, home: homedir() });
@@ -350,7 +354,7 @@ export class PermissionRuleManager {
 
     let allAllowed = true;
     for (const sub of splitBashCommand(command)) {
-      const decision = this.decideBashSubcommand(sub);
+      const decision = this.decideBashSubcommand(sub, narrowOnly);
       if (decision === 'deny') return 'deny';
       if (decision !== 'allow') allAllowed = false;
     }
@@ -358,7 +362,7 @@ export class PermissionRuleManager {
   }
 
   /** Apply scope precedence (session > project > user, deny before allow) to one subcommand. */
-  private decideBashSubcommand(subcommand: string): PermissionDecision | null {
+  private decideBashSubcommand(subcommand: string, narrowOnly: boolean): PermissionDecision | null {
     // Allow matching may only strip *safe* env vars, so `PATH=/evil cmd` can't
     // be normalized to satisfy an allow rule. Deny matching strips all leading
     // assignments, so `FOO=bar denied-cmd` still matches a deny rule.
@@ -374,6 +378,8 @@ export class PermissionRuleManager {
       }
       for (const rule of rules) {
         if (rule.toolName === 'Bash' && rule.decision === 'allow'
+            // A rule broad enough to approve anything is no rule at all where it would replace a judge.
+            && !(narrowOnly && isBroadBashPattern(rule.pattern))
             && allowCandidates.some((c) => matchBashPattern(rule.pattern, c))) {
           return 'allow';
         }

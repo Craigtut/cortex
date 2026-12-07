@@ -40,6 +40,11 @@ export interface TurnRunnerDeps {
   retry: Pick<RetryStatusLine, 'clearFailure'>;
   status: Pick<SessionStatusView, 'refreshEnvironment'>;
   work: Pick<WorkTracker, 'promptInFlight' | 'beginPrompt' | 'endPrompt' | 'watchForSettled'>;
+  /**
+   * Told what the person typed, before hooks add to it. This is the only text
+   * the action classifier treats as what the person asked for.
+   */
+  recordIntent: (text: string) => void;
   /** Runs the pre_turn hooks and returns the prompt the agent should see. */
   applyPreTurnHooks: (text: string) => Promise<string>;
 }
@@ -79,6 +84,7 @@ export class TurnRunner {
     const agent = this.getAgent();
     const app = this.getApp();
     if (!agent) return { kind: 'no_agent' };
+    this.deps.recordIntent(text);
 
     // If the CONVERSATION is already mid-turn, steer it with the new
     // message. Deliberately narrower than isRunning: under duplex the

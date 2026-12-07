@@ -8,7 +8,7 @@ import { PermissionRuleManager } from '../../src/permissions/rules.js';
 
 function deps(overrides: Partial<PreflightDeps> = {}): PreflightDeps {
   return {
-    yoloMode: false,
+    mode: 'ask',
     cwd: '/workspace',
     home: '/home/user',
     matchRule: async () => null,
@@ -19,7 +19,7 @@ function deps(overrides: Partial<PreflightDeps> = {}): PreflightDeps {
 
 describe('preflightPermission', () => {
   it('blocks a catastrophic Bash command ahead of everything, even yolo', async () => {
-    const out = await preflightPermission('Bash', { command: 'rm -rf /' }, deps({ yoloMode: true }));
+    const out = await preflightPermission('Bash', { command: 'rm -rf /' }, deps({ mode: 'bypass' }));
     expect(out.decision).toBe('block');
   });
 
@@ -36,7 +36,7 @@ describe('preflightPermission', () => {
       }));
     const modes: Array<[string, Partial<PreflightDeps>]> = [
       ['by default', {}],
-      ['in yolo', { yoloMode: true }],
+      ['in yolo', { mode: 'bypass' }],
       ['in the sandbox', { sandboxBashEnforced: true }],
       ['under an allow rule', { matchRule: async () => 'allow' }],
     ];
@@ -66,8 +66,9 @@ describe('preflightPermission', () => {
     it('leaves an ordinary concern to the usual flow, and tells the prompt why it is asking', async () => {
       const out = await assessed({ concerns: [ordinary] });
       expect(out).toEqual({ decision: 'prompt', notes: [expect.stringContaining('/elsewhere/notes.txt')] });
-      expect((await assessed({ concerns: [ordinary] }, { yoloMode: true })).decision).toBe('allow');
-      expect((await assessed({ concerns: [ordinary] }, { sandboxBashEnforced: true })).decision).toBe('allow');
+      expect((await assessed({ concerns: [ordinary] }, { mode: 'bypass' })).decision).toBe('allow');
+      // Ask asks about sandboxed Bash too: the sandbox does not contain a deleted project file.
+      expect((await assessed({ concerns: [ordinary] }, { sandboxBashEnforced: true })).decision).toBe('prompt');
       expect((await assessed({ concerns: [ordinary] }, { matchRule: async () => 'allow' })).decision).toBe('allow');
       expect((await assessed({ concerns: [ordinary] }, { matchRule: async () => 'deny' })).decision).toBe('block');
     });
@@ -84,7 +85,7 @@ describe('preflightPermission', () => {
   });
 
   it('yolo allows non-catastrophic calls', async () => {
-    const out = await preflightPermission('Bash', { command: 'ls' }, deps({ yoloMode: true }));
+    const out = await preflightPermission('Bash', { command: 'ls' }, deps({ mode: 'bypass' }));
     expect(out.decision).toBe('allow');
   });
 
@@ -125,7 +126,8 @@ describe('preflightPermission', () => {
   });
 
   it('prompts when nothing matches', async () => {
-    const out = await preflightPermission('Bash', { command: 'git status' }, deps());
+    const assessBash = async () => ({ refusal: null, concerns: [], humanOnly: false, readOnly: false });
+    const out = await preflightPermission('Bash', { command: 'npm test' }, deps({ assessBash }));
     expect(out.decision).toBe('prompt');
   });
 
@@ -154,15 +156,15 @@ describe('preflightPermission', () => {
     }
   });
 
-  it('sandbox auto-allows a non-catastrophic Bash command that would otherwise prompt', async () => {
+  it('asks about sandboxed Bash in ask mode, as it does without a sandbox', async () => {
     const promptOut = await preflightPermission('Bash', { command: 'npm test' }, deps());
     expect(promptOut.decision).toBe('prompt');
-    const allowOut = await preflightPermission(
+    const sandboxed = await preflightPermission(
       'Bash',
       { command: 'npm test' },
       deps({ sandboxBashEnforced: true }),
     );
-    expect(allowOut.decision).toBe('allow');
+    expect(sandboxed.decision).toBe('prompt');
   });
 
   it('sandbox auto-allow never overrides the catastrophic floor', async () => {
@@ -225,7 +227,7 @@ describe('preflightPermission', () => {
     const out = await preflightPermission(
       BASH_ESCALATION_PERMISSION_NAME,
       { command: 'docker build .', escalateOutsideSandbox: true },
-      deps({ yoloMode: true }),
+      deps({ mode: 'bypass' }),
     );
     expect(out.decision).toBe('prompt');
   });
@@ -270,7 +272,7 @@ describe('preflightPermission', () => {
     const out = await preflightPermission(
       BASH_ESCALATION_PERMISSION_NAME,
       { command: 'rm -rf /', escalateOutsideSandbox: true },
-      deps({ yoloMode: true, sandboxBashEnforced: true }),
+      deps({ mode: 'bypass', sandboxBashEnforced: true }),
     );
     expect(out.decision).toBe('block');
   });
@@ -279,7 +281,7 @@ describe('preflightPermission', () => {
     const out = await preflightPermission(
       'Write',
       { file_path: '/home/user/.cortex/workspaces/abc/settings.json' },
-      deps({ yoloMode: true, home: '/home/user' }),
+      deps({ mode: 'bypass', home: '/home/user' }),
     );
     expect(out.decision).toBe('block');
   });
@@ -348,7 +350,7 @@ describe('preflightPermission: sandbox policy projection onto in-process file to
     const out = await preflightPermission(
       'Write',
       { file_path: '/home/user/.zshrc' },
-      policyDeps({ yoloMode: true }),
+      policyDeps({ mode: 'bypass' }),
     );
     expect(out.decision).toBe('block');
     if (out.decision === 'block') expect(out.reason).toContain('write-protected');
@@ -373,7 +375,7 @@ describe('preflightPermission: sandbox policy projection onto in-process file to
     const read = await preflightPermission(
       'Read',
       { file_path: '/home/user/.ssh/id_ed25519' },
-      policyDeps({ yoloMode: true }),
+      policyDeps({ mode: 'bypass' }),
     );
     expect(read.decision).toBe('block');
     if (read.decision === 'block') expect(read.reason).toContain('read-protected');
@@ -432,7 +434,7 @@ describe('preflightPermission: sandbox policy projection onto in-process file to
         assessBash: async () => ({ refusal: null, concerns: [], humanOnly: false }),
       }),
     );
-    expect(out.decision).toBe('allow');
+    expect(out.decision).toBe('prompt');
   });
 
   it('blocks a Write under a denyWrite directory configured with a trailing separator', async () => {
@@ -476,12 +478,13 @@ describe('preflightPermission: positive writableRoots write floor', () => {
     deps({ sandboxWritableRoots: ['/workspace'], ...overrides });
 
   it('prompts on an out-of-workspace in-process Write even in yolo mode', async () => {
-    // ~/.local/bin is on PATH; the sandboxed shell could never write there, so
-    // the in-process Write must not ride yolo's auto-approve either.
+    // The sandboxed shell could never write there, so the in-process Write
+    // must not ride bypass either. (A persistence location such as ~/.local/bin
+    // is caught earlier, as a sensitive location.)
     const out = await preflightPermission(
       'Write',
-      { file_path: '/home/user/.local/bin/evil' },
-      floorDeps({ yoloMode: true }),
+      { file_path: '/home/user/notes.txt' },
+      floorDeps({ mode: 'bypass' }),
     );
     expect(out.decision).toBe('prompt');
   });
@@ -490,7 +493,7 @@ describe('preflightPermission: positive writableRoots write floor', () => {
     const out = await preflightPermission(
       'Write',
       { file_path: '/workspace/src/x.ts' },
-      floorDeps({ yoloMode: true }),
+      floorDeps({ mode: 'bypass' }),
     );
     expect(out.decision).toBe('allow');
   });
@@ -520,7 +523,7 @@ describe('preflightPermission: positive writableRoots write floor', () => {
     const out = await preflightPermission(
       'Write',
       { file_path: '/home/user/notes.txt' },
-      deps({ yoloMode: true }),
+      deps({ mode: 'bypass' }),
     );
     expect(out.decision).toBe('allow');
   });
@@ -528,12 +531,12 @@ describe('preflightPermission: positive writableRoots write floor', () => {
   it('still applies at the Restricted rung (writableRoots present but empty): yolo does not auto-approve', async () => {
     // Restricted ships writableRoots: [] (write nowhere), which is NOT the same
     // as "sandbox off" (undefined). Every in-process write is outside the empty
-    // root set, so the floor must prompt rather than let yolo auto-approve a
-    // PATH-shadowing write at the most locked-down rung.
+    // root set, so the floor must prompt rather than let bypass approve a
+    // write outside the project at the most locked-down rung.
     const out = await preflightPermission(
       'Write',
-      { file_path: '/home/user/.local/bin/evil' },
-      deps({ yoloMode: true, sandboxWritableRoots: [] }),
+      { file_path: '/home/user/notes.txt' },
+      deps({ mode: 'bypass', sandboxWritableRoots: [] }),
     );
     expect(out.decision).toBe('prompt');
   });
@@ -544,7 +547,7 @@ describe('preflightPermission: positive writableRoots write floor', () => {
     const out = await preflightPermission(
       'Write',
       { file_path: '/home/user/.cortex/settings.json' },
-      floorDeps({ yoloMode: true, home: '/home/user' }),
+      floorDeps({ mode: 'bypass', home: '/home/user' }),
     );
     expect(out.decision).toBe('block');
   });
@@ -555,7 +558,7 @@ describe('preflightPermission: positive writableRoots write floor', () => {
     const out = await preflightPermission(
       'Write',
       { file_path: '/home/user/.zshrc' },
-      floorDeps({ yoloMode: true, sandboxDenyWrite: ['/home/user/.zshrc'] }),
+      floorDeps({ mode: 'bypass', sandboxDenyWrite: ['/home/user/.zshrc'] }),
     );
     expect(out.decision).toBe('block');
     if (out.decision === 'block') expect(out.reason).toContain('write-protected');
@@ -576,7 +579,7 @@ describe('preflightPermission: positive writableRoots write floor', () => {
       const out = await preflightPermission(
         'Write',
         { file_path: link },
-        floorDeps({ yoloMode: true, cwd: ws, sandboxWritableRoots: [ws] }),
+        floorDeps({ mode: 'bypass', cwd: ws, sandboxWritableRoots: [ws] }),
       );
       expect(out.decision).toBe('prompt');
     } finally {
@@ -588,7 +591,7 @@ describe('preflightPermission: positive writableRoots write floor', () => {
     const out = await preflightPermission(
       'Bash',
       { command: 'echo hi > /home/user/outside.txt' },
-      floorDeps({ yoloMode: true }),
+      floorDeps({ mode: 'bypass' }),
     );
     expect(out.decision).toBe('allow');
   });
@@ -601,7 +604,7 @@ describe('preflightPermission: positive writableRoots write floor', () => {
     const out = await preflightPermission(
       'Write',
       { file_path: '/workspace/src/x.ts' },
-      floorDeps({ yoloMode: true, sandboxWritableRoots: ['/workspace/'] }),
+      floorDeps({ mode: 'bypass', sandboxWritableRoots: ['/workspace/'] }),
     );
     expect(out.decision).toBe('allow');
   });
@@ -615,7 +618,7 @@ describe('preflightPermission: sandbox denyRead projection onto Glob', () => {
     const out = await preflightPermission(
       'Glob',
       { pattern: '*', path: '/home/user/.ssh' },
-      globDeps({ yoloMode: true }),
+      globDeps({ mode: 'bypass' }),
     );
     expect(out.decision).toBe('block');
     if (out.decision === 'block') expect(out.reason).toContain('read-protected');

@@ -54,6 +54,7 @@ import type { HookEvent, HookHandler } from './hooks/types.js';
 import { log } from './logger.js';
 import { McpReloadScheduler } from './mcp/reload-scheduler.js';
 import type { Mode } from './modes/types.js';
+import { DEFAULT_PERMISSION_MODE } from './permissions/mode.js';
 import type { PermissionBroker } from './permissions/prompt-broker.js';
 import { generateSessionId } from './persistence/sessions.js';
 import type { AuthResolver } from './providers/api-key-resolver.js';
@@ -212,7 +213,7 @@ export class Session {
       cliVersion: PKG_VERSION,
       getAgent,
       getApp,
-      getYoloMode: () => this.yoloMode,
+      getPermissionMode: () => (this.yoloMode ? 'bypass' : DEFAULT_PERMISSION_MODE),
       getTitleManager: () => this.titleManager,
       getHookHandlers: () => this.hookHandlers,
       onWorkSettled: () => this.applyWorkSettledUi(),
@@ -643,7 +644,6 @@ export class Session {
       config: this.config,
       persistResult: this.files.persistResult,
       initialUtilityModelId: this.initialUtilityModelId,
-      isAutoApprove: () => this.yoloMode,
       sandbox: this.sandbox,
       permissions: this.permissions,
       auth: this.auth,

@@ -26,6 +26,8 @@ import type { HookEvent, HookHandler } from '../hooks/types.js';
 import { createElicitationHandler } from '../mcp/elicitation.js';
 import { SessionFiles } from '../persistence/session-files.js';
 import type { Mode } from '../modes/types.js';
+import { ActionJudge } from '../permissions/action-judge.js';
+import type { PermissionMode } from '../permissions/mode.js';
 import { PermissionBroker } from '../permissions/prompt-broker.js';
 import { PromptLock } from '../permissions/prompt-lock.js';
 import { workspaceSettingsPath } from '../permissions/rules.js';
@@ -62,7 +64,7 @@ export interface SessionServicesOptions {
 
   getAgent: () => CortexAgent | null;
   getApp: () => App | null;
-  getYoloMode: () => boolean;
+  getPermissionMode: () => PermissionMode;
   getTitleManager: () => TitleManager | null;
   getHookHandlers: () => Record<HookEvent, HookHandler[]> | null;
   /** The end-of-work UI, applied once per settled exchange. */
@@ -83,6 +85,8 @@ export interface SessionServices {
   auth: AuthResolver;
   sandbox: SessionSandbox;
   permissions: PermissionBroker;
+  /** The action classifier and the record of what the person asked for. */
+  judge: ActionJudge;
   /** Answers MCP servers' requests for user input. */
   elicitation: McpElicitationHandler;
   status: SessionStatusView;
@@ -127,7 +131,7 @@ export function createSessionServices(options: SessionServicesOptions): SessionS
     agentMode: options.agentMode,
     models,
     sandbox,
-    getYoloMode: options.getYoloMode,
+    getYoloMode: () => options.getPermissionMode() === 'bypass',
     getAgent,
     getApp,
   });
@@ -147,6 +151,15 @@ export function createSessionServices(options: SessionServicesOptions): SessionS
       contextTokenCount: statusView.contextTokens(),
     }),
   });
+  // The classifier judges through the agent's utility model. Before an agent
+  // exists there is nothing to ask, which the judge reports as "no verdict".
+  const judge = new ActionJudge({
+    complete: () => {
+      const agent = getAgent();
+      return agent ? (context, completeOptions) => agent.utilityComplete(context, completeOptions) : null;
+    },
+    policy: () => ({ environment: `A developer's project at ${cwd}. Sandbox: ${sandbox.getStatus()?.filesystem ?? 'off'}.` }),
+  });
   // One prompt on screen at a time: tool, network and MCP elicitation asks.
   const promptLock = new PromptLock();
   const permissions = new PermissionBroker({
@@ -155,7 +168,8 @@ export function createSessionServices(options: SessionServicesOptions): SessionS
     get activity() { return files.activity; },
     sandbox,
     getApp,
-    getYoloMode: options.getYoloMode,
+    getMode: options.getPermissionMode,
+    judge,
     promptLock,
   });
   const elicitation = createElicitationHandler({
@@ -178,6 +192,7 @@ export function createSessionServices(options: SessionServicesOptions): SessionS
     retry,
     status: statusView,
     work,
+    recordIntent: text => judge.recordIntent(text),
     applyPreTurnHooks: (text) => applyPreTurnHooks(
       options.getHookHandlers()?.pre_turn ?? [],
       { sessionId: files.sessionId, cwd },
@@ -194,6 +209,7 @@ export function createSessionServices(options: SessionServicesOptions): SessionS
     auth,
     sandbox,
     permissions,
+    judge,
     elicitation,
     status: statusView,
     files,

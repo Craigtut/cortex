@@ -40,6 +40,31 @@ export const BARE_SHELL_PREFIXES = new Set<string>([
   'sudo', 'doas', 'pkexec',
 ]);
 
+/** Programs that run whatever code they are handed: an interpreter, a build tool, a package runner. */
+const RUNS_ANY_CODE = new Set<string>([
+  'python', 'python2', 'python3', 'node', 'deno', 'bun', 'ruby', 'perl', 'php', 'lua', 'awk', 'osascript',
+  'npm', 'npx', 'pnpm', 'yarn', 'bunx', 'uv', 'uvx', 'pip', 'pip3', 'pipx', 'make', 'just', 'task', 'cargo', 'go',
+  'docker', 'podman', 'kubectl', 'ssh', 'find', 'parallel', 'watch',
+]);
+
+/**
+ * True for a Bash allow pattern broad enough to approve arbitrary code: `*`,
+ * or a wildcard after a shell, a wrapper, an interpreter or a package runner
+ * (`bash *`, `python *`, `npm run *`), or the tool-wide rule. In auto mode an allow rule skips the
+ * classifier, so a rule like this would switch the classifier off; it is
+ * ignored there. An exact command with no wildcard (`npm test`) is not broad.
+ */
+export function isBroadBashPattern(pattern: string): boolean {
+  const trimmed = pattern.trim();
+  // An empty pattern is the tool-wide rule: every command.
+  if (trimmed === '') return true;
+  if (!trimmed.includes('*')) return false;
+  const first = stripLeadingAssignments(trimmed, false).split(/\s+/)[0] ?? '';
+  if (first === '' || first.includes('*')) return true;
+  const name = first.slice(first.lastIndexOf('/') + 1).toLowerCase();
+  return BARE_SHELL_PREFIXES.has(name) || RUNS_ANY_CODE.has(name);
+}
+
 /**
  * Destructive or exfiltration-capable commands for which we never suggest an
  * "always allow" prefix. A one-click `Bash(rm *)` rule combined with any

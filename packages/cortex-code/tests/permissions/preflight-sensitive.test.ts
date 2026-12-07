@@ -21,7 +21,7 @@ vi.mock('@animus-labs/cortex', async (importOriginal) => ({
 /** Rungs that approve without asking, each of which must not approve a sensitive location. */
 const approvingModes: Array<[string, Partial<PreflightDeps>]> = [
   ['by default', {}],
-  ['in yolo', { yoloMode: true }],
+  ['in auto', { mode: 'auto' }],
   ['under an allow rule', { matchRule: async () => 'allow' }],
   ['as a read-only call in the project', { isReadOnlyInProject: async () => true }],
   ['in the sandbox', { sandboxBashEnforced: true, sandboxReadsBroad: true }],
@@ -35,7 +35,7 @@ describe('preflightPermission: sensitive locations in Bash commands', () => {
   const ordinary: Concern = { kind: 'write-outside-project', path: '/elsewhere/notes.txt', by: 'cp', humanOnly: false };
 
   const deps = (assessment: Partial<CommandAssessment>, overrides: Partial<PreflightDeps> = {}): PreflightDeps => ({
-    yoloMode: false,
+    mode: 'ask',
     cwd,
     home,
     matchRule: async () => null,
@@ -57,7 +57,7 @@ describe('preflightPermission: sensitive locations in Bash commands', () => {
   });
 
   it('shows every concern in the prompt, not only the sensitive one', async () => {
-    const out = await bash({ concerns: [ordinary, credentialRead] }, { yoloMode: true });
+    const out = await bash({ concerns: [ordinary, credentialRead] }, { mode: 'auto' });
     expect(out).toMatchObject({ decision: 'prompt', onceOnly: true });
     expect(out.decision === 'prompt' && out.notes).toHaveLength(2);
   });
@@ -65,7 +65,7 @@ describe('preflightPermission: sensitive locations in Bash commands', () => {
   it('lets a deny rule block it without asking', async () => {
     const seen: string[] = [];
     const out = await bash({ concerns: [sensitiveWrite] }, {
-      yoloMode: true,
+      mode: 'auto',
       matchRule: async (toolName) => { seen.push(toolName); return 'deny'; },
     });
     expect(out).toEqual({ decision: 'block', reason: 'Denied by permission rule' });
@@ -78,7 +78,7 @@ describe('preflightPermission: sensitive locations in Bash commands', () => {
       { command: 'fixture', escalateOutsideSandbox: true },
       deps({ concerns: [credentialRead] }, overrides),
     );
-    expect(await escalate({ yoloMode: true })).toMatchObject({ decision: 'prompt', onceOnly: true });
+    expect(await escalate({ mode: 'bypass' })).toMatchObject({ decision: 'prompt', onceOnly: true });
     const seen: string[] = [];
     const denied = await escalate({ matchRule: async (toolName) => { seen.push(toolName); return 'deny'; } });
     expect(denied.decision).toBe('block');
@@ -90,7 +90,7 @@ describe('preflightPermission: sensitive locations in Bash commands', () => {
     ['the project .cortex', `${cwd}/.cortex/hooks.json`],
   ])('blocks a write into %s outright, whatever approves', async (_tree, target) => {
     const concern: Concern = { kind: 'sensitive-write', path: target, by: 'redirect', humanOnly: false };
-    for (const overrides of [{}, { yoloMode: true }, { matchRule: async () => 'allow' as const }]) {
+    for (const overrides of [{}, { mode: 'auto' }, { matchRule: async () => 'allow' as const }]) {
       expect(await bash({ concerns: [concern] }, overrides)).toEqual({
         decision: 'block',
         reason: 'Writing Cortex configuration or credentials is not allowed',
@@ -106,18 +106,18 @@ describe('preflightPermission: sensitive locations in Bash commands', () => {
 
   it('does not block a read of a Cortex config tree, it asks', async () => {
     const concern: Concern = { kind: 'credential-access', path: `${home}/.cortex/credentials.json`, humanOnly: false };
-    expect(await bash({ concerns: [concern] }, { yoloMode: true })).toMatchObject({ decision: 'prompt', onceOnly: true });
+    expect(await bash({ concerns: [concern] }, { mode: 'auto' })).toMatchObject({ decision: 'prompt', onceOnly: true });
   });
 
   it('leaves a command with no concerns exactly as before', async () => {
     expect(await bash({})).toEqual({ decision: 'prompt' });
-    expect(await bash({}, { yoloMode: true })).toEqual({ decision: 'allow' });
-    expect(await bash({}, { sandboxBashEnforced: true })).toEqual({ decision: 'allow' });
+    expect(await bash({}, { mode: 'bypass' })).toEqual({ decision: 'allow' });
+    expect(await bash({}, { sandboxBashEnforced: true })).toEqual({ decision: 'prompt' });
     expect(await bash({}, { isReadOnlyInProject: async () => true })).toEqual({ decision: 'allow' });
   });
 
   it('leaves an ordinary concern to the usual flow', async () => {
-    expect(await bash({ concerns: [ordinary] }, { yoloMode: true })).toEqual({ decision: 'allow' });
+    expect(await bash({ concerns: [ordinary] }, { mode: 'bypass' })).toEqual({ decision: 'allow' });
     expect(await bash({ concerns: [ordinary] })).toEqual({ decision: 'prompt', notes: [expect.any(String)] });
   });
 
@@ -153,7 +153,7 @@ describe('preflightPermission: sensitive locations in file tools', () => {
   });
 
   const deps = (overrides: Partial<PreflightDeps> = {}): PreflightDeps => ({
-    yoloMode: false,
+    mode: 'ask',
     cwd: project,
     home,
     matchRule: async () => null,
@@ -181,7 +181,7 @@ describe('preflightPermission: sensitive locations in file tools', () => {
     it('asks once with the sandbox on and every path writable, under an allow rule', async () => {
       const out = await call('Write', { file_path: path.join(home, '.zshrc') }, {
         ...sandboxOn(),
-        yoloMode: true,
+        mode: 'auto',
         matchRule: async () => 'allow',
       });
       expect(out).toMatchObject({ decision: 'prompt', onceOnly: true });
@@ -195,13 +195,13 @@ describe('preflightPermission: sensitive locations in file tools', () => {
       expect(out).toMatchObject({ decision: 'prompt', onceOnly: true });
     });
 
-    it.each(['Edit', 'UndoEdit'])('asks once about %s on a project git hook, in yolo', async (tool) => {
-      const out = await call(tool, { file_path: path.join(project, '.git', 'hooks', 'pre-commit') }, { yoloMode: true });
+    it.each(['Edit', 'UndoEdit'])('asks once about %s on a project git hook, in auto', async (tool) => {
+      const out = await call(tool, { file_path: path.join(project, '.git', 'hooks', 'pre-commit') }, { mode: 'auto' });
       expect(out).toMatchObject({ decision: 'prompt', onceOnly: true });
     });
 
     it('asks once about a relative path into the project git config', async () => {
-      const out = await call('Edit', { file_path: '.git/config' }, { yoloMode: true });
+      const out = await call('Edit', { file_path: '.git/config' }, { mode: 'auto' });
       expect(out).toMatchObject({ decision: 'prompt', onceOnly: true });
     });
 
@@ -210,7 +210,7 @@ describe('preflightPermission: sensitive locations in file tools', () => {
       fs.writeFileSync(rc, '# rc\n');
       const link = path.join(project, 'notes.txt');
       fs.symlinkSync(rc, link);
-      const out = await call('Write', { file_path: link }, { yoloMode: true });
+      const out = await call('Write', { file_path: link }, { mode: 'auto' });
       expect(out).toMatchObject({ decision: 'prompt', onceOnly: true });
     });
 
@@ -221,12 +221,12 @@ describe('preflightPermission: sensitive locations in file tools', () => {
 
     it('leaves an ordinary project Write exactly as before', async () => {
       const target = path.join(project, 'src', 'index.ts');
-      expect(await call('Write', { file_path: target }, { yoloMode: true })).toEqual({ decision: 'allow' });
+      expect(await call('Write', { file_path: target }, { mode: 'bypass' })).toEqual({ decision: 'allow' });
       expect(await call('Write', { file_path: target })).toEqual({ decision: 'prompt' });
     });
 
     it('does not ask about reading a startup file: only writes there are sensitive', async () => {
-      expect(await call('Read', { file_path: path.join(home, '.zshrc') }, { yoloMode: true })).toEqual({ decision: 'allow' });
+      expect(await call('Read', { file_path: path.join(home, '.zshrc') }, { mode: 'bypass' })).toEqual({ decision: 'allow' });
     });
   });
 
@@ -238,14 +238,14 @@ describe('preflightPermission: sensitive locations in file tools', () => {
     });
 
     it('asks once about Cortex Code\'s own credentials file', async () => {
-      const out = await call('Read', { file_path: path.join(home, '.cortex', 'credentials.json') }, { yoloMode: true });
+      const out = await call('Read', { file_path: path.join(home, '.cortex', 'credentials.json') }, { mode: 'auto' });
       expect(out).toMatchObject({ decision: 'prompt', onceOnly: true });
     });
 
     it('asks once about Glob listing a credential store, by path or by absolute pattern', async () => {
       const byPath = await call('Glob', { pattern: '*', path: path.join(home, '.ssh') }, sandboxOn());
       expect(byPath).toMatchObject({ decision: 'prompt', onceOnly: true });
-      const byPattern = await call('Glob', { pattern: `${path.join(home, '.aws')}/**/*` }, { yoloMode: true });
+      const byPattern = await call('Glob', { pattern: `${path.join(home, '.aws')}/**/*` }, { mode: 'auto' });
       expect(byPattern).toMatchObject({ decision: 'prompt', onceOnly: true });
     });
 
@@ -259,7 +259,7 @@ describe('preflightPermission: sensitive locations in file tools', () => {
     });
 
     it('gives Edit of SSH config both reasons: it is a persistence location inside a credential store', async () => {
-      const out = await call('Edit', { file_path: path.join(home, '.ssh', 'config') }, { yoloMode: true });
+      const out = await call('Edit', { file_path: path.join(home, '.ssh', 'config') }, { mode: 'auto' });
       expect(out).toMatchObject({ decision: 'prompt', onceOnly: true });
       expect(out.decision === 'prompt' && out.notes).toHaveLength(2);
     });
@@ -279,7 +279,7 @@ describe('preflightPermission: sensitive locations in file tools', () => {
 
   describe('the hard blocks keep their precedence', () => {
     it('still blocks a Write into a Cortex config tree outright', async () => {
-      const out = await call('Write', { file_path: path.join(project, '.cortex', 'hooks.json') }, { yoloMode: true });
+      const out = await call('Write', { file_path: path.join(project, '.cortex', 'hooks.json') }, { mode: 'bypass' });
       expect(out).toEqual({ decision: 'block', reason: 'Writing Cortex configuration or credentials is not allowed' });
     });
 

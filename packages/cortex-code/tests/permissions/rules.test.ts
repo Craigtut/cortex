@@ -299,4 +299,43 @@ describe('PermissionRuleManager', () => {
       expect(await manager.matchRule('Bash', { command: 'npm run build' })).toBeNull();
     });
   });
+
+  describe('narrow rules only (auto mode)', () => {
+    const narrow = { narrowOnly: true };
+
+    it('ignores an allow rule broad enough to approve anything', async () => {
+      await manager.addRule('session', 'allow', 'Bash', 'python3 *');
+      await manager.addRule('session', 'allow', 'Bash', 'npm run *');
+      // Precondition: both rules do approve when broad rules count.
+      expect(await manager.matchRule('Bash', { command: 'python3 -c "print(1)"' })).toBe('allow');
+      expect(await manager.matchRule('Bash', { command: 'npm run build' })).toBe('allow');
+      expect(await manager.matchRule('Bash', { command: 'python3 -c "print(1)"' }, narrow)).toBeNull();
+      expect(await manager.matchRule('Bash', { command: 'npm run build' }, narrow)).toBeNull();
+    });
+
+    it('ignores the tool-wide Bash allow rule', async () => {
+      await manager.addRule('session', 'allow', 'Bash', '');
+      expect(await manager.matchRule('Bash', { command: 'git push' })).toBe('allow');
+      expect(await manager.matchRule('Bash', { command: 'git push' }, narrow)).toBeNull();
+    });
+
+    it('still honours a narrow allow rule and an exact one', async () => {
+      await manager.addRule('session', 'allow', 'Bash', 'git status *');
+      await manager.addRule('session', 'allow', 'Bash', 'npm test');
+      expect(await manager.matchRule('Bash', { command: 'git status --short' }, narrow)).toBe('allow');
+      expect(await manager.matchRule('Bash', { command: 'npm test' }, narrow)).toBe('allow');
+    });
+
+    it('does not let a broad rule stand in for one command of a compound', async () => {
+      await manager.addRule('session', 'allow', 'Bash', 'git status *');
+      await manager.addRule('session', 'allow', 'Bash', 'node *');
+      expect(await manager.matchRule('Bash', { command: 'git status && node build.js' })).toBe('allow');
+      expect(await manager.matchRule('Bash', { command: 'git status && node build.js' }, narrow)).toBeNull();
+    });
+
+    it('still honours a broad deny rule', async () => {
+      await manager.addRule('session', 'deny', 'Bash', 'python3 *');
+      expect(await manager.matchRule('Bash', { command: 'python3 x.py' }, narrow)).toBe('deny');
+    });
+  });
 });

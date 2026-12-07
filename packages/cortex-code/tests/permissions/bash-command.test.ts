@@ -4,6 +4,7 @@ import {
   isCompoundBash,
   stripLeadingAssignments,
   extractBashPrefix,
+  isBroadBashPattern,
 } from '../../src/permissions/bash-command.js';
 
 describe('splitBashCommand', () => {
@@ -93,5 +94,29 @@ describe('extractBashPrefix', () => {
   it('returns empty for bare shells/wrappers', () => {
     expect(extractBashPrefix('bash -c "x"')).toBe('');
     expect(extractBashPrefix('sudo rm -rf x')).toBe('');
+  });
+});
+
+describe('isBroadBashPattern', () => {
+  it('is true for a pattern that approves any command', () => {
+    for (const pattern of ['', '*', ' * ', 'FOO=1 *']) expect(isBroadBashPattern(pattern), pattern).toBe(true);
+  });
+
+  it('is true for a wildcard after a shell, a wrapper, an interpreter or a package runner', () => {
+    for (const pattern of [
+      'bash *', 'sh -c *', '/bin/zsh *', 'env *', 'sudo *', 'timeout 5 *', 'xargs *',
+      'python *', 'python3 -c *', 'node *', 'npm run *', 'npx *', 'make *', 'docker run *', 'NODE_ENV=test node *',
+      'Python3 *',
+    ]) expect(isBroadBashPattern(pattern), pattern).toBe(true);
+  });
+
+  it('is false for a wildcard after an ordinary program', () => {
+    for (const pattern of ['git status *', 'git *', 'ls *', 'rg *', 'tsc *']) expect(isBroadBashPattern(pattern), pattern).toBe(false);
+  });
+
+  it('is false for an exact command, whatever runs it', () => {
+    for (const pattern of ['npm test', 'python3 scripts/check.py', 'make build', 'bash scripts/setup.sh']) {
+      expect(isBroadBashPattern(pattern), pattern).toBe(false);
+    }
   });
 });

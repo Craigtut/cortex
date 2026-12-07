@@ -128,7 +128,7 @@ class ExecRun {
       getAgent: () => this.agent,
       // No one is here: prompts block, trust gates skip, nothing renders.
       getApp: () => null,
-      getYoloMode: () => args.yolo,
+      getPermissionMode: () => (args.yolo ? 'bypass' : 'ask'),
       getTitleManager: () => null,
       getHookHandlers: () => this.hookHandlers,
       onWorkSettled: () => {},
@@ -175,7 +175,6 @@ class ExecRun {
         persistResult: services.files.persistResult,
         maxCostUsd: launch.args.maxCostUsd,
         initialUtilityModelId: launch.utilityModelId,
-        isAutoApprove: () => launch.args.yolo,
         sandbox: services.sandbox,
         permissions: services.permissions,
         auth: services.auth,

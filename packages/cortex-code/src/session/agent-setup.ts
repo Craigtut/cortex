@@ -39,7 +39,6 @@ export interface AgentSetupDeps {
   maxCostUsd?: number | undefined;
   /** Applied after creation when set (`--utility-model`). */
   initialUtilityModelId?: string | undefined;
-  isAutoApprove: () => boolean;
 
   sandbox: Pick<SessionSandbox, 'init' | 'getAgentOptions' | 'applyState'>;
   permissions: Pick<PermissionBroker, 'load' | 'resolvePermission' | 'resolveNetworkAccess'>;
@@ -88,7 +87,6 @@ export function agentConfigFor(deps: Omit<AgentSetupDeps, 'onCreated' | 'models'
     resolvePermission: (toolName, toolArgs, context) =>
       deps.permissions.resolvePermission(toolName, toolArgs, context),
     resolveNetworkAccess: (req) => deps.permissions.resolveNetworkAccess(req),
-    isAutoApprove: deps.isAutoApprove,
     getAuth: (provider) => deps.auth.getAuth(provider),
   });
 }

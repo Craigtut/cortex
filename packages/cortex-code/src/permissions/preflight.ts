@@ -4,9 +4,11 @@ import {
   assessBashCommand,
   BASH_ESCALATION_PERMISSION_NAME,
   describeConcern,
+  TOOL_NAMES,
   type CommandAssessment,
   type Concern,
 } from '@animus-labs/cortex';
+import type { PermissionMode } from './mode.js';
 import type { PermissionDecision } from './rules.js';
 import {
   bashConfigTreeWrite,
@@ -19,6 +21,7 @@ import {
 import {
   fileToolTarget,
   globSearchRoot,
+  grepSearchRoot,
   realpathOrSelf,
   resolvedTargetCandidates,
 } from './tool-targets.js';
@@ -32,13 +35,30 @@ export type PreflightOutcome =
       notes?: string[];
       /** True when the answer covers this one call only: no "always allow" is offered. */
       onceOnly?: boolean;
+    }
+  | {
+      /** The action classifier decides, in the person's place. */
+      decision: 'judge';
+      /** What the deterministic checks found, for the classifier and for a prompt that follows. */
+      notes?: string[];
+      /**
+       * What a classifier block means: the call is blocked, or a person is
+       * asked (for the actions where a model's "no" should not be final and
+       * its "yes" is not needed to protect anything else).
+       */
+      ifBlocked: 'block' | 'ask';
     };
 
 export interface PreflightDeps {
-  yoloMode: boolean;
+  mode: PermissionMode;
   cwd: string;
-  /** Resolve persisted/session rules for a call (already containment-aware). */
-  matchRule: (toolName: string, toolArgs: unknown) => Promise<PermissionDecision | null>;
+  /**
+   * Resolve persisted/session rules for a call (already containment-aware).
+   * `narrowOnly` leaves out Bash allow rules broad enough to approve anything
+   * (`*`, a shell, an interpreter, a package runner): in auto mode a rule
+   * skips the classifier, so such a rule would switch it off.
+   */
+  matchRule: (toolName: string, toolArgs: unknown, options?: { narrowOnly?: boolean }) => Promise<PermissionDecision | null>;
   /** True when the call is a read-only op contained in the workspace. */
   isReadOnlyInProject: (toolName: string, toolArgs: unknown) => Promise<boolean>;
   /** Home directory override; defaults to os.homedir(). Injectable for tests. */
@@ -68,7 +88,7 @@ export interface PreflightDeps {
    * in-process file tools. The OS sandbox denies a shell these paths (rc
    * files, git hooks/config, secret stores, the Cortex config tree), but
    * Write/Edit/UndoEdit/Read (and Glob's listing) run in-process on fs and
-   * bypass that boundary, so the same sets block them here, above yolo. Absent
+   * bypass that boundary, so the same sets block them here, in every mode. Absent
    * when the sandbox is off. The wider sensitive locations (rung 1d) still ask
    * a person then: they do not depend on the sandbox.
    */
@@ -227,11 +247,10 @@ function sandboxPolicyFileDenial(
 }
 
 /**
- * Who approves access to a sensitive location (rung 1d): a person, for this
- * one call, in every mode. A deny rule still blocks without asking; nothing
- * approves it automatically. The design has the bypass mode ask a classifier
- * first and a person only when it blocks (command-safety-design.md, "Modes"):
- * that policy belongs here, for Bash and the file tools alike.
+ * Who approves access to a sensitive location (rung 1d). A deny rule blocks
+ * without asking, and nothing approves it automatically. In ask and auto a
+ * person decides, for this one call. In bypass the person has said not to be
+ * asked, so the classifier looks first and a person is asked only if it blocks.
  */
 async function approveSensitiveAccess(
   toolName: string,
@@ -244,11 +263,17 @@ async function approveSensitiveAccess(
   if (await deps.matchRule(ruleTool, toolArgs) === 'deny') {
     return { decision: 'block', reason: 'Denied by permission rule' };
   }
+  // Leaving the sandbox is a person's decision in every mode (1f), so an
+  // escalated command never goes to the classifier.
+  if (deps.mode === 'bypass' && toolName !== BASH_ESCALATION_PERMISSION_NAME) {
+    return { decision: 'judge', notes, ifBlocked: 'ask' };
+  }
   return { decision: 'prompt', notes, onceOnly: true };
 }
 
 /**
- * Deterministic pre-prompt permission decision, ordered by trust floor:
+ * Deterministic permission decision, ordered by trust floor. The first rungs
+ * hold in every mode; the mode decides the rest.
  *
  *   1. Refused Bash command       -> block   (never overridable; covers escalation too:
  *                                             the catastrophic floor and any parsed
@@ -258,26 +283,34 @@ async function approveSensitiveAccess(
  *   1d. Sensitive location        -> prompt  (a write to a persistence location or a read of a
  *                                             credential store, by a file tool or a Bash
  *                                             command, in every sandbox state; once only;
- *                                             deny rules block; yolo, the sandbox and allow
- *                                             rules never approve it)
+ *                                             deny rules block. Bypass: classifier, then a person)
  *   1e. Write outside roots       -> rule|prompt (in-process write leaving the writable roots)
  *   1f. Sandbox escalation        -> prompt  (Bash deny rules still block; nothing auto-approves)
  *   1g. Person-only Bash concern  -> prompt  (deleting the project, a destructive command
  *                                             whose target could be a protected directory;
- *                                             yolo, the sandbox and allow rules never approve it)
- *   2. Yolo mode                  -> allow   (other Bash concerns go to the Bash tool's classifier)
- *   3. Explicit deny rule         -> block   (beats the read-only auto-approve)
- *   3b. Sandboxed Bash            -> allow   (the OS boundary is the control)
- *   4. Read-only tool             -> allow   (anywhere under full sandbox enforcement,
- *                                             minus denyRead; else within project only;
- *                                             never a Bash command with a concern)
- *   5. Explicit allow rule        -> allow
- *   6. Otherwise                  -> prompt
+ *                                             no mode, sandbox or allow rule approves it)
+ *   2. Deny rule                  -> block   (in every mode, bypass included)
+ *   2b. Destructive, target unknown -> ask: prompt; auto and bypass: classifier, then a person
+ *   3. Bypass                     -> allow   (a command that could not be fully read goes to
+ *                                             the classifier first, then a person)
+ *   4. Read-only                  -> allow   (a file tool reading inside the project, or
+ *                                             anywhere the sandbox lets the shell read; a Bash
+ *                                             command the assessment proves read-only)
+ *   4b. WebFetch, network-gated   -> allow   (the per-host network decision is the control)
+ *   5. Allow rule                 -> allow   (auto ignores Bash rules broad enough to approve anything)
+ *   6. Auto                       -> Bash, input typed into a background process, a write
+ *                                    or read outside the project, WebFetch: classifier.
+ *                                    A write inside the project: allow.
+ *                                    Anything else (an MCP tool): prompt.
+ *   7. Ask                        -> prompt  (sandboxed Bash included: the sandbox does not
+ *                                             contain a deleted project file or a force push)
  *
- * The catastrophic check is the floor: it wins over everything, including yolo.
- * The deny check precedes the read-only shortcut so a user's explicit deny of
- * an in-workspace target (e.g. a secrets directory) is honored rather than
- * silently bypassed by the read-only-in-project auto-approve.
+ * A `prompt` with nobody to answer (headless) is a refusal; the caller does
+ * that. A `judge` is the caller's too: this function calls no model.
+ *
+ * Pure of UI and locking: the caller owns prompting and the prompt mutex, and
+ * re-invokes this after waiting on the lock (a prior prompt may have added a
+ * rule that now covers the call).
  */
 export async function preflightPermission(
   toolName: string,
@@ -287,15 +320,21 @@ export async function preflightPermission(
   const scope: SensitiveAccessScope = { home: deps.home ?? homedir(), cwd: deps.cwd };
 
   // 1. Catastrophic Bash commands (e.g. rm -rf /) are blocked unconditionally,
-  //    ahead of yolo mode, the read-only bypass, and any allow rule. Applies
+  //    ahead of every mode, the read-only shortcut, and any allow rule. Applies
   //    equally to escalation requests: a catastrophic command can never leave
   //    the sandbox, whoever asks.
   //    The assessment also reports concerns: facts about the command that
   //    someone has to judge. This flow is that judge (the Bash tool is told so
   //    with `bash.concernsGated`), so each rung below decides who approves them.
+  //    Text typed into a background process (TaskOutput `send`) is assessed
+  //    as the shell command it may be: a shell left running in the background
+  //    would otherwise take any command with nothing having read it. It is
+  //    never taken as proven read-only, since what reads it may not be a shell.
   let concerns: Concern[] = [];
-  if (toolName === 'Bash' || toolName === BASH_ESCALATION_PERMISSION_NAME) {
-    const command = String((toolArgs as Record<string, unknown>)['command'] ?? '');
+  let readOnly = false;
+  const typedInput = taskInput(toolName, toolArgs);
+  if (toolName === 'Bash' || toolName === BASH_ESCALATION_PERMISSION_NAME || typedInput !== null) {
+    const command = typedInput ?? String((toolArgs as Record<string, unknown>)['command'] ?? '');
     const assessment = deps.assessBash
       ? await deps.assessBash(command)
       : await assessBashCommand(command, {
@@ -306,8 +345,13 @@ export async function preflightPermission(
       });
     if (assessment.refusal) return { decision: 'block', reason: assessment.refusal.reason };
     concerns = assessment.concerns;
+    readOnly = typedInput === null && assessment.readOnly === true && concerns.length === 0;
   }
-  const notes = concerns.length > 0 ? { notes: concerns.map(describeConcern) } : {};
+  const found = [
+    ...(typedInput !== null ? ['It types this into a background process the agent started earlier.'] : []),
+    ...concerns.map(describeConcern),
+  ];
+  const notes = found.length > 0 ? { notes: found } : {};
 
   // 1b. Protected writes: never let a tool write Cortex's own config,
   //     permission rules, network grants, or credentials. The OS sandbox denies
@@ -321,7 +365,7 @@ export async function preflightPermission(
 
   // 1c. Sandbox policy projection: the OS boundary denies a shell the policy's
   //     denyWrite/denyRead paths; the in-process file tools bypass it, so the
-  //     same sets block them here, above yolo, like the config floor. Symlinks
+  //     same sets block them here, in every mode, like the config floor. Symlinks
   //     are resolved, so a workspace link into ~/.zshrc does not slip through.
   const policyDenial = sandboxPolicyFileDenial(toolName, toolArgs, deps);
   if (policyDenial) return { decision: 'block', reason: policyDenial };
@@ -342,7 +386,7 @@ export async function preflightPermission(
   //     on fs and a denylist (1c) cannot enumerate every dangerous target outside
   //     the workspace (~/.local/bin on PATH, ~/.claude hooks, cron dirs). So a
   //     write whose resolved target escapes every writable root is treated like
-  //     the shell could never make it: it must NOT ride yolo (2) or the read-only
+  //     the shell could never make it: it must NOT ride bypass (3) or the read-only
   //     shortcut (4). It still yields to the deny/config/catastrophic floors above.
   //     Require a real decision: an explicit deny blocks, an explicit allow rule
   //     for that path is honored, otherwise prompt. Symlinks are resolved first,
@@ -352,7 +396,7 @@ export async function preflightPermission(
   //     would leave the most locked-down rung with NO in-process write floor at
   //     all (every write is outside zero roots, so all correctly prompt). Absent
   //     (undefined) means the sandbox is off: no floor. In-workspace writes fall
-  //     through to the normal flow (yolo may still allow them).
+  //     through to the normal flow (bypass may still allow them).
   const writableRoots = deps.sandboxWritableRoots;
   if (writableRoots !== undefined && IN_PROCESS_WRITE_TOOLS.has(toolName)) {
     const target = fileToolTarget(toolArgs);
@@ -369,7 +413,7 @@ export async function preflightPermission(
 
   // 1f. Sandbox escalation: the model asking to run ONE command outside the OS
   //     boundary. A deliberate exit from containment, so it is always a fresh
-  //     human decision: yolo, the sandbox auto-run, allow rules, and the
+  //     human decision: no mode, no classifier verdict, no allow rule, and not the
   //     read-only shortcut never auto-approve it. Deny rules written for plain
   //     Bash still apply (escalating must not turn a hard deny into a prompt).
   if (toolName === BASH_ESCALATION_PERMISSION_NAME) {
@@ -382,7 +426,7 @@ export async function preflightPermission(
   //     a folder above it or a top-level home folder, or a destructive command
   //     whose target could turn out to be a protected directory. The sandbox
   //     does not contain these (the project is writable inside it), and a
-  //     classifier's allow is not enough, so yolo, the sandbox auto-run and
+  //     classifier's allow is not enough, so no mode and no
   //     allow rules never approve one. With no one to ask, the call is blocked.
   if (concerns.some(concern => concern.humanOnly)) {
     const bashRule = await deps.matchRule('Bash', toolArgs);
@@ -390,44 +434,92 @@ export async function preflightPermission(
     return { decision: 'prompt', ...notes, onceOnly: true };
   }
 
-  // 2. Yolo mode auto-approves everything below the floors above. A Bash
-  //    command with other concerns still meets the Bash tool's classifier,
-  //    which runs on every command in yolo.
-  if (deps.yoloMode) return { decision: 'allow' };
-
-  // 3. Explicit deny wins over the read-only-in-project auto-approve.
-  const rule = await deps.matchRule(toolName, toolArgs);
+  // 2. A deny rule holds in every mode. It is the person's own "never", and
+  //    bypass is a choice not to be asked, not a choice to be overruled.
+  const rule = await deps.matchRule(toolName, toolArgs, { narrowOnly: deps.mode === 'auto' });
   if (rule === 'deny') return { decision: 'block', reason: 'Denied by permission rule' };
 
-  // 3b. Sandbox auto-allow: when the OS boundary contains shell commands, a Bash
-  //     call past the catastrophic floor and any deny rule runs without a prompt.
-  //     Rules are allow/deny only today; if an "ask every time" rule type is
-  //     added, reorder so this fires only when the engine did not request a prompt.
-  if (deps.sandboxBashEnforced && toolName === 'Bash') return { decision: 'allow' };
+  // 2b. A destructive command whose target cannot be worked out, where the
+  //     worst case is not a protected directory (that one is 1g). Nothing can
+  //     say what it deletes, so no rule and no mode waves it through: a person
+  //     in ask; in auto and bypass the classifier, and a person if it blocks.
+  if (concerns.some(concern => concern.kind === 'destructive-unresolved-target')) {
+    if (deps.mode === 'ask') return { decision: 'prompt', ...notes };
+    return { decision: 'judge', ...notes, ifBlocked: 'ask' };
+  }
 
-  // 3c. Same shape for WebFetch: when the network policy gates each fetch by
-  //     host (one decision shared with shell egress), that gate is the control
-  //     and the tool call itself auto-runs.
-  if (deps.webFetchNetworkGated && toolName === 'WebFetch') return { decision: 'allow' };
+  // 3. Bypass runs everything below the rungs above. One exception: a command
+  //    that could not be fully read is where a disguised wipe hides from the
+  //    floor, so the classifier looks at it, and a person decides if it blocks.
+  if (deps.mode === 'bypass') {
+    if (concerns.some(concern => concern.kind === 'uncertain')) return { decision: 'judge', ...notes, ifBlocked: 'ask' };
+    return { decision: 'allow' };
+  }
 
-  // 4. Read-only tools auto-approve. Under full OS filesystem enforcement the
-  //    policy is the read control: reads are broad by design ("read broadly,
-  //    write workspace"), with denyRead the only read-side restriction,
-  //    already applied in-process above (1c) for Read/Glob and by the kernel
-  //    for Grep's sandboxed ripgrep. So reads run without a prompt anywhere
-  //    the shell could already look, instead of Bash silently listing a
-  //    sibling repo while Grep on the same directory prompts per call. Deny
-  //    rules still win (3). Without that enforcement, only reads contained
-  //    in the workspace auto-approve, exactly as before.
+  // 4. Read-only calls run. Under full OS filesystem enforcement the policy is
+  //    the read control: reads are broad by design ("read broadly, write
+  //    workspace"), with denyRead the only read-side restriction, already
+  //    applied in-process above (1c) for Read/Glob and by the kernel for Grep's
+  //    sandboxed ripgrep. So reads run without a prompt anywhere the shell
+  //    could already look. Without that enforcement, only reads contained in
+  //    the workspace run. A Bash command runs when Cortex proves it read-only,
+  //    which it never does for a command with a concern.
   if (deps.sandboxReadsBroad && SANDBOX_BROAD_READ_TOOLS.has(toolName)) {
     return { decision: 'allow' };
   }
-  //    A Bash command with a concern is not read-only, whatever its name says.
+  if (toolName === 'Bash' && readOnly) return { decision: 'allow' };
+  // Reading what a background task printed changes nothing.
+  if (toolName === TOOL_NAMES.TaskOutput && taskAction(toolArgs) === 'poll') return { decision: 'allow' };
   if (concerns.length === 0 && await deps.isReadOnlyInProject(toolName, toolArgs)) return { decision: 'allow' };
+
+  // 4b. When the network policy gates each fetch by host (one decision shared
+  //     with shell egress), that gate is the control and the tool call runs.
+  if (deps.webFetchNetworkGated && toolName === 'WebFetch') return { decision: 'allow' };
 
   // 5. Explicit allow rule.
   if (rule === 'allow') return { decision: 'allow' };
 
-  // 6. No rule applied: ask.
+  // 6. Auto: the classifier decides in the person's place where the question
+  //    is "did they ask for this?". Sandboxed Bash goes to it too: the sandbox
+  //    keeps a command inside the project, not from deleting what is in it.
+  if (deps.mode === 'auto') {
+    if (toolName === 'Bash' || typedInput !== null) return { decision: 'judge', ...notes, ifBlocked: 'block' };
+    // Stopping a background task the agent itself started.
+    if (toolName === TOOL_NAMES.TaskOutput && taskAction(toolArgs) === 'kill') return { decision: 'allow' };
+    const outside = outsideProjectNote(toolName, toolArgs, deps.cwd);
+    if (IN_PROCESS_WRITE_TOOLS.has(toolName)) {
+      return outside === null ? { decision: 'allow' } : { decision: 'judge', notes: [outside], ifBlocked: 'block' };
+    }
+    if (SANDBOX_BROAD_READ_TOOLS.has(toolName) && outside !== null) return { decision: 'judge', notes: [outside], ifBlocked: 'block' };
+    if (toolName === 'WebFetch') return { decision: 'judge', ifBlocked: 'block' };
+    // An MCP tool or anything else: what it does is not known here.
+    return { decision: 'prompt' };
+  }
+
+  // 7. Ask: a person decides.
   return { decision: 'prompt', ...notes };
+}
+
+function taskAction(toolArgs: unknown): string {
+  return String((toolArgs as Record<string, unknown> | null)?.['action'] ?? '');
+}
+
+/** The text a TaskOutput `send` types into a background process, else null. */
+function taskInput(toolName: string, toolArgs: unknown): string | null {
+  if (toolName !== TOOL_NAMES.TaskOutput || taskAction(toolArgs) !== 'send') return null;
+  return String((toolArgs as Record<string, unknown>)['input'] ?? '');
+}
+
+/**
+ * A plain sentence when a file tool's target is outside the project, else
+ * null. Links are followed, so a link in the project that points out of it
+ * counts as outside.
+ */
+function outsideProjectNote(toolName: string, toolArgs: unknown, cwd: string): string | null {
+  const target = toolName === 'Glob' ? globSearchRoot(toolArgs, cwd)
+    : toolName === 'Grep' ? grepSearchRoot(toolArgs, cwd)
+      : fileToolTarget(toolArgs);
+  if (!target) return null;
+  if (isWithinWritableRoots(resolvedTargetCandidates(target, cwd), [cwd])) return null;
+  return `It ${IN_PROCESS_WRITE_TOOLS.has(toolName) ? 'writes' : 'reads'} outside the project: ${target}.`;
 }

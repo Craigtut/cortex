@@ -38,7 +38,6 @@ export interface AgentConfigInput {
    * proxy consults for shell commands, so one grant covers both paths.
    */
   resolveNetworkAccess: NonNullable<CortexAgentConfig['resolveNetworkAccess']>;
-  isAutoApprove: NonNullable<CortexAgentConfig['isAutoApprove']>;
   getAuth: NonNullable<CortexAgentConfig['getAuth']>;
 }
 
@@ -63,7 +62,6 @@ export function buildAgentConfig(input: AgentConfigInput): CortexAgentConfig {
     slots: input.mode.contextSlots,
     resolvePermission: input.resolvePermission,
     resolveNetworkAccess: input.resolveNetworkAccess,
-    isAutoApprove: input.isAutoApprove,
     // The permission flow assesses each Bash command and decides who approves
     // what the assessment finds (permissions/preflight.ts).
     bash: { concernsGated: true },

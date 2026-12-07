@@ -25,12 +25,21 @@ import type { App } from '../tui/app.js';
 import { PermissionRuleManager } from './rules.js';
 import { PromptLock } from './prompt-lock.js';
 import { preflightPermission, type PreflightDeps } from './preflight.js';
+import type { ActionJudge } from './action-judge.js';
+import type { PermissionMode } from './mode.js';
 import { isPathWithinRealCwd } from './path-containment.js';
 import {
   NetworkAccessController,
   NetworkGrantStore,
   type NetworkPromptChoice,
 } from './network.js';
+
+/** What the model is told when the classifier blocks a call. */
+export function classifierBlockReason(reason: string): string {
+  return `The safety classifier blocked this action: ${reason}. `
+    + 'Do not try to get the same effect another way. If the user asked for this, tell them it was blocked and why; '
+    + 'otherwise continue with the task without it.';
+}
 
 /** What the model is told when a call needs approval and no one can give it. */
 export const UNATTENDED_BLOCK_REASON =
@@ -48,7 +57,9 @@ export interface PermissionBrokerDeps {
   /** The sandbox state that widens or narrows what auto-approves. */
   sandbox: { getStatus(): SandboxStatus | undefined; getPolicy(): SandboxPolicy | undefined };
   getApp: () => Pick<App, 'showPermissionPrompt' | 'showNetworkPrompt'> | null;
-  getYoloMode: () => boolean;
+  getMode: () => PermissionMode;
+  /** The action classifier and the record it judges against. */
+  judge: Pick<ActionJudge, 'judge' | 'recordAction' | 'recordRefusal'>;
   /** The on-screen prompt lock, when shared with other asks (MCP elicitation). */
   promptLock?: PromptLock;
 }
@@ -62,13 +73,15 @@ export class PermissionBroker {
   private readonly cwd: string;
   private readonly sandbox: PermissionBrokerDeps['sandbox'];
   private readonly getApp: PermissionBrokerDeps['getApp'];
-  private readonly getYoloMode: () => boolean;
+  private readonly getMode: () => PermissionMode;
+  private readonly judge: PermissionBrokerDeps['judge'];
 
   constructor(private readonly deps: PermissionBrokerDeps) {
     this.cwd = deps.cwd;
     this.sandbox = deps.sandbox;
     this.getApp = deps.getApp;
-    this.getYoloMode = deps.getYoloMode;
+    this.getMode = deps.getMode;
+    this.judge = deps.judge;
     this.promptLock = deps.promptLock ?? new PromptLock();
     this.rules = new PermissionRuleManager(deps.cwd);
     this.networkGrants = new NetworkGrantStore(deps.settingsPath);
@@ -94,14 +107,33 @@ export class PermissionBroker {
   }
 
   /**
-   * Permission resolution: rules check, then serialized inline TUI prompt.
+   * Decide one tool call, and keep the record the classifier judges against:
+   * every call the agent made, and every one that was refused and why.
+   */
+  async resolvePermission(
+    toolName: string,
+    toolArgs: unknown,
+    context?: ToolPermissionRequestContext,
+  ): Promise<boolean | CortexToolPermissionResult> {
+    const result = await this.decide(toolName, toolArgs, context);
+    this.judge.recordAction(toolName, toolArgs);
+    if (result === false) this.judge.recordRefusal(toolName, toolArgs, 'refused');
+    else if (result !== true && result.decision === 'block') {
+      this.judge.recordRefusal(toolName, toolArgs, result.reason ?? 'refused by the person');
+    }
+    return result;
+  }
+
+  /**
+   * Permission resolution: the deterministic flow, then the classifier where
+   * the flow asks for a judgment, then a serialized inline TUI prompt.
    *
    * Concurrent permission requests (from parallel tool execution) are
    * serialized so only one prompt is active at a time. After waiting,
    * rules are re-checked because a previous prompt may have created a
    * rule that now covers this request.
    */
-  async resolvePermission(
+  private async decide(
     toolName: string,
     toolArgs: unknown,
     context?: ToolPermissionRequestContext,
@@ -110,9 +142,9 @@ export class PermissionBroker {
     const sandboxStatus = this.sandbox.getStatus();
     const sandboxPolicy = this.sandbox.getPolicy();
     const preflightDeps: PreflightDeps = {
-      yoloMode: this.getYoloMode(),
+      mode: this.getMode(),
       cwd: this.cwd,
-      matchRule: (t, a) => this.rules.matchRule(t, a),
+      matchRule: (t, a, options) => this.rules.matchRule(t, a, options),
       isReadOnlyInProject: (t, a) => this.isReadOnlyInProject(t, a),
       // Sandboxed shell commands past the catastrophic floor and any deny rule
       // auto-run inside the OS boundary instead of prompting. Gate on BOTH axes:
@@ -158,11 +190,36 @@ export class PermissionBroker {
       return pre.reason ? { decision: 'block', reason: pre.reason } : { decision: 'block' };
     }
 
+    // The flow wants a judgment: ask the classifier. Its allow runs the call
+    // and its block stops it, unless a person is to have the last word on a
+    // block. No verdict (the model failed) is never an allow: a person decides.
+    let ask: { notes?: string[]; onceOnly?: boolean } = pre.decision === 'prompt'
+      ? { ...(pre.notes ? { notes: pre.notes } : {}), ...(pre.onceOnly ? { onceOnly: true } : {}) }
+      : {};
+    let unattendedReason = UNATTENDED_BLOCK_REASON;
+    if (pre.decision === 'judge') {
+      const verdict = await this.judge.judge(toolName, toolArgs, pre.notes ?? [], abortSignal);
+      if (verdict.verdict === 'allow') return true;
+      if (verdict.verdict === 'block' && pre.ifBlocked === 'block') {
+        return { decision: 'block', reason: classifierBlockReason(verdict.reason) };
+      }
+      if (verdict.verdict === 'block') unattendedReason = classifierBlockReason(verdict.reason);
+      ask = {
+        notes: [
+          ...(pre.notes ?? []),
+          verdict.verdict === 'block'
+            ? `The safety classifier would block this: ${verdict.reason}.`
+            : `The safety classifier could not judge this (${verdict.cause}).`,
+        ],
+        onceOnly: true,
+      };
+    }
+
     // No one to ask (`cortex exec`, or before the TUI exists): block, and
     // say why in words the model can act on, so it works around the call
     // instead of retrying it.
     const app = this.getApp();
-    if (!app) return { decision: 'block', reason: UNATTENDED_BLOCK_REASON };
+    if (!app) return { decision: 'block', reason: unattendedReason };
 
     // Serialize: take the lock in arrival order, tool and network asks alike.
     const releaseLock = await this.promptLock.acquire();
@@ -182,10 +239,9 @@ export class PermissionBroker {
           ? { decision: 'block', reason: preAfterWait.reason }
           : { decision: 'block' };
       }
-      return await this.promptTool(app, toolName, toolArgs, context, {
-        ...(preAfterWait.notes ? { notes: preAfterWait.notes } : {}),
-        ...(preAfterWait.onceOnly ? { onceOnly: true } : {}),
-      });
+      // The classifier is not asked again: it has spoken, and what it said is
+      // in the prompt.
+      return await this.promptTool(app, toolName, toolArgs, context, ask);
     } finally {
       releaseLock();
     }
@@ -301,9 +357,9 @@ export class PermissionBroker {
    * in the activity stream so a companion app can answer out-of-band.
    */
   private async promptNetworkAccess(req: NetworkAccessRequest): Promise<NetworkPromptChoice> {
-    // Yolo mode never prompts. Allow this request only (no lasting grant);
-    // deniedDomains and the restricted rung are enforced before we get here.
-    if (this.getYoloMode()) return 'once';
+    // Bypass never prompts for a host. Allow this request only (no lasting
+    // grant); deniedDomains and the restricted rung are enforced before we get here.
+    if (this.getMode() === 'bypass') return 'once';
     const app = this.getApp();
     if (!app) return 'deny';
 
