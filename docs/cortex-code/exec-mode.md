@@ -42,7 +42,9 @@ A model named with `--model` is used or the run fails with exit code 2. The inte
 | `--model <id>`, `--provider <id>` | Override the configured model and provider |
 | `--effort <level>` | `off`, `minimal`, `low`, `medium`, `high`, `max` |
 | `--duplex`, `--no-duplex` | Agent mode, same as the interactive flags |
-| `--yolo` | Approve every permission ask (the catastrophic floor and tool-internal safety checks still apply) |
+| `--permission-mode <mode>` | `ask`, `auto` or `bypass`. Default: `auto` when the sandbox is fully enforcing, otherwise `ask`. See [Permissions](#permissions) |
+| `--auto` | Same as `--permission-mode auto` |
+| `--dangerously-bypass-permissions` | Same as `--permission-mode bypass`. Refused as root outside a recognised container (exit code 2) |
 | `--sandbox <rung>` | `restricted`, `workspace`, `trusted` or `off`, for this run only. Not remembered for the workspace |
 | `--max-cost <usd>` | Stop the run when spend reaches this. Maps to `duplex.maxTotalCost` in duplex and a lifetime `budgetGuard.maxCost` in passthrough |
 | `--resume <session-id>` | Continue a saved session |
@@ -65,7 +67,7 @@ This matches `claude -p` and `codex exec`, which both print only the final answe
 
 One JSON object per line on stdout. Nothing else goes to stdout. Diagnostics stay on stderr.
 
-The stream is the Cortex [session stream](../cortex/session-stream.md), wrapped in two events Cortex Code adds about the invocation:
+The stream is the Cortex [session stream](../cortex/session-stream.md), wrapped in two events Cortex Code adds about the invocation, with a third for each action classifier outcome:
 
 **`exec.started`**: first line.
 
@@ -75,7 +77,7 @@ The stream is the Cortex [session stream](../cortex/session-stream.md), wrapped 
 | `cwd` | Working directory |
 | `sessionId` | This session's id. Pass it to `--resume` to continue |
 | `resumed` | Whether this run continued a saved session |
-| `permissions` | `'yolo'` or `'deny-asks'` |
+| `permissions` | The permission mode the run used: `'ask'`, `'auto'` or `'bypass'`. In every mode, a call that would ask a person is refused |
 | `sandbox` | The rung in force, and its enforcement status |
 | `maxCostUsd` | The cap, or null |
 
@@ -83,14 +85,23 @@ The stream is the Cortex [session stream](../cortex/session-stream.md), wrapped 
 
 | Field | Contents |
 |---|---|
-| `status` | `'completed'`, `'failed'` or `'aborted'` |
+| `status` | `'completed'`, `'failed'`, `'aborted'` or `'blocked'` |
 | `exitCode` | The process exit code |
 | `finalReply` | The final reply text, or null |
 | `durationMs` | Wall time of the whole run |
 | `usage` | Total spend for the run: the run's `settled.usage`, or null if it never settled (an abort that didn't wind down within the grace period) |
-| `error?` | `{ category, message }` when status is `failed` |
+| `error?` | `{ category, message }` when status is `failed` or `blocked`. A classifier stop has category `'classifier_block_limit'` |
 
-Between them come the session stream's events: `session.opened`, log entries, tool calls, memory events, and `settled`.
+**`exec.classifier`**: one line each time the action classifier judges a call, so an eval can tell a classifier block from an agent failure.
+
+| Field | Contents |
+|---|---|
+| `tool` | The tool it judged, such as `Bash` |
+| `verdict` | `'allow'`, `'block'`, or `'none'` when it gave no verdict (the model failed or its answer could not be read) |
+| `detail?` | Why it blocked, or why there was no verdict |
+| `passes` | Model calls it took: a first quick pass, and a second, more careful one when the first blocks |
+
+Between `exec.started` and `exec.completed` come the session stream's events (`session.opened`, log entries, tool calls, memory events, and `settled`) and the `exec.classifier` lines.
 
 Agent facts (mode, models, loops) live in `session.opened`. Invocation facts (version, cwd, policy) live in `exec.started`. Neither repeats the other.
 
@@ -103,6 +114,7 @@ Status:
 - `completed`: work settled with no fatal error.
 - `failed`: the prompt threw (anything but a user abort), or a fatal `error` entry was logged during the run, or the cost cap was hit. A fatal error counts even when the talker later explains it conversationally. For an eval, "the provider gave up and the agent said so" is an infrastructure failure, not a finished task.
 - `aborted`: SIGINT or SIGTERM. The agent is aborted, the session is saved, and `exec.completed` is still written.
+- `blocked`: the action classifier blocked 3 calls in a row, or 20 in the run. With no one to fall back to, the agent is fighting the check instead of doing the task, so the run stops the way an abort does: the session is saved and `exec.completed` is written.
 
 ## Exit codes
 
@@ -110,19 +122,26 @@ Status:
 |---|---|
 | 0 | `completed` |
 | 1 | `failed` |
-| 2 | Usage or setup error: bad flags, no prompt, no provider configured. Nothing ran |
+| 2 | Usage or setup error: bad flags, no prompt, no provider configured, bypass refused as root. Nothing ran |
+| 3 | `blocked`: stopped at the classifier's block limit |
 | 130 | Aborted by SIGINT |
 | 143 | Aborted by SIGTERM |
 
 ## Permissions
 
+Exec runs in one of the three permission modes (who approves what is in [command-safety-design.md](../cortex/command-safety-design.md#modes-cortex-code)):
+
+- With no flag, it runs in `auto` when the sandbox is fully enforcing (filesystem and network both `enforced`) and in `ask` otherwise. With the sandbox off or degraded nothing contains a mistaken approval, so auto has to be asked for with `--auto`. A user config default of `ask` (`permissions.defaultMode` in `~/.cortex/config.json`) keeps exec in ask; a default of `auto` does not lift the sandbox condition.
+- `--dangerously-bypass-permissions` refuses to start as root outside a recognised container.
+
 No one is present to answer a prompt, so:
 
-- Everything that's decided without asking still runs: allow and deny rules, the catastrophic floor, read-only access inside the project, sandbox-enforced shell auto-approval.
-- Anything that would prompt is blocked, and the model is told why ("no one is available to approve this"), so it can work around it.
+- Everything that's decided without asking still runs: allow and deny rules, the catastrophic floor, read-only access inside the project, and what the mode approves on its own (the classifier's allows in auto, nearly everything in bypass).
+- Anything that would prompt is blocked, and the model is told why ("no one is available to approve this", or the classifier's reason), so it can work around it.
 - Network egress that would prompt is denied.
-- MCP elicitation (a server asking the user for a form or a URL) is not offered: exec registers no handler, so servers are told this client cannot elicit and use their own fallbacks, even under `--yolo`. A server that asks anyway is declined by Cortex and logged.
-- `--yolo` approves every ask except the ones only a person may answer, which are blocked like any other unanswered ask: leaving the sandbox for a command, a recursive delete of the project or a folder above it, and access to a sensitive location (a write to a shell startup file, a git hook or config that runs commands; a read of keys, tokens or saved logins). These hold with the sandbox off too. Evals always pass `--yolo` and run inside a container, which is the real isolation boundary, together with `--sandbox off`, so a task that needs to edit `~/.bashrc` or install a git hook can't do it from an eval.
+- MCP elicitation (a server asking the user for a form or a URL) is not offered: exec registers no handler, so servers are told this client cannot elicit and use their own fallbacks, in every mode. A server that asks anyway is declined by Cortex and logged.
+- The calls only a person may answer are blocked like any other unanswered ask, in every mode: leaving the sandbox for a command, a recursive delete of the project or a folder above it, and access to a sensitive location (a write to a shell startup file, a git hook or config that runs commands; a read of keys, tokens or saved logins). These hold with the sandbox off too. Evals pass `--auto` and run inside a container, which is the real isolation boundary, together with `--sandbox off`, so a task that needs to edit `~/.bashrc` or install a git hook can't do it from an eval.
+- Every classifier outcome is recorded as an `exec.classifier` line (in auto, and in the few cases bypass sends to the classifier), and the run stops with exit code 3 after 3 blocks in a row or 20 in the run.
 
 Project trust gates (project MCP servers, hooks, skills) can't prompt either. A workspace that was already trusted interactively keeps its trust. An untrusted one runs without its project extensions. Exec never grants trust.
 
@@ -181,9 +200,10 @@ The collaborators already worked with no TUI attached: each reads the app throug
 - Runs drive a real `CortexAgent` over the existing scripted-loop harness (`tests/helpers/duplex-harness.ts`), in both modes:
   - JSONL order and content
   - the plain-mode stdout/stderr split
-  - status and exit code for completed, failed, aborted and cost-capped runs
+  - status and exit code for completed, failed, aborted, cost-capped and classifier-stopped runs
   - `--resume` continuing a session
-  - permission asks blocked without `--yolo`
+  - permission asks blocked in ask, allowed in bypass, and bypass refused by the root check
+  - the default mode from the sandbox's enforcement, and every classifier outcome in the stream
 - Duplex: replies stream before `exec.completed`, and `finalReply` is the talker's closing reply, not its acknowledgment.
 - Parity: the interactive session and exec hand `CortexAgent.create()` the same config for the same inputs (data and hooks). Everything after creation (slots, environment, extensions, effort) runs through the one shared `setUpAgent`, so it has no second copy to drift.
 

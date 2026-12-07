@@ -116,7 +116,7 @@ Set via `contextManager.setEphemeral(content)`. Rebuilt before each LLM call. Ch
 | Current date | `2026-04-04` |
 | Git status summary | `branch: main, 2 modified files` |
 | Active model | `claude-sonnet-4-6` |
-| YOLO mode indicator | `YOLO mode is active: all tools auto-approved` |
+| Permission mode | `Permission mode: auto (a safety classifier approves actions; ...)` |
 | Token budget remaining | `Budget: 42k / 100k tokens used` |
 
 Format:
@@ -130,7 +130,7 @@ Model: claude-sonnet-4-6
 </environment>
 ```
 
-The ephemeral content is updated before each LLM call. Git status, token counts, and YOLO state can all change between turns.
+The ephemeral content is updated before each LLM call. Git status, token counts, and the permission mode can all change between turns.
 
 ## What Does NOT Go in Context
 

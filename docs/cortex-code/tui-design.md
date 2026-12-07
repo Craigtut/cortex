@@ -80,25 +80,27 @@ Always visible at the bottom. Composed as a single line using manual string padd
 
 Layout (left to right):
 - **Mode**: current mode name (e.g., `build`), styled with teal background as a badge
-- **Model**: `provider/model-name`, plain text. Amber indicator if in YOLO mode
+- **Model**: `provider/model-name`, plain text
 - **Token usage**: `used/limit tokens` showing current context consumption. Color shifts from green to amber to red as usage increases (thresholds at 50%, 75%, 90%)
 - **Git branch**: current branch name, right-aligned
 
 When the active provider's login is expired or missing, the model is replaced by the fix, in red: `anthropic login expired · /login` (`login expired · /login` on narrow terminals). A login whose end is known and falls within 24 hours keeps the model and adds a countdown: `anthropic/claude-opus-5-5 · login expires in 5h`. The check runs in the background at startup and after a provider switch (which `/login` always ends in); requests keep it current in between, and a notification says it once per prompt however many calls hit the dead login. Anthropic and OpenAI logins renew themselves with no stated end, so they never get the countdown, only the expired state once a refresh is refused.
 
-When YOLO mode is active, append a `YOLO` badge in amber after the mode badge:
+The permission mode follows the mode badge. Ask and auto are muted (`ask mode`, `auto mode`), a fact about the session, and give their width up on a narrow terminal along with the effort badge. Bypass is loud, bold amber with an icon, and stays until the minimal layout, like the sandbox badge, because almost nothing is being checked:
 
 ```
- build  YOLO │ anthropic/claude-sonnet-4-6    12.4k/200k tokens   main
+ build  ⚡ bypass │ anthropic/claude-sonnet-4-6    12.4k/200k tokens   main
 ```
 
-Changing a setting the footer shows (YOLO mode, effort, model, context window) posts nothing to the transcript: the footer is the confirmation. Only what the footer cannot say gets a notice, such as a failed switch or effort clamped to what the model supports.
+Shift+Tab in the editor switches between ask and auto. It never reaches bypass, which only `/permissions bypass` (after a confirmation) or the flag turns on.
+
+Changing a setting the footer shows (permission mode, effort, model, context window) posts nothing to the transcript: the footer is the confirmation. Only what the footer cannot say gets a notice, such as a failed switch or effort clamped to what the model supports.
 
 In fullscreen, each setting the footer shows opens its menu on click, the same as typing the command:
 
 | Segment | Opens |
 |---------|-------|
-| `⚡ YOLO` | `/yolo` (turns it off) |
+| `auto mode`, `ask mode`, `⚡ bypass` | `/permissions`, which shows the mode and what each one does |
 | `duplex` | `/settings general`, where agent mode lives |
 | `E:High` | `/effort` |
 | `sandbox: workspace` | `/sandbox`, the rung picker |

@@ -64,7 +64,8 @@ cortex                               # Start interactive session in CWD
 cortex-code                          # Alias for cortex
 cortex --resume [session-id]         # Resume last (or specific) session
 cortex --model <model>               # Override default model
-cortex --yolo                        # Start in YOLO mode (bypass permissions)
+cortex --permission-mode <mode>      # Start in ask, auto (default) or bypass mode
+cortex --dangerously-bypass-permissions  # Same as --permission-mode bypass
 ```
 
 ## High-Level Architecture
@@ -237,7 +238,7 @@ Typing `/` in the input editor triggers a command picker overlay. The picker sho
 | `/resume` | Pick and resume a previous session |
 | `/login` | Add a provider (re-runs provider setup flow) |
 | `/logout` | Remove credentials for a provider |
-| `/yolo` | Toggle YOLO mode (bypass permissions) |
+| `/permissions` | Show the permission mode; `/permissions ask` or `auto` switches at once, `/permissions bypass` confirms first. Shift+Tab switches between ask and auto |
 | `/memory` | See what observational memory has recorded, or compact now |
 | `/sandbox` | Pick the sandbox rung; `/sandbox status` prints the full report, `/sandbox <rung>` sets one directly |
 | `/settings` | Display, General, and Model settings; `/settings <tab>` opens that tab |
@@ -289,9 +290,15 @@ const resolvePermission = async (toolName: string, toolArgs: unknown) => {
 };
 ```
 
-**Default behavior**: every tool call prompts for approval ("ask" mode).
+**Permission modes**: three, in `permissions/mode.ts`; who approves what in each is the table in [command-safety-design.md](../cortex/command-safety-design.md#modes-cortex-code), and its order is the contract in `permissions/preflight.ts`.
 
-**YOLO mode**: enabled via `--yolo` flag or `/yolo` slash command. Approves every permission ask except the ones only a person may answer, which still prompt (once, with no "always allow"): leaving the sandbox for a command, a recursive delete of the project, and access to a sensitive location (a write to a persistence location such as a shell startup file or git hook, a read of a credential store), with the sandbox on or off. The order of these rules is the contract in `permissions/preflight.ts`; the sensitive-location check is `permissions/sensitive-access.ts`, over Cortex's `sensitiveLocations` lists plus Cortex Code's own config trees and credentials file. YOLO mode does NOT bypass safety checks built into tools themselves. Specifically, the Bash tool's 7-layer safety system (`runSafetyChecks()`) runs inside the tool's `execute()` function, completely independent of `beforeToolCall`. This includes critical path protection, command classification, obfuscation detection, and the auto-mode classifier. Write and Edit tools enforce read-before-write checks inside `execute()` as well. First YOLO activation shows a confirmation dialog.
+- **ask**: a person approves edits and every command that is not read-only.
+- **auto** (the default): the action classifier (`permissions/action-judge.ts`, over Cortex's classifier) approves in the person's place; a person is asked only for what a model may not decide.
+- **bypass**: everything runs except what needs a person in every mode: leaving the sandbox for a command, a recursive delete of the project, and access to a sensitive location (`permissions/sensitive-access.ts`, over Cortex's `sensitiveLocations` lists plus Cortex Code's own config trees and credentials file).
+
+The session holds the mode (`Session.getPermissionMode()`), and the permission broker reads it on every call. It starts from `--permission-mode` or `--dangerously-bypass-permissions`, else `permissions.defaultMode` in the user's `~/.cortex/config.json` (`config/permission-settings.ts`; only `ask` or `auto`), else auto (`permissions/starting-mode.ts`). In a session, `/permissions` changes it (bypass confirms first) and Shift+Tab toggles ask and auto through `toggledPermissionMode`, which never reaches bypass. Bypass refuses to start as root outside a recognised container (`permissions/bypass-guard.ts`, using `utils/container.ts`), from the flag and from the command. The footer shows the mode, and the model's environment block states it. `/clear` and a switch to another session reset the classifier's record of what the person asked.
+
+No mode bypasses the safety checks built into tools themselves. The Bash tool's checks (`runSafetyChecks()`) run inside the tool's `execute()` function, independent of `beforeToolCall`, and Write and Edit enforce read-before-write inside `execute()` as well.
 
 **Permission prompt options** (displayed inline with arrow-key selection):
 
@@ -317,7 +324,7 @@ Scope precedence is session, then project, then user. Deny rules win within the 
 
 ### Config and Credentials
 
-**Configuration** lives in `~/.cortex/config.json` (global) and `.cortex/config.json` (project-local). Project config overrides global config for overlapping keys, except the keys in `USER_SCOPE_KEYS` (`config/config.ts`), which are read from the global config only: `sandbox`, because a cloned repo must not weaken the sandbox, and the keys `/settings` saves (`display`, `terminalTitle`, `updateCheck`, `agentMode`), because a project value would silently override the user's choice. `/settings` writes those keys back to the global config through `config/user-config-store.ts`, one key at a time. Its Model tab saves nothing itself; each row opens the picker of the matching slash command (`/provider`, `/model`, `/utility-model`, `/effort`, `/context-window`), which owns applying and remembering the choice.
+**Configuration** lives in `~/.cortex/config.json` (global) and `.cortex/config.json` (project-local). Project config overrides global config for overlapping keys, except the keys in `USER_SCOPE_KEYS` (`config/config.ts`), which are read from the global config only: `sandbox` and `permissions`, because a cloned repo must not weaken the sandbox or choose what is approved without asking, and the keys `/settings` saves (`display`, `terminalTitle`, `updateCheck`, `agentMode`), because a project value would silently override the user's choice. `/settings` writes those keys back to the global config through `config/user-config-store.ts`, one key at a time. Its Model tab saves nothing itself; each row opens the picker of the matching slash command (`/provider`, `/model`, `/utility-model`, `/effort`, `/context-window`), which owns applying and remembering the choice.
 
 #### Credential Store
 
@@ -535,7 +542,7 @@ packages/cortex-code/
       resume.ts           # /resume
       login.ts            # /login
       logout.ts           # /logout
-      yolo.ts             # /yolo
+      permissions.ts      # /permissions
       exit.ts             # /exit
     config/
       config.ts           # Config loading and merging
@@ -602,7 +609,7 @@ pi-tui components implement `render(width): string[]`, returning plain string ar
 
 | Component | What to test |
 |-----------|-------------|
-| `tui/status.ts` | Footer renders correct columns, YOLO badge, token color thresholds |
+| `tui/status.ts` | Footer renders correct columns, permission mode badge, token color thresholds |
 | `tui/tool-display.ts` | In-progress spinner line, completed checkmark/X, collapsed summary format |
 | `tui/permissions.ts` | Permission prompt renders correct options, pattern suggestion per tool type |
 | `tui/command-picker.ts` | Fuzzy filtering, skill entries appear with tag |

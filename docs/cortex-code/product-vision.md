@@ -66,7 +66,7 @@ Cortex Code should persist conversation state to enable resuming sessions:
 
 ## Slash Commands
 
-Users interact with Cortex Code through natural conversation and slash commands. Typing `/` opens a command picker with fuzzy search. V1 ships with: `/help`, `/clear`, `/compact`, `/model`, `/cost`, `/context-window`, `/resume`, `/login`, `/logout`, `/yolo`, `/exit`. Skills discovered from `.cortex/skills/` directories also appear as slash commands.
+Users interact with Cortex Code through natural conversation and slash commands. Typing `/` opens a command picker with fuzzy search. V1 ships with: `/help`, `/clear`, `/compact`, `/model`, `/cost`, `/context-window`, `/resume`, `/login`, `/logout`, `/permissions`, `/exit`. Skills discovered from `.cortex/skills/` directories also appear as slash commands.
 
 ## What Success Looks Like
 

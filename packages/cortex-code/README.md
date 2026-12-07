@@ -29,8 +29,8 @@ cortex --resume
 # Use a specific model
 cortex --model claude-sonnet-4-20250514
 
-# Start in YOLO mode (bypass tool permissions)
-cortex --yolo
+# Start in ask mode (you approve edits and commands); auto is the default
+cortex --permission-mode ask
 
 # Run the talker/reasoner duplex agent for one session
 cortex --duplex
