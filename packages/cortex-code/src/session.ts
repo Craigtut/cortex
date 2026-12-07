@@ -521,6 +521,7 @@ export class Session {
       await this.activity.initialize(true);
       await this.transcriptWriter.initialize({ gitBranch: await readGitBranch(this.cwd) });
       this.resetTitle();
+      this.resetClassifier();
       this.retry.clearFailure();
       this.app?.clearTranscript();
     }

@@ -195,6 +195,22 @@ describe('Session.resume through the subsumed restore()', () => {
     );
   });
 
+  it('starts the classifier afresh when it switches to another session', async () => {
+    const sessionId = 'resume-classifier';
+    await saveSession(sessionId, [{ role: 'user', content: 'hello' }], meta(sessionId));
+
+    const { session, internals } = makeSession();
+    internals.agent = await agentFromSessionConfig(internals);
+    internals.app = null;
+    const reset = vi.spyOn((internals as unknown as { judge: { reset: () => void } }).judge, 'reset');
+    expect(reset).not.toHaveBeenCalled();
+
+    await session.resume(sessionId);
+
+    expect(internals.agent.getConversationHistory()).toHaveLength(1);
+    expect(reset).toHaveBeenCalledOnce();
+  });
+
   it('lists and resumes a session a classic build saved', async () => {
     const sessionId = 'resume-classic';
     // Older builds recorded their compaction strategy in meta.json.
