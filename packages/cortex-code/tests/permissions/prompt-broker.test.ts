@@ -73,7 +73,7 @@ function makeBroker(): { broker: PermissionBroker; open: PendingPrompt[]; maxOpe
         }),
     }) as never,
     getMode: () => 'ask',
-    judge: { judge: async () => ({ verdict: 'none', cause: 'not used here', passes: 0 }), recordAction: () => {}, recordRefusal: () => {} },
+    judge: { judge: async () => ({ verdict: 'none', cause: 'not used here', passes: 0 }), recordAction: () => {}, recordRefusal: () => {}, blockLimitReached: () => null },
   });
   return { broker, open, maxOpen: () => peak };
 }

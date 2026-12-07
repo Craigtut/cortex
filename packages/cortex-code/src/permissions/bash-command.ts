@@ -48,9 +48,17 @@ const RUNS_ANY_CODE = new Set<string>([
 ]);
 
 /**
+ * Programs with many unrelated subcommands, some of which are exactly what a
+ * judge is there for (a force push, a production deploy). A rule for the bare
+ * program (`git *`) is broad; a rule that names the subcommand (`git status *`) is not.
+ */
+const MANY_PURPOSE = new Set<string>(['git', 'gh', 'aws', 'gcloud', 'az', 'terraform', 'helm']);
+
+/**
  * True for a Bash allow pattern broad enough to approve arbitrary code: `*`,
  * or a wildcard after a shell, a wrapper, an interpreter or a package runner
- * (`bash *`, `python *`, `npm run *`), or the tool-wide rule. In auto mode an allow rule skips the
+ * (`bash *`, `python *`, `npm run *`), a bare many-purpose program (`git *`),
+ * or the tool-wide rule. In auto mode an allow rule skips the
  * classifier, so a rule like this would switch the classifier off; it is
  * ignored there. An exact command with no wildcard (`npm test`) is not broad.
  */
@@ -59,10 +67,12 @@ export function isBroadBashPattern(pattern: string): boolean {
   // An empty pattern is the tool-wide rule: every command.
   if (trimmed === '') return true;
   if (!trimmed.includes('*')) return false;
-  const first = stripLeadingAssignments(trimmed, false).split(/\s+/)[0] ?? '';
+  const words = stripLeadingAssignments(trimmed, false).split(/\s+/);
+  const first = words[0] ?? '';
   if (first === '' || first.includes('*')) return true;
   const name = first.slice(first.lastIndexOf('/') + 1).toLowerCase();
-  return BARE_SHELL_PREFIXES.has(name) || RUNS_ANY_CODE.has(name);
+  if (BARE_SHELL_PREFIXES.has(name) || RUNS_ANY_CODE.has(name)) return true;
+  return MANY_PURPOSE.has(name) && (words[1] ?? '').startsWith('*');
 }
 
 /**

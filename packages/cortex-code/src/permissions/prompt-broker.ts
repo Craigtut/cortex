@@ -66,7 +66,7 @@ export interface PermissionBrokerDeps {
   /** Defaults to the current user's home directory. */
   home?: string;
   /** The action classifier and the record it judges against. */
-  judge: Pick<ActionJudge, 'judge' | 'recordAction' | 'recordRefusal'>;
+  judge: Pick<ActionJudge, 'judge' | 'recordAction' | 'recordRefusal' | 'blockLimitReached'>;
   /** The on-screen prompt lock, when shared with other asks (MCP elicitation). */
   promptLock?: PromptLock;
 }
@@ -209,6 +209,10 @@ export class PermissionBroker {
     // The flow wants a judgment: ask the classifier. Its allow runs the call
     // and its block stops it, unless a person is to have the last word on a
     // block. No verdict (the model failed) is never an allow: a person decides.
+    // A classifier that keeps blocking is either right about an agent gone
+    // wrong or wrong about the task; either way a person who is present
+    // should see it, so past the block limit its blocks are put to them.
+    // (With nobody present the run is stopped instead; the caller does that.)
     let ask: { notes?: string[]; onceOnly?: boolean } = pre.decision === 'prompt'
       ? { ...(pre.notes ? { notes: pre.notes } : {}), ...(pre.onceOnly ? { onceOnly: true } : {}) }
       : {};
@@ -219,7 +223,8 @@ export class PermissionBroker {
         if (pre.readTarget) this.readGrants.grantFolderOf(pre.readTarget);
         return true;
       }
-      if (verdict.verdict === 'block' && pre.ifBlocked === 'block') {
+      const escalated = this.getApp() !== null && this.judge.blockLimitReached() !== null;
+      if (verdict.verdict === 'block' && pre.ifBlocked === 'block' && !escalated) {
         return { decision: 'block', reason: classifierBlockReason(verdict.reason) };
       }
       if (verdict.verdict === 'block') unattendedReason = classifierBlockReason(verdict.reason);

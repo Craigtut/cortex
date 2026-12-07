@@ -110,8 +110,13 @@ describe('isBroadBashPattern', () => {
     ]) expect(isBroadBashPattern(pattern), pattern).toBe(true);
   });
 
+  it('is true for a bare program with many unrelated subcommands, and false once the subcommand is named', () => {
+    for (const pattern of ['git *', 'gh *', 'aws *', 'terraform *']) expect(isBroadBashPattern(pattern), pattern).toBe(true);
+    for (const pattern of ['git status *', 'git log *', 'gh pr view *', 'aws s3 ls *']) expect(isBroadBashPattern(pattern), pattern).toBe(false);
+  });
+
   it('is false for a wildcard after an ordinary program', () => {
-    for (const pattern of ['git status *', 'git *', 'ls *', 'rg *', 'tsc *']) expect(isBroadBashPattern(pattern), pattern).toBe(false);
+    for (const pattern of ['ls *', 'rg *', 'tsc *', 'jest *']) expect(isBroadBashPattern(pattern), pattern).toBe(false);
   });
 
   it('is false for an exact command, whatever runs it', () => {

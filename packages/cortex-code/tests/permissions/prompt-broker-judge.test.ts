@@ -23,6 +23,8 @@ function makeBroker(options: {
   answer?: 'allow' | 'deny';
   /** A network policy that asks about every host not already allowed. */
   networkAsk?: boolean;
+  /** Whether the classifier has blocked too often. */
+  blockLimit?: 'consecutive' | 'total';
 }) {
   const networkShown: string[] = [];
   const judged: Array<{ tool: string; input: unknown; findings: readonly string[] }> = [];
@@ -62,6 +64,7 @@ function makeBroker(options: {
       judge: async (tool, input, findings) => { judged.push({ tool, input, findings }); return options.verdict; },
       recordAction: (tool, input) => { actions.push([tool, input]); },
       recordRefusal: (tool, input, reason) => { refusals.push([tool, input, reason]); },
+      blockLimitReached: () => options.blockLimit ?? null,
     },
   });
   return { broker, judged, actions, refusals, shown, networkShown };
@@ -96,6 +99,23 @@ describe('PermissionBroker and the classifier', () => {
     expect(shown).toEqual([]);
     expect(refusals).toHaveLength(1);
     expect(refusals[0]![2]).toContain('nobody asked for a force push');
+  });
+
+  it('puts a block to the person once the classifier has blocked too often', async () => {
+    const { broker, shown } = makeBroker({ mode: 'auto', verdict: BLOCK, answer: 'allow', blockLimit: 'consecutive' });
+    expect(await broker.resolvePermission('Bash', PUSH)).toBe(true);
+    expect(shown).toHaveLength(1);
+    expect(shown[0]!.onceOnly).toBe(true);
+    expect(shown[0]!.notes?.join(' ')).toContain('The safety classifier would block this');
+
+    const refused = makeBroker({ mode: 'auto', verdict: BLOCK, answer: 'deny', blockLimit: 'total' });
+    expect(await refused.broker.resolvePermission('Bash', PUSH)).toEqual({ decision: 'block' });
+  });
+
+  it('keeps blocking past the limit when nobody is there', async () => {
+    const { broker } = makeBroker({ mode: 'auto', verdict: BLOCK, blockLimit: 'consecutive' });
+    const result = await broker.resolvePermission('Bash', PUSH);
+    expect(result).toMatchObject({ decision: 'block', reason: expect.stringContaining('nobody asked for a force push') });
   });
 
   it('asks a person when the classifier gives no verdict, and says so', async () => {
