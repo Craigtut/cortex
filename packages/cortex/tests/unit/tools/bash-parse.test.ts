@@ -166,6 +166,19 @@ describe('bash parser', () => {
       }
     });
 
+    // `timeout $T ls` runs `rm` when `T` is `5 rm`: the shell splits the value into words.
+    it('is uncertain when a value the wrapper takes could split into more words', () => {
+      for (const source of ['timeout $T ls', 'timeout "$T" ls', 'sudo -u $WHO ls', 'timeout -k $K 5 ls', 'nice -n $(cat n) ls', 'sudo --user $WHO ls']) {
+        const script = parser.parse(source);
+        expect(reasons(script), source).toContain('wrapper-options');
+        expect(script.commands[0]!.wrapped, source).toBeNull();
+      }
+      // A value written out, or attached to its option, is one word.
+      for (const source of ['timeout 5 ls', 'sudo -u root ls', 'sudo --user=$WHO ls', 'timeout 5 $CMD']) {
+        expect(reasons(parser.parse(source)), source).not.toContain('wrapper-options');
+      }
+    });
+
     it('does not treat a lookup or a bare wrapper as running a command', () => {
       for (const source of ['command -v rm', 'sudo -v', 'env', 'time']) {
         const script = parser.parse(source);
@@ -176,6 +189,29 @@ describe('bash parser', () => {
 
     it('reads a wrapper called by path', () => {
       expect(names(parser.parse('/usr/bin/sudo /bin/rm x'))).toEqual(['/bin/rm']);
+    });
+  });
+
+  describe('arithmetic', () => {
+    // `(( … ))` can assign variables, so it must not vanish from the list.
+    it('records an arithmetic statement as a command of its own', () => {
+      expect(names(parser.parse('((PATH=0)); ls'))).toEqual(['((', 'ls']);
+      expect(names(parser.parse('if ((x > 1)); then ls; fi'))).toEqual(['((', 'ls']);
+      expect(names(parser.parse('while ((i++ < 3)); do ls; done'))).toEqual(['((', 'ls']);
+    });
+
+    it('records the header of a counting loop', () => {
+      const script = parser.parse('for ((i=0; i<3; i++)); do ls; done');
+      expect(names(script)).toContain('((');
+      expect(names(script)).toContain('ls');
+    });
+
+    it('still finds the commands inside one', () => {
+      expect(names(parser.parse('(( x = $(touch y) ))'))).toEqual(['touch', '((']);
+    });
+
+    it('leaves a group in braces alone', () => {
+      expect(names(parser.parse('{ ls; pwd; }'))).toEqual(['ls', 'pwd']);
     });
   });
 

@@ -131,8 +131,17 @@ class SyntaxReader {
       case 'subshell':
         this.statements(node, this.newScope('subshell', scope), connector);
         return;
-      case 'list':
       case 'compound_statement':
+        // `(( … ))` shares a node type with `{ … }`. It can assign variables, so
+        // it is recorded as a command of its own, as `[[` is.
+        if (node.child(0)?.type === '((') {
+          this.substitutionsWithin(node, scope);
+          this.push(node, scope, connector, { name: literalWord('((') });
+          return;
+        }
+        this.statements(node, scope, connector);
+        return;
+      case 'list':
       case 'negated_command':
       case 'do_group':
         this.statements(node, scope, connector);
@@ -143,7 +152,13 @@ class SyntaxReader {
         this.statements(node, this.newScope('loop', scope, { variable, values }), connector);
         return;
       }
-      case 'c_style_for_statement':
+      case 'c_style_for_statement': {
+        // The header is arithmetic: `for ((PATH=0; …))` assigns like `((PATH=0))`.
+        const loop = this.newScope('loop', scope);
+        this.push(node, loop, connector, { name: literalWord('((') });
+        this.statements(node, loop, connector);
+        return;
+      }
       case 'while_statement':
         this.statements(node, this.newScope('loop', scope), connector);
         return;

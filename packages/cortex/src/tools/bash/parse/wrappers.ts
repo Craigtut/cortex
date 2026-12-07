@@ -167,7 +167,7 @@ function skipOptions(wrapper: string, spec: WrapperSpec, args: Word[]): number |
       const option = equals === -1 ? arg : arg.slice(0, equals);
       if (flags.has(option)) continue;
       if (valued.has(option)) {
-        if (equals === -1) index++;
+        if (equals === -1 && isSplittable(args[++index])) return `${wrapper} ${option} with a value that is not known here`;
         continue;
       }
       return `${wrapper} ${option}`;
@@ -179,13 +179,24 @@ function skipOptions(wrapper: string, spec: WrapperSpec, args: Word[]): number |
       if (inert.has(option)) return null;
       if (flags.has(option)) continue;
       if (valued.has(option)) {
-        if (char === arg.length - 1) index++;
+        if (char === arg.length - 1 && isSplittable(args[++index])) return `${wrapper} ${option} with a value that is not known here`;
         break;
       }
       return `${wrapper} ${option}`;
     }
   }
 
-  for (; positional > 0 && index < args.length; positional--) index++;
+  for (; positional > 0 && index < args.length; positional--, index++) {
+    if (isSplittable(args[index])) return `${wrapper} with an operand that is not known here`;
+  }
   return index < args.length ? index : null;
+}
+
+/**
+ * A word the wrapper takes as one value, which the shell may split into
+ * several: `timeout $T ls` runs `rm` when `T` is `5 rm`. The command it runs
+ * is then not the word it appears to be.
+ */
+function isSplittable(word: Word | undefined): boolean {
+  return word !== undefined && literalValue(word) === null;
 }
