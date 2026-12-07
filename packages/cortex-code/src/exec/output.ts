@@ -2,7 +2,8 @@
  * The two ways `cortex exec` reports a run (docs/cortex-code/exec-mode.md):
  *
  * - JSON: one object per line on stdout, the Cortex session stream wrapped
- *   in `exec.started` and `exec.completed`.
+ *   in `exec.started` and `exec.completed`, with an `exec.classifier` line
+ *   for each action classifier outcome.
  * - Plain: the final reply on stdout, progress for a person on stderr.
  */
 
@@ -13,15 +14,19 @@ import type {
   SessionStreamEvent,
   SettledUsage,
 } from '@animus-labs/cortex';
+import type { JudgedAction } from '../permissions/action-judge.js';
+import type { PermissionMode } from '../permissions/mode.js';
 
-export type ExecStatus = 'completed' | 'failed' | 'aborted';
+/** `blocked`: stopped because the action classifier hit its block limit. */
+export type ExecStatus = 'completed' | 'failed' | 'aborted' | 'blocked';
 
 export interface ExecStartedInfo {
   cliVersion: string;
   cwd: string;
   sessionId: string;
   resumed: boolean;
-  permissions: 'yolo' | 'deny-asks';
+  /** The permission mode the run used. Asks are refused in every mode: no one is there. */
+  permissions: PermissionMode;
   sandbox: { rung: SandboxRung; status: SandboxStatus | null };
   maxCostUsd: number | null;
 }
@@ -48,6 +53,13 @@ export interface ExecCompletedEvent extends ExecCompletedInfo {
   ts: number;
 }
 
+/** One action classifier outcome, so a reader can tell a classifier block from an agent failure. */
+export interface ExecClassifierEvent extends JudgedAction {
+  v: 1;
+  type: 'exec.classifier';
+  ts: number;
+}
+
 
 /** What a sink writes to. Matches process.stdout and process.stderr. */
 export interface OutputStream {
@@ -60,6 +72,7 @@ export interface OutputStream {
 export interface ExecSink {
   started(info: ExecStartedInfo): void;
   event(event: SessionStreamEvent): void;
+  classified(outcome: JudgedAction): void;
   completed(info: ExecCompletedInfo): void;
   /** A diagnostic for a person, never for stdout's reader. */
   notice(message: string): void;
@@ -86,6 +99,7 @@ export function createJsonSink({ stdout, stderr }: SinkStreams): ExecSink {
   return {
     started: (info) => line({ v: 1, type: 'exec.started', ts: Date.now(), ...info } satisfies ExecStartedEvent),
     event: (event) => line(event),
+    classified: (outcome) => line({ v: 1, type: 'exec.classifier', ts: Date.now(), ...outcome } satisfies ExecClassifierEvent),
     completed: (info) => line({ v: 1, type: 'exec.completed', ts: Date.now(), ...info } satisfies ExecCompletedEvent),
     notice: (message) => { stderr.write(`${message}\n`); },
     flush: async () => { await Promise.all([drained(stdout), drained(stderr)]); },
@@ -177,6 +191,11 @@ export function createPlainSink({ stdout, stderr }: SinkStreams): ExecSink {
         default:
           break;
       }
+    },
+    // An allow is the expected case; only what stopped or could not be judged is shown.
+    classified: (outcome) => {
+      if (outcome.verdict === 'block') progress(`  classifier blocked ${outcome.tool}: ${oneLine(outcome.detail ?? '', 200)}`);
+      if (outcome.verdict === 'none') progress(`  classifier gave no verdict on ${outcome.tool}: ${oneLine(outcome.detail ?? '', 200)}`);
     },
     completed: (info) => {
       if (info.finalReply !== null) {

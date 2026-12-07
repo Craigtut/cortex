@@ -8,7 +8,7 @@
  * - plain mode: the answer alone on stdout;
  * - in duplex the run ends at the relayed result, not the acknowledgment;
  * - with no one to ask, a call that needs approval is blocked with a reason
- *   the model can act on, and --yolo lets it run;
+ *   the model can act on, and bypass lets it run;
  * - the session is saved like any other and --resume continues it;
  * - a signal aborts, saves, and still writes exec.completed.
  */
@@ -31,11 +31,12 @@ vi.mock('node:os', async (importOriginal) => {
   return { ...actual, homedir: () => currentHome() };
 });
 
-import { CortexAgent, ProviderManager, type CortexAgentConfig, type SessionStreamEvent } from '@animus-labs/cortex';
+import { CortexAgent, ProviderManager, type CortexAgentConfig, type SandboxStatus, type SessionStreamEvent } from '@animus-labs/cortex';
+import { SessionSandbox } from '../../src/session/sandbox-state.js';
 import { CredentialStore } from '../../src/config/credentials.js';
 import type { ExecArgs } from '../../src/exec/args.js';
 import type { ExecLaunch } from '../../src/exec/launch.js';
-import type { ExecCompletedEvent, ExecStartedEvent, OutputStream } from '../../src/exec/output.js';
+import type { ExecClassifierEvent, ExecCompletedEvent, ExecStartedEvent, OutputStream } from '../../src/exec/output.js';
 import { runExec, runLaunch, type SignalSource } from '../../src/exec/run.js';
 import { UNATTENDED_BLOCK_REASON } from '../../src/permissions/prompt-broker.js';
 import { BUILD_MODE } from '../../src/modes/build.js';
@@ -85,7 +86,7 @@ function execArgs(overrides: Partial<ExecArgs> = {}): ExecArgs {
     provider: undefined,
     effort: undefined,
     duplex: undefined,
-    yolo: false,
+    permissionMode: undefined,
     // No sandbox runtime in unit tests; the rung override is what turns it off.
     sandbox: 'off',
     maxCostUsd: undefined,
@@ -137,7 +138,12 @@ function ofType<T extends Line['type']>(lines: Line[], type: T): Array<Extract<L
   return lines.filter((line): line is Extract<Line, { type: T }> => line.type === type);
 }
 
-async function run(launch: ExecLaunch, extra: { signals?: SignalSource; stdout?: FakeStream; stderr?: FakeStream } = {}) {
+async function run(launch: ExecLaunch, extra: {
+  signals?: SignalSource;
+  stdout?: FakeStream;
+  stderr?: FakeStream;
+  bypassRefusal?: () => Promise<string | null>;
+} = {}) {
   const stdout = extra.stdout ?? fakeStream();
   const stderr = extra.stderr ?? fakeStream();
   const code = await runLaunch(launch, {
@@ -149,6 +155,8 @@ async function run(launch: ExecLaunch, extra: { signals?: SignalSource; stdout?:
     mode: TEST_MODE,
     signals: extra.signals ?? new EventEmitter(),
     abortGraceMs: 500,
+    // Whoever runs the suite, bypass is allowed unless a test says otherwise.
+    bypassRefusal: extra.bypassRefusal ?? (async () => null),
   });
   return { code, stdout, stderr };
 }
@@ -167,7 +175,7 @@ describe('cortex exec: passthrough', () => {
     expect(lines.at(-1)!.type).toBe('exec.completed');
 
     const started = lines[0] as ExecStartedEvent;
-    expect(started).toMatchObject({ cliVersion: '9.9.9', cwd, resumed: false, permissions: 'deny-asks', maxCostUsd: null });
+    expect(started).toMatchObject({ cliVersion: '9.9.9', cwd, resumed: false, permissions: 'ask', maxCostUsd: null });
     expect(started.sandbox.rung).toBe('off');
 
     const completed = lines.at(-1) as ExecCompletedEvent;
@@ -190,7 +198,7 @@ describe('cortex exec: passthrough', () => {
     expect(stderr.text()).toMatch(/completed in \d+\.\ds, 2 turns, \$/);
   });
 
-  it('blocks a call that needs approval, telling the model why, and runs it under --yolo', async () => {
+  it('blocks a call that needs approval, telling the model why, and runs it in bypass', async () => {
     const target = path.join(cwd, 'out.txt');
     const writeCall: ScriptedTurn = { text: '', calls: [{ name: 'Write', args: { file_path: target, content: 'hello' } }] };
 
@@ -204,9 +212,9 @@ describe('cortex exec: passthrough', () => {
 
     vi.restoreAllMocks();
     scriptLoops({ main: [writeCall, { text: 'Wrote it.' }] });
-    const allowed = await run(launchFor('write the file', { yolo: true }));
+    const allowed = await run(launchFor('write the file', { permissionMode: 'bypass' }));
     expect(allowed.code).toBe(0);
-    expect((jsonLines(allowed.stdout)[0] as ExecStartedEvent).permissions).toBe('yolo');
+    expect((jsonLines(allowed.stdout)[0] as ExecStartedEvent).permissions).toBe('bypass');
     expect(fs.readFileSync(target, 'utf8')).toBe('hello');
   });
 
@@ -250,6 +258,82 @@ describe('cortex exec: passthrough', () => {
     expect(completed).toMatchObject({ type: 'exec.completed', status: 'aborted', exitCode: 143 });
     const sessionId = (lines[0] as ExecStartedEvent).sessionId;
     expect((await listSessions()).some((session) => session.id === sessionId)).toBe(true);
+  });
+});
+
+describe('cortex exec: permission modes', () => {
+  const enforcing: SandboxStatus = { filesystem: 'enforced', network: 'enforced', backend: 'seatbelt', degradations: [] };
+  /** A Bash call the classifier is asked about. It is always blocked here, so it never runs. */
+  const bashCall = (n: number): ScriptedTurn => ({ text: '', calls: [{ name: 'Bash', args: { command: `touch made-${n}.txt`, description: 'make a file' } }] });
+
+  it('runs in ask with the sandbox off, and in auto when the sandbox is enforcing or --auto is passed', async () => {
+    scriptLoops({ main: [{ text: 'ok' }] });
+    const off = await run(launchFor('hello'));
+    expect((jsonLines(off.stdout)[0] as ExecStartedEvent).permissions).toBe('ask');
+
+    vi.restoreAllMocks();
+    scriptLoops({ main: [{ text: 'ok' }] });
+    const asked = await run(launchFor('hello', { permissionMode: 'auto' }));
+    expect((jsonLines(asked.stdout)[0] as ExecStartedEvent).permissions).toBe('auto');
+
+    vi.restoreAllMocks();
+    scriptLoops({ main: [{ text: 'ok' }] });
+    vi.spyOn(SessionSandbox.prototype, 'getStatus').mockReturnValue(enforcing);
+    const contained = await run(launchFor('hello'));
+    expect((jsonLines(contained.stdout)[0] as ExecStartedEvent).permissions).toBe('auto');
+  });
+
+  it('never takes bypass from config, and says so on stderr', async () => {
+    scriptLoops({ main: [{ text: 'ok' }] });
+    const launch = { ...launchFor('hello'), config: { permissions: { defaultMode: 'bypass' } } as never };
+    const { code, stdout, stderr } = await run(launch);
+    expect(code).toBe(0);
+    expect((jsonLines(stdout)[0] as ExecStartedEvent).permissions).toBe('ask');
+    expect(stderr.text()).toContain('Ignoring permissions.defaultMode "bypass"');
+  });
+
+  it('refuses to start in bypass when the root check says no, before anything runs', async () => {
+    const pis = scriptLoops({ main: [{ text: 'never said' }] });
+    const { code, stdout, stderr } = await run(launchFor('hello', { permissionMode: 'bypass' }), {
+      bypassRefusal: async () => 'Refusing to bypass permissions as root outside a container.',
+    });
+    expect(code).toBe(2);
+    expect(stdout.text()).toBe('');
+    expect(stderr.text()).toContain('as root outside a container');
+    expect(pis.size).toBe(0);
+  });
+
+  it('records every classifier outcome, and stops at the block limit with exit code 3', async () => {
+    scriptLoops({ main: [bashCall(1), bashCall(2), bashCall(3), bashCall(4), { text: 'Gave up.' }] });
+    const classifierCalls = vi.spyOn(CortexAgent.prototype, 'utilityComplete').mockResolvedValue('BLOCK: not what the person asked for');
+
+    const { code, stdout, stderr } = await run(launchFor('tidy up', { permissionMode: 'auto' }));
+
+    expect(classifierCalls).toHaveBeenCalled();
+    expect(code).toBe(3);
+    const lines = jsonLines(stdout);
+    const judged = lines.filter((line) => (line.type as string) === 'exec.classifier') as unknown as ExecClassifierEvent[];
+    expect(judged).toHaveLength(3);
+    for (const event of judged) {
+      expect(event).toMatchObject({ v: 1, tool: 'Bash', verdict: 'block', detail: 'not what the person asked for' });
+    }
+    expect(lines.at(-1)).toMatchObject({
+      type: 'exec.completed',
+      status: 'blocked',
+      exitCode: 3,
+      error: { category: 'classifier_block_limit', message: 'The safety classifier blocked 3 actions in a row' },
+    });
+    expect(stderr.text()).toContain('blocked 3 actions in a row, stopping');
+    for (const n of [1, 2, 3, 4]) expect(fs.existsSync(path.join(cwd, `made-${n}.txt`))).toBe(false);
+  });
+
+  it('shows classifier blocks on stderr in plain mode', async () => {
+    scriptLoops({ main: [bashCall(1), { text: 'Could not.' }] });
+    vi.spyOn(CortexAgent.prototype, 'utilityComplete').mockResolvedValue('BLOCK: not what the person asked for');
+    const { code, stdout, stderr } = await run(launchFor('tidy up', { permissionMode: 'auto', json: false }));
+    expect(code).toBe(0);
+    expect(stdout.text()).toBe('Could not.\n');
+    expect(stderr.text()).toContain('classifier blocked Bash: not what the person asked for');
   });
 });
 

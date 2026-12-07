@@ -14,11 +14,11 @@ function error(argv: string[]): string {
 }
 
 describe('parseExecArgs', () => {
-  it('defaults to plain output, deny-asks, config-decided mode and sandbox', () => {
+  it('defaults to plain output and leaves the permission mode, agent mode and sandbox to the run', () => {
     expect(args(['fix it'])).toMatchObject({
       prompt: 'fix it',
       json: false,
-      yolo: false,
+      permissionMode: undefined,
       duplex: undefined,
       sandbox: undefined,
       maxCostUsd: undefined,
@@ -29,7 +29,7 @@ describe('parseExecArgs', () => {
   it('reads every flag', () => {
     expect(args([
       '--json', '-o', 'out.txt', '--model', 'm', '--provider', 'p', '--effort', 'high',
-      '--duplex', '--yolo', '--sandbox', 'off', '--max-cost', '2.5', '--resume', 'abc',
+      '--duplex', '--auto', '--sandbox', 'off', '--max-cost', '2.5', '--resume', 'abc',
       '-C', '/work', '--include-reasoning', 'go',
     ])).toEqual({
       prompt: 'go',
@@ -39,7 +39,7 @@ describe('parseExecArgs', () => {
       provider: 'p',
       effort: 'high',
       duplex: true,
-      yolo: true,
+      permissionMode: 'auto',
       sandbox: 'off',
       maxCostUsd: 2.5,
       resume: 'abc',
@@ -66,6 +66,24 @@ describe('parseExecArgs', () => {
     expect(error(['--resume', 'a', '--continue'])).toContain('cannot be used together');
     expect(error(['two', 'prompts'])).toContain('one argument');
     expect(error(['--nope'])).toBe('Unknown option: --nope');
+  });
+
+  it('reads the permission mode flags', () => {
+    expect(args(['--permission-mode', 'ask']).permissionMode).toBe('ask');
+    expect(args(['--permission-mode', 'bypass']).permissionMode).toBe('bypass');
+    expect(args(['--auto']).permissionMode).toBe('auto');
+    expect(args(['--dangerously-bypass-permissions']).permissionMode).toBe('bypass');
+    expect(args(['--auto', '--permission-mode', 'auto']).permissionMode).toBe('auto');
+  });
+
+  it('rejects an unknown mode and two different modes', () => {
+    expect(error(['--permission-mode', 'yes'])).toContain('--permission-mode must be one of ask, auto, bypass');
+    expect(error(['--permission-mode'])).toBe('--permission-mode needs a value');
+    expect(error(['--auto', '--dangerously-bypass-permissions'])).toContain('Conflicting permission modes');
+  });
+
+  it('fails on --yolo with one line naming the flag that replaced it', () => {
+    expect(error(['--yolo', 'go'])).toBe('--yolo was replaced by --dangerously-bypass-permissions.');
   });
 
   it('asks for help', () => {

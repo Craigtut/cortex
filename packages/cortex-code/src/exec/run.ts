@@ -17,6 +17,11 @@ import {
   type SettledEvent,
 } from '@animus-labs/cortex';
 import { resolveAgentMode } from '../config/config.js';
+import { resolvePermissionSettings, type PermissionSettings } from '../config/permission-settings.js';
+import { DEFAULT_BLOCK_LIMITS, type JudgedAction } from '../permissions/action-judge.js';
+import { bypassRefusal } from '../permissions/bypass-guard.js';
+import type { PermissionMode } from '../permissions/mode.js';
+import { execPermissionMode } from '../permissions/starting-mode.js';
 import { log } from '../logger.js';
 import { BUILD_MODE } from '../modes/build.js';
 import type { Mode } from '../modes/types.js';
@@ -41,6 +46,8 @@ export const EXIT = {
   completed: 0,
   failed: 1,
   usage: 2,
+  /** Stopped because the action classifier blocked too much (see ActionJudge.blockLimitReached). */
+  classifierBlockLimit: 3,
   sigint: 130,
   sigterm: 143,
 } as const;
@@ -62,6 +69,8 @@ export interface ExecOptions {
   mode?: Mode;
   /** How long to wait for work to settle after an abort before giving up on it. */
   abortGraceMs?: number;
+  /** Null when bypass may start. The root check by default, a stub in tests. */
+  bypassRefusal?: () => Promise<string | null>;
 }
 
 /** Run `cortex exec` with the arguments after `exec`. Resolves to the exit code. */
@@ -99,6 +108,14 @@ class ExecRun {
   private readonly agentMode: ReturnType<typeof resolveAgentMode>;
   private readonly startedAt = Date.now();
   private abortedBy: 'SIGINT' | 'SIGTERM' | null = null;
+  /** Set when the classifier's block limit stopped the run. */
+  private blockLimit: 'consecutive' | 'total' | null = null;
+  private readonly permissionSettings: PermissionSettings;
+  /**
+   * Ask until setup has resolved the sandbox, which decides the default.
+   * Nothing is asked for before then: the prompt has not been submitted.
+   */
+  private permissionMode: PermissionMode;
   /** Resolves when waiting for an aborted run to wind down should stop. */
   private readonly stopWaiting: Promise<void>;
   private releaseWait: () => void = () => {};
@@ -108,6 +125,8 @@ class ExecRun {
     this.sessionId = launch.resumeSessionId ?? generateSessionId();
     this.agentMode = resolveAgentMode(args.duplex, launch.config.agentMode);
     this.stopWaiting = new Promise((resolve) => { this.releaseWait = resolve; });
+    this.permissionSettings = resolvePermissionSettings(launch.config.permissions);
+    this.permissionMode = args.permissionMode ?? 'ask';
     this.sink = args.json
       ? createJsonSink({ stdout: options.stdout, stderr: options.stderr })
       : createPlainSink({ stdout: options.stdout, stderr: options.stderr });
@@ -128,7 +147,8 @@ class ExecRun {
       getAgent: () => this.agent,
       // No one is here: prompts block, trust gates skip, nothing renders.
       getApp: () => null,
-      getPermissionMode: () => (args.yolo ? 'bypass' : 'ask'),
+      getPermissionMode: () => this.permissionMode,
+      onJudged: (outcome) => this.onJudged(outcome),
       getTitleManager: () => null,
       getHookHandlers: () => this.hookHandlers,
       onWorkSettled: () => {},
@@ -140,6 +160,14 @@ class ExecRun {
   }
 
   async run(): Promise<number> {
+    for (const warning of this.permissionSettings.warnings) this.sink.notice(`cortex exec: ${warning}`);
+    if (this.launch.args.permissionMode === 'bypass') {
+      const refusal = await (this.options.bypassRefusal ?? (() => bypassRefusal()))();
+      if (refusal !== null) {
+        this.sink.notice(`cortex exec: ${refusal}`);
+        return EXIT.usage;
+      }
+    }
     const signals = this.options.signals ?? process;
     const onSigint = (): void => this.onSignal('SIGINT');
     const onSigterm = (): void => this.onSignal('SIGTERM');
@@ -148,6 +176,11 @@ class ExecRun {
     try {
       const agent = await this.setUp();
       if (!agent) return EXIT.usage;
+      this.permissionMode = execPermissionMode(
+        this.launch.args.permissionMode,
+        this.permissionSettings.defaultMode,
+        this.services.sandbox.getStatus(),
+      );
       return await this.execute(agent);
     } finally {
       signals.off('SIGINT', onSigint);
@@ -215,7 +248,7 @@ class ExecRun {
       cwd: launch.cwd,
       sessionId: this.sessionId,
       resumed: launch.resumeSessionId !== undefined,
-      permissions: launch.args.yolo ? 'yolo' : 'deny-asks',
+      permissions: this.permissionMode,
       sandbox: { rung: services.sandbox.getRung(), status: sandboxStatus ?? null },
       maxCostUsd: launch.args.maxCostUsd ?? null,
     });
@@ -283,6 +316,21 @@ class ExecRun {
     await Promise.race([settledSignal, quiet(), this.stopWaiting]);
   }
 
+  /**
+   * Record the outcome, and stop the run once the classifier has blocked so
+   * much that the agent is fighting the check rather than doing the task:
+   * with no one to fall back to, carrying on only spends money.
+   */
+  private onJudged(outcome: JudgedAction): void {
+    this.sink.classified(outcome);
+    const limit = this.services.judge.blockLimitReached();
+    if (limit === null || this.blockLimit !== null || this.abortedBy !== null) return;
+    this.blockLimit = limit;
+    this.sink.notice(`cortex exec: ${blockLimitMessage(limit, this.services.judge.blockCount())}, stopping`);
+    void this.agent?.abort().catch(() => {});
+    void delay(this.options.abortGraceMs ?? 5_000).then(() => this.releaseWait());
+  }
+
   private onSignal(signal: 'SIGINT' | 'SIGTERM'): void {
     if (this.abortedBy) {
       this.releaseWait();
@@ -303,6 +351,12 @@ class ExecRun {
     });
 
     if (this.abortedBy) return done('aborted', this.abortedBy === 'SIGINT' ? EXIT.sigint : EXIT.sigterm);
+    if (this.blockLimit) {
+      return done('blocked', EXIT.classifierBlockLimit, {
+        category: 'classifier_block_limit',
+        message: blockLimitMessage(this.blockLimit, this.services.judge.blockCount()),
+      });
+    }
 
     if (agent.getAggregateBudgetGuard()?.isBreached() || agent.getBudgetGuard().isBreached()) {
       return done('failed', EXIT.failed, {
@@ -337,13 +391,19 @@ class ExecRun {
       await services.activity.recordDone({
         code: exitCode,
         signal: this.abortedBy,
-        reason: this.abortedBy ? 'signal' : 'exec_complete',
+        reason: this.abortedBy ? 'signal' : this.blockLimit ? 'classifier_block_limit' : 'exec_complete',
       });
       await services.activity.flush();
     } catch (err) {
       this.sink.notice(`cortex exec: saving the session failed: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
+}
+
+function blockLimitMessage(limit: 'consecutive' | 'total', blocks: number): string {
+  return limit === 'consecutive'
+    ? `The safety classifier blocked ${DEFAULT_BLOCK_LIMITS.consecutive} actions in a row`
+    : `The safety classifier blocked ${blocks} actions in this run`;
 }
 
 function delay(ms: number): Promise<void> {

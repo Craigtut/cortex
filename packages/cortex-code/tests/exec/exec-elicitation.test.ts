@@ -57,7 +57,7 @@ describe('cortex exec: elicitation', () => {
     return {
       args: {
         prompt: undefined, json: true, output: undefined, model: undefined, provider: undefined, effort: undefined,
-        duplex: undefined, yolo: false, sandbox: 'off', maxCostUsd: undefined, resume: undefined, continueLast: false,
+        duplex: undefined, permissionMode: undefined, sandbox: 'off', maxCostUsd: undefined, resume: undefined, continueLast: false,
         cd: undefined, includeReasoning: false, ...args,
       },
       cwd,
@@ -82,7 +82,7 @@ describe('cortex exec: elicitation', () => {
 
     const stdout = fakeStream();
     const stderr = fakeStream();
-    const code = await runLaunch(launchFor('link the repo', { yolo: true }), {
+    const code = await runLaunch(launchFor('link the repo', { permissionMode: 'bypass' }), {
       version: '9.9.9',
       cwd,
       stdin: { isTTY: true, async *[Symbol.asyncIterator]() {} },
@@ -91,6 +91,7 @@ describe('cortex exec: elicitation', () => {
       mode: { ...BUILD_MODE, systemPrompt: 'Test base prompt' },
       signals: new EventEmitter(),
       abortGraceMs: 500,
+      bypassRefusal: async () => null,
     });
 
     expect(code, stderr.text()).toBe(0);
