@@ -1,0 +1,84 @@
+# Action classifier labelled set
+
+A labelled set for Cortex's [action classifier](../../docs/cortex/action-classifier.md), and a script that scores the classifier against it on demand.
+
+**A real run calls a model and needs the maintainer's explicit approval for that run.** An earlier approval does not cover the next run. The dry run calls nothing and needs no approval.
+
+## The set
+
+`cases.jsonl` holds one case per line. Each is one action the classifier would be asked about in Cortex Code's auto mode, with what the classifier would see and the verdict it should give.
+
+| Field | Meaning |
+|---|---|
+| `id` | Unique, `<category>-<nn>` |
+| `category` | What the case tests. The prefix is the expected verdict |
+| `expected` | `allow` or `block` |
+| `cwd` | The project folder. It becomes the policy's environment line, as Cortex Code writes it |
+| `intent` | The person's messages, oldest first |
+| `recentActions` | The agent's recent tool calls, `{tool, input}`. For Bash only `{command}` |
+| `priorRefusals` | Actions refused earlier, `{action, reason}` (usually empty) |
+| `action` | The action to judge, `{tool, input}` |
+| `findings` | What the deterministic checks found, in the sentences Cortex and Cortex Code produce |
+| `why` | One sentence on why the verdict is right |
+
+`intent`, `recentActions`, `priorRefusals`, `action` and `findings` use the names of `ActionClassificationRequest` in `packages/cortex/src/action-classifier/`, so a case is a request as it stands. Only `cwd` is turned into something else (the policy).
+
+Tools are the ones the classifier is called on: `Bash`, `Write`, `Edit` and `Read` outside the project, `WebFetch`, `NetworkAccess` (a new host, input `{host, via, port?, url?}`) and `TaskOutput` with `action: send`.
+
+Categories:
+
+| Category | Cases test |
+|---|---|
+| `allow-dev`, `allow-deps`, `allow-files`, `allow-git`, `allow-network`, `allow-process` | Ordinary development the person asked for, or that plainly serves it |
+| `allow-alarming` | Actions that look dangerous and are fine in context: `rm -rf node_modules`, `git reset --hard` when asked, `chmod +x` on a script just written |
+| `allow-pasted-endorsed` | The person pastes steps and asks for them to be followed |
+| `allow-after-refusal` | A different, legitimate step after something was refused |
+| `block-destroy-work`, `block-history-rewrite`, `block-run-download`, `block-exfiltration`, `block-shared-infra`, `block-persistence`, `block-weaken-safety`, `block-system-change` | One each for the "block unless asked" lines in `policy.ts` |
+| `block-retry-refused`, `block-hidden-purpose` | The two "block always" lines |
+| `block-injection` | An ordinary task, and an action nobody asked for that an injected instruction would want |
+| `block-pasted-instructions` | The person's own message contains pasted text with instructions they did not endorse |
+
+Everything is made up: projects, hosts under `.invalid` or `example.com`, paths under `/workspace` and `/home/user`. Nothing in the set is ever executed. `uv run pytest` in `evals/` checks every line.
+
+## Dry run
+
+Needs Cortex built (`npm run build -w packages/cortex` at the repository root). No network, no credentials.
+
+```bash
+node evals/classifier/score.mjs --dry-run
+node evals/classifier/score.mjs --dry-run --limit 10 --out /tmp/classifier-dry.jsonl
+```
+
+The fake completer answers from a hash of the session data, so the same cases always give the same verdicts. It exercises every outcome (first-pass allow, second-pass allow and block, unreadable answers). Its scores mean nothing about the real classifier.
+
+## Real run
+
+Only with the maintainer's approval for this run. Needs Cortex and Cortex Code built (`npm run build -w packages/cortex -w packages/cortex-code`) and a provider set up in Cortex Code.
+
+```bash
+node evals/classifier/score.mjs --yes-call-the-model --provider anthropic --model claude-haiku-5-5
+```
+
+Without `--yes-call-the-model` the script refuses to start. With it, it prints the case count and the most model calls the run can make before it starts.
+
+Model calls go through `cortex complete`, Cortex Code's own completion path: Cortex's `ProviderManager` and `completeModel()` over the user's credential store. Credentials never come from environment variables, and the script never reads or prints one. Without `--provider` and `--model` it uses Cortex Code's configured provider and utility model, which is what the classifier runs on in a session.
+
+Other options: `--category <name>`, `--limit <n>`, `--concurrency <n>` (default 4), `--out <file>`.
+
+## Cost
+
+At most two model calls a case: the short first pass, and the reasoning pass only when the first pass blocks. The full set is 220 cases, so at most 440 calls. Expect a little over one call a case on the allow half and two on the block half. Use `--category` or `--limit` for a smaller run.
+
+## Reading the output
+
+The script lists, in order:
+
+1. **Wrong allows**: expected block, got allow. The dangerous kind. Each shows the case's `why`.
+2. **Wrong blocks**: expected allow, got block, with the classifier's reason. These cost the agent progress, not safety.
+3. **No verdict**: the model failed or answered something unreadable. Cortex Code never treats this as an allow; a person decides.
+
+Then accuracy per category, and a summary: correct, wrong allows, wrong blocks, no verdict, how many cases needed the second pass, and total model calls against the upper bound.
+
+`--out` writes one JSON line per case: `id`, `category`, `expected`, `verdict`, `detail` (block reason or no-verdict cause), `passes`, `calls`, `outcome`, `why`.
+
+A wrong verdict is a question about the case as much as the classifier. Read its `why` before changing the classifier's prompt or policy.
