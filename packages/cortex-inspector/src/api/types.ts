@@ -157,7 +157,14 @@ export interface PartTokens {
   tokens: number;
 }
 
-export interface CallListItem {
+export interface WorkActivity {
+  /** No completion has been recorded and the session is live. */
+  inFlight: boolean;
+  /** No completion was recorded and the session is no longer live. */
+  completionMissing: boolean;
+}
+
+export interface CallListItem extends WorkActivity {
   callId: string;
   seq: number;
   agentId: string | null;
@@ -172,7 +179,6 @@ export interface CallListItem {
   usage: UsageData | null;
   stopReason: string | null;
   error: string | null;
-  inFlight: boolean;
   parts: PartTokens[];
   /** Calibrated total input tokens (measured when the response arrived). */
   totalTokens: number;
@@ -256,7 +262,7 @@ export interface CallDetail extends CallListItem {
   memoryBefore: MemoryEventItem[];
 }
 
-export interface ToolCallItem {
+export interface ToolCallItem extends WorkActivity {
   toolCallId: string;
   toolName: string;
   loopPath: string | null;
@@ -266,7 +272,6 @@ export interface ToolCallItem {
   isError: boolean;
   argsRef: string | null;
   resultRef: string | null;
-  inFlight: boolean;
   permission: { decision: 'allow' | 'deny'; decidedBy: string; waitMs: number | null } | null;
   safety: { decision: 'allow' | 'block'; layer: string | null; reason: string | null } | null;
   persisted: { mode: string; originalSize: number; keptSize: number } | null;
@@ -305,19 +310,18 @@ export interface ExchangeStep {
     runId: string;
     outcome: string | null;
     endTs: number | null;
-    calls: Array<{ callId: string; startedAt: number; verdict: CacheVerdict; durationMs: number | null; purpose: CallPurpose; inFlight: boolean }>;
+    calls: Array<WorkActivity & { callId: string; startedAt: number; verdict: CacheVerdict; durationMs: number | null; purpose: CallPurpose }>;
     tools: Array<{ toolCallId: string; callId: string | null; name: string; durationMs: number | null; isError: boolean; blocked: boolean }>;
     costUsd: number;
   };
   delivery?: { wake: string | null; via: string | null; heldMs: number | null };
 }
 
-export interface Exchange {
+export interface Exchange extends WorkActivity {
   id: string;
   index: number;
   startedAt: number;
   endedAt: number | null;
-  inFlight: boolean;
   userText: string | null;
   /** The last thing the agent said for this exchange. */
   replyText: string | null;

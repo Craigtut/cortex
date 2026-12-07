@@ -12,28 +12,31 @@ function usage(tokens: number, ratio: number, basis: 'measured' | 'anchored' | '
   };
 }
 
-it("reports Cortex's published context figure for a loop, not its latest call's", () => {
+it('reports the published context tokens and effective window instead of the latest call and model window', () => {
   const model = new SessionModel({ blob: () => undefined });
   model.ingest([
-    { ...base, ts: 100, seq: 1, kind: 'loop.created', data: { agentId: 'a1', loopPath: 'main', role: 'main', contextWindow: 100_000 } },
+    { ...base, ts: 100, seq: 1, kind: 'loop.created', data: { agentId: 'a1', loopPath: 'main', role: 'main', contextWindow: 200_000 } },
     { ...base, ts: 110, seq: 2, kind: 'llm.request', data: { callId: 'c1', purpose: 'turn', provider: 'p', api: 'a', modelId: 'm', messages: [], tools: [] } },
     { ...base, ts: 120, seq: 3, kind: 'llm.response', data: { callId: 'c1', message: 'r', stopReason: 'stop', usage: { input: 1_000, output: 1, cacheRead: 0, cacheWrite: 0 }, durationMs: 10 } },
     { ...base, ts: 130, seq: 4, kind: 'context.usage', data: usage(42_000, 1.4, 'anchored') },
   ] as never);
 
-  const [loop] = new SessionQueries(model).summary().loops;
+  const [loop] = new SessionQueries(model).loops();
 
-  expect(loop).toMatchObject({ lastContextTokens: 42_000, contextBasis: 'anchored' });
+  expect(loop).toMatchObject({ lastContextTokens: 42_000, contextWindow: 100_000, contextBasis: 'anchored' });
 });
 
-it('falls back to the latest call before Cortex publishes a figure', () => {
+it('falls back to the latest call and model window without published context usage', () => {
   const model = new SessionModel({ blob: () => undefined });
   model.ingest([
-    { ...base, ts: 110, seq: 1, kind: 'llm.request', data: { callId: 'c1', purpose: 'turn', provider: 'p', api: 'a', modelId: 'm', messages: [], tools: [] } },
-    { ...base, ts: 120, seq: 2, kind: 'llm.response', data: { callId: 'c1', message: 'r', stopReason: 'stop', usage: { input: 1_000, output: 1, cacheRead: 0, cacheWrite: 0 }, durationMs: 10 } },
+    { ...base, ts: 100, seq: 1, kind: 'loop.created', data: { agentId: 'a1', loopPath: 'main', role: 'main', contextWindow: 200_000 } },
+    { ...base, ts: 110, seq: 2, kind: 'llm.request', data: { callId: 'c1', purpose: 'turn', provider: 'p', api: 'a', modelId: 'm', messages: [], tools: [] } },
+    { ...base, ts: 120, seq: 3, kind: 'llm.response', data: { callId: 'c1', message: 'r', stopReason: 'stop', usage: { input: 1_000, output: 1, cacheRead: 0, cacheWrite: 0 }, durationMs: 10 } },
   ] as never);
 
-  expect(new SessionQueries(model).summary().loops[0]).toMatchObject({ lastContextTokens: 1_000, contextBasis: null });
+  const [loop] = new SessionQueries(model).loops();
+
+  expect(loop).toMatchObject({ lastContextTokens: 1_000, contextWindow: 200_000, contextBasis: null });
 });
 
 it("sizes an in-flight call at the loop's learned ratio", () => {

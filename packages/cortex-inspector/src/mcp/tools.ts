@@ -278,7 +278,7 @@ export function registerInspectorTools(server: McpServer, source: () => Promise<
 
   tool(
     'get_tool',
-    'One tool call: arguments, result, outcome (ok, error, blocked by safety, denied by permission), the permission and safety decisions, persisted-result sizes, the LLM call that requested it, and any model calls the tool made itself (Bash safety classifier, WebFetch summary).',
+    'One tool call: arguments, result, outcome (ok, error, blocked by safety, denied by permission), the permission and safety decisions, persisted-result sizes, the LLM call that requested it, and any model calls the tool made itself (e.g. a WebFetch summary).',
     z.object({ sessionId, toolCallId: z.string(), maxChars }),
     async (args, src) => {
       const id = await resolveSession(src, args.sessionId);

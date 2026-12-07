@@ -179,7 +179,7 @@ describe('hub', () => {
     expect(await refusedList()).toEqual([]);
   });
 
-  it('notices when an app closes its end of the connection', async () => {
+  it('stops showing outstanding work as live when an app disconnects without recording completion', async () => {
     const h = await hub();
     const key = readInspectorKey(h.paths)!;
     const app = rawApp(h.port);
@@ -188,11 +188,44 @@ describe('hub', () => {
     const response = (await app.next('auth.response')) as { nonceH: string };
     app.send({ t: 'auth.confirm', proofA: appProof(key, nonceA, response.nonceH) });
     await app.next('auth.ok');
-    app.send({ t: 'hello', pid: 77, appName: 'closing-app', cortexVersion: '0.0.0', platform: 'darwin', nodeVersion: 'v24', startedAt: Date.now(), agents: [], loops: [], recording: false });
-    await waitFor(() => h.sessions.list().some((s) => s.state === 'connected'));
+    const startedAt = Date.now();
+    const sessionId = `${startedAt}-77`;
+    app.send({ t: 'hello', pid: 77, appName: 'closing-app', cortexVersion: '0.0.0', platform: 'darwin', nodeVersion: 'v24', startedAt, agents: [], loops: [], recording: false });
+    await waitFor(() => h.sessions.isConnected(sessionId));
+    const base = { v: 1, hr: 0, scope: { agentId: 'a1', loopPath: 'main', runId: '1' } };
+    const requestData = { purpose: 'turn', provider: 'test', api: 'test', modelId: 'model', messages: [], tools: [] };
+    app.send({ t: 'records', items: [
+      { ...base, ts: startedAt + 1, seq: 1, kind: 'loop.run_start', data: { runId: '1', attempt: 1 } },
+      { ...base, ts: startedAt + 2, seq: 2, kind: 'llm.request', data: { ...requestData, callId: 'c1' } },
+      { ...base, ts: startedAt + 3, seq: 3, kind: 'llm.response', data: { callId: 'c1', message: 'response', stopReason: 'toolUse', usage: { input: 10, output: 1, cacheRead: 0, cacheWrite: 0 }, durationMs: 1 } },
+      { ...base, ts: startedAt + 4, seq: 4, kind: 'tool.call_start', data: { toolCallId: 't1', toolName: 'Read', args: 'args', callId: 'c1' } },
+      { ...base, ts: startedAt + 5, seq: 5, kind: 'llm.request', data: { ...requestData, callId: 'c2' } },
+      { ...base, ts: startedAt + 6, seq: 6, kind: 'memory.observer_start', data: { runId: 'm1', trigger: 'buffer' } },
+    ] });
+    const { model, queries } = h.sessions.get(sessionId)!;
+    await waitFor(() => model.version === 6);
+    expect(queries.call('c2')).toMatchObject({ inFlight: true, completionMissing: false });
+    expect(queries.tool('t1')).toMatchObject({ inFlight: true, completionMissing: false });
+    expect(queries.exchanges()[0]).toMatchObject({ inFlight: true, completionMissing: false });
+    expect(queries.loops()[0]?.inFlight).toBe(true);
+    expect(queries.memoryEvents('main')[0]?.sentence).toContain('running');
+
+    const notices: unknown[] = [];
+    h.sessions.onChange((notice) => notices.push(notice));
     app.destroy();
     await waitFor(() => h.connections().length === 0);
-    expect(h.sessions.list()[0]!.state).not.toBe('connected');
+    expect(h.sessions.summary(sessionId)?.session.state).toBe('ended');
+    expect(notices).toContainEqual({ sessionId, version: 6, kinds: [] });
+    expect(model.version).toBe(6);
+    expect(queries.call('c2')).toMatchObject({ inFlight: false, completionMissing: true, durationMs: null, responseRef: null, error: null, sentence: expect.stringContaining('no completion recorded') });
+    expect(queries.call('c1')).toMatchObject({ inFlight: false, completionMissing: false, durationMs: 1, responseRef: 'response' });
+    expect(queries.tool('t1')).toMatchObject({ inFlight: false, completionMissing: true, durationMs: null, resultRef: null });
+    expect(queries.exchanges()[0]).toMatchObject({ inFlight: false, completionMissing: true, endedAt: null, stats: { durationMs: null }, sentence: expect.stringContaining('no completion recorded') });
+    const run = queries.exchanges()[0]?.steps.find((step) => step.run)?.run;
+    expect(run).toMatchObject({ endTs: null, outcome: null });
+    expect(run?.calls.find((call) => call.callId === 'c2')).toMatchObject({ inFlight: false, completionMissing: true, durationMs: null });
+    expect(queries.loops()[0]?.inFlight).toBe(false);
+    expect(queries.memoryEvents('main')[0]).toMatchObject({ endTs: null, outcome: null, sentence: expect.stringContaining('no completion recorded') });
   });
 
   it('shuts down cleanly with a live app connected, ending its session before the store closes', async () => {

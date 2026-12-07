@@ -37,7 +37,7 @@ export class Sessions {
   open(id: string, hello: HelloMessage, source: SessionSource): void {
     this.store.openSession(id, hello, source);
     if (source === 'live') this.connected.set(id, { attached: false });
-    this.emit({ sessionId: null });
+    this.emitConnectionChange(id);
   }
 
   setAttached(id: string, attached: boolean): void {
@@ -49,7 +49,12 @@ export class Sessions {
   disconnect(id: string): void {
     this.connected.delete(id);
     this.store.endSession(id);
+    this.emitConnectionChange(id);
+  }
+
+  private emitConnectionChange(id: string): void {
     this.emit({ sessionId: null });
+    this.emit({ sessionId: id, version: this.loaded.get(id)?.model.version ?? 0, kinds: [] });
   }
 
   /** Drop pruned sessions from memory and tell listeners the list changed. */
@@ -91,7 +96,7 @@ export class Sessions {
       if (batch.length >= 2000) model.ingest(batch.splice(0));
     }
     model.ingest(batch);
-    session = { model, queries: new SessionQueries(model) };
+    session = { model, queries: new SessionQueries(model, () => this.isConnected(id)) };
     this.loaded.set(id, session);
     return session;
   }

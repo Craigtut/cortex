@@ -107,7 +107,7 @@ function buildRows(run: Run, memory: ExchangeStep[]): Row[] {
   while (m < sortedMemory.length) raw.push({ kind: 'memory', step: sortedMemory[m++]! });
 
   const quiet = (r: Row, i: number) =>
-    r.kind === 'call' && i > 0 && i < raw.length - 1 && !r.call.inFlight && (r.call.verdict === 'hit' || r.call.verdict === 'cold') && r.tools.every((t) => !t.isError && !t.blocked);
+    r.kind === 'call' && i > 0 && i < raw.length - 1 && !r.call.inFlight && !r.call.completionMissing && (r.call.verdict === 'hit' || r.call.verdict === 'cold') && r.tools.every((t) => !t.isError && !t.blocked);
   const out: Row[] = [];
   let k = 0;
   while (k < raw.length) {
@@ -170,7 +170,8 @@ function CallRow({ call, tools }: { call: Call; tools: Tool[] }) {
         {call.callId}
       </button>
       <div className={css({ display: 'flex', gap: '1', flexWrap: 'wrap', minWidth: 0 })}>
-        {tools.length === 0 ? <span className={cx(mono, css({ fontSize: '11px', color: 'faint' }))}>{call.inFlight ? 'thinking' : 'answered'}</span> : tools.map((t) => <ToolChip key={t.toolCallId} tool={t} />)}
+        {(call.completionMissing || tools.length === 0) && <span className={cx(mono, css({ fontSize: '11px', color: 'faint' }))}>{call.inFlight ? 'thinking' : call.completionMissing ? 'no completion recorded' : 'answered'}</span>}
+        {tools.map((t) => <ToolChip key={t.toolCallId} tool={t} />)}
       </div>
       <span className={cx(mono, css({ fontSize: '11px', color: 'faint', textAlign: 'right' }))}>{call.inFlight ? '' : duration(call.durationMs)}</span>
     </div>

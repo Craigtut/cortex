@@ -26,6 +26,7 @@ import type {
   SessionState,
   SessionSummary,
   ToolCallItem,
+  WorkActivity,
 } from '../api/types.js';
 import { exchangeStart, groupExchanges, type ExchangeIndex } from '../analysis/exchanges.js';
 import { costBreakdown, usageBaselines } from '../analysis/cost.js';
@@ -41,7 +42,12 @@ import type { CallState, LoopState, MemoryRunState, MemoryMoment, ToolState } fr
 export class SessionQueries {
   private exchangeCache: { version: number; index: ExchangeIndex } | null = null;
 
-  constructor(private readonly model: SessionModel) {}
+  constructor(private readonly model: SessionModel, private readonly isConnected = () => false) {}
+
+  private activity(unfinished: boolean): WorkActivity {
+    const live = this.isConnected();
+    return { inFlight: unfinished && live, completionMissing: unfinished && !live };
+  }
 
   listItem(row: SessionRow, live: { connected: boolean; attached: boolean }): SessionListItem {
     let costUsd = 0;
@@ -118,7 +124,7 @@ export class SessionQueries {
       if (call.purpose === 'turn') latestTurn = call;
     }
     const info = loop.info;
-    const contextWindow = info.contextWindow ?? null;
+    const contextWindow = loop.contextUsage?.window ?? info.contextWindow ?? null;
     return {
       loopPath: info.loopPath,
       agentId: info.agentId,
@@ -135,7 +141,7 @@ export class SessionQueries {
       contextBasis: loop.contextUsage?.basis ?? null,
       lastParts: latestTurn ? partTokens(latestTurn) : [],
       cacheReadShare: all > 0 ? read / all : null,
-      inFlight,
+      inFlight: inFlight && this.isConnected(),
       memory: this.memoryGauges(loop, latestTurn),
       disposed: loop.disposed,
     };
@@ -150,7 +156,7 @@ export class SessionQueries {
     const window = loop.info.contextWindow;
     const utilization = state.utilization ?? loop.contextUsage?.utilization
       ?? (window && latestTurn?.calibration ? latestTurn.calibration.total / window : null);
-    const running = runs.find((r) => r.endedAt === null);
+    const running = this.isConnected() ? runs.find((r) => r.endedAt === null) : undefined;
     return {
       observationTokens: state.observationTokens,
       generation: state.generation,
@@ -197,7 +203,7 @@ export class SessionQueries {
       usage: call.usage,
       stopReason: call.stopReason,
       error: call.error,
-      inFlight: call.endedAt === null,
+      ...this.activity(call.endedAt === null),
       parts: partTokens(call),
       totalTokens: call.calibration?.total ?? 0,
       verdict: call.cache?.verdict ?? 'none',
@@ -275,7 +281,10 @@ export class SessionQueries {
   private callSentence(call: CallState): string {
     const who = call.loopPath ? loopLabel(call.loopPath, this.model.loops.get(call.loopPath)?.info.role) : 'Unscoped';
     const what = call.purpose === 'turn' ? 'turn' : call.purpose;
-    if (call.endedAt === null) return `${who} ${what} call in flight, ${formatTokens(call.calibration?.total ?? 0)} context.`;
+    if (call.endedAt === null) {
+      const status = this.isConnected() ? 'in flight' : 'with no completion recorded';
+      return `${who} ${what} call ${status}, ${formatTokens(call.calibration?.total ?? 0)} context.`;
+    }
     if (call.error) return `${who} ${what} call failed: ${call.error}`;
     const u = call.usage;
     const parts = [`${who} ${what} call: ${formatTokens(call.calibration?.total ?? 0)} in, ${formatTokens(u?.output ?? 0)} out`];
@@ -307,6 +316,8 @@ export class SessionQueries {
     if (tool.safety?.decision === 'block') bits.push(`blocked by ${tool.safety.layer ?? 'safety'}`);
     if (tool.persisted) bits.push(`result ${tool.persisted.mode}, ${tool.persisted.originalSize.toLocaleString()} chars to ${tool.persisted.keptSize.toLocaleString()}`);
     if (tool.isError) bits.push('returned an error');
+    const activity = this.activity(tool.endedAt === null);
+    if (activity.completionMissing) bits.push('no completion recorded');
     return {
       toolCallId: tool.toolCallId,
       toolName: tool.toolName,
@@ -317,7 +328,7 @@ export class SessionQueries {
       isError: tool.isError,
       argsRef: tool.argsRef,
       resultRef: tool.resultRef,
-      inFlight: tool.endedAt === null,
+      ...activity,
       permission: tool.permission ? { decision: tool.permission.decision, decidedBy: tool.permission.decidedBy, waitMs: tool.permission.waitMs } : null,
       safety: tool.safety ? { decision: tool.safety.decision, layer: tool.safety.layer, reason: tool.safety.reason } : null,
       persisted: tool.persisted,
@@ -333,7 +344,7 @@ export class SessionQueries {
     const out: MemoryEventItem[] = [];
     for (const run of this.model.memoryRuns.values()) {
       if (loopPath !== undefined && run.loopPath !== loopPath) continue;
-      out.push(memoryRunItem(run));
+      out.push(memoryRunItem(run, this.isConnected()));
     }
     for (const moment of this.model.memoryMoments) {
       if (loopPath !== undefined && moment.loopPath !== loopPath) continue;
@@ -453,7 +464,7 @@ export class SessionQueries {
       const toolCounts = new Map<string, number>();
       const loops = new Set<string>();
       let endedAt: number | null = 0;
-      let inFlight = false;
+      let unfinished = false;
       for (const run of group.runs) {
         loops.add(run.loopPath);
         const runCalls = run.callIds.map((id) => m.calls.get(id)!).filter(Boolean);
@@ -472,7 +483,7 @@ export class SessionQueries {
           toolCalls++;
           toolCounts.set(tool.toolName, (toolCounts.get(tool.toolName) ?? 0) + 1);
         }
-        if (run.endedAt === null) inFlight = true;
+        if (run.endedAt === null) unfinished = true;
         else if (endedAt !== null) endedAt = Math.max(endedAt, run.endedAt);
         steps.push({
           kind: 'run',
@@ -484,7 +495,7 @@ export class SessionQueries {
             runId: run.runId,
             outcome: run.outcome,
             endTs: run.endedAt,
-            calls: runCalls.map((c) => ({ callId: c.callId, startedAt: c.startedAt, verdict: c.cache?.verdict ?? 'none', durationMs: c.durationMs, purpose: c.purpose, inFlight: c.endedAt === null })),
+            calls: runCalls.map((c) => ({ callId: c.callId, startedAt: c.startedAt, verdict: c.cache?.verdict ?? 'none', durationMs: c.durationMs, purpose: c.purpose, ...this.activity(c.endedAt === null) })),
             tools: runTools.map((t) => ({
               toolCallId: t.toolCallId,
               callId: t.callId,
@@ -518,15 +529,16 @@ export class SessionQueries {
       for (const entry of group.entries) if (endedAt !== null) endedAt = Math.max(endedAt, entry.timestamp);
       const userText = group.openedBy.kind === 'utterance' ? group.openedBy.entry.content ?? null : null;
       const speech = [...group.entries].reverse().find((e) => e.type === 'reply' && (e.content || e.contentRef));
-      const alerts = m.alerts.filter((a) => a.ts >= start && (endedAt === null || inFlight || a.ts <= endedAt) && (a.loopPath === null || loops.has(a.loopPath))).length;
+      const alerts = m.alerts.filter((a) => a.ts >= start && (endedAt === null || unfinished || a.ts <= endedAt) && (a.loopPath === null || loops.has(a.loopPath))).length;
       const toolsList = [...toolCounts.entries()].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count);
-      const durationMs = inFlight || !endedAt ? null : endedAt - start;
+      const durationMs = unfinished || !endedAt ? null : endedAt - start;
+      const activity = this.activity(unfinished);
       return {
         id: group.id,
         index: i + 1,
         startedAt: start,
-        endedAt: inFlight ? null : endedAt || null,
-        inFlight,
+        endedAt: unfinished ? null : endedAt || null,
+        ...activity,
         userText,
         replyText: speech?.content ?? null,
         replyRef: speech?.contentRef ?? null,
@@ -534,7 +546,7 @@ export class SessionQueries {
         loops: [...loops],
         tools: toolsList,
         stats: { calls, toolCalls, costUsd, durationMs, cacheReadShare: allInput > 0 ? read / allInput : null, memoryEvents, alerts, backgroundCalls: backgroundCalls.length },
-        sentence: exchangeSentence({ calls, toolCalls, loops: loops.size, durationMs, costUsd, memoryEvents, inFlight }),
+        sentence: exchangeSentence({ calls, toolCalls, loops: loops.size, durationMs, costUsd, memoryEvents, ...activity }),
       };
     });
   }
@@ -542,7 +554,7 @@ export class SessionQueries {
   private memoryEventsForRuns(runKeys: ReadonlySet<string>): MemoryEventItem[] {
     const out: MemoryEventItem[] = [];
     for (const run of this.model.memoryRuns.values()) {
-      if (run.loopPath && run.runId && runKeys.has(`${run.loopPath}#${run.runId}`)) out.push(memoryRunItem(run));
+      if (run.loopPath && run.runId && runKeys.has(`${run.loopPath}#${run.runId}`)) out.push(memoryRunItem(run, this.isConnected()));
     }
     for (const moment of this.model.memoryMoments) {
       if (moment.loopPath && moment.runId && runKeys.has(`${moment.loopPath}#${moment.runId}`)) out.push(memoryMomentItem(moment));
@@ -642,10 +654,10 @@ function previewOf(json: string | undefined): { role: string; preview: string } 
   }
 }
 
-function memoryRunItem(run: MemoryRunState): MemoryEventItem {
+function memoryRunItem(run: MemoryRunState, live: boolean): MemoryEventItem {
   const what = run.operation === 'observer' ? 'Observer' : 'Reflector';
   let sentence: string;
-  if (run.endedAt === null) sentence = `${what} running (${run.trigger}).`;
+  if (run.endedAt === null) sentence = `${what} ${live ? 'running' : 'run with no completion recorded'} (${run.trigger}).`;
   else if (run.outcome === 'ok') {
     sentence = run.operation === 'reflector' && run.tokensBefore !== null && run.tokensAfter !== null
       ? `Reflector compressed observations ${formatTokens(run.tokensBefore)} to ${formatTokens(run.tokensAfter)} in ${formatDuration(run.endedAt - run.startedAt)}.`
@@ -725,10 +737,10 @@ function memoryMomentItem(moment: MemoryMoment): MemoryEventItem {
   };
 }
 
-function exchangeSentence(s: { calls: number; toolCalls: number; loops: number; durationMs: number | null; costUsd: number; memoryEvents: number; inFlight: boolean }): string {
+function exchangeSentence(s: WorkActivity & { calls: number; toolCalls: number; loops: number; durationMs: number | null; costUsd: number; memoryEvents: number }): string {
   const bits = [`${s.calls} call${s.calls === 1 ? '' : 's'} across ${s.loops} loop${s.loops === 1 ? '' : 's'}`];
   if (s.toolCalls) bits.push(`${s.toolCalls} tool call${s.toolCalls === 1 ? '' : 's'}`);
   if (s.memoryEvents) bits.push(`${s.memoryEvents} memory event${s.memoryEvents === 1 ? '' : 's'}`);
-  const tail = s.inFlight ? 'still running' : s.durationMs !== null ? `settled in ${formatDuration(s.durationMs)}` : '';
+  const tail = s.inFlight ? 'still running' : s.completionMissing ? 'no completion recorded' : s.durationMs !== null ? `settled in ${formatDuration(s.durationMs)}` : '';
   return `${bits.join(', ')}${tail ? `, ${tail}` : ''}. ${formatUsd(s.costUsd)}.`;
 }

@@ -100,10 +100,11 @@ export function messageRows(call: CallDetail) {
   }));
 }
 
-export function toolOutcome(t: ToolCallItem): 'running' | 'blocked' | 'denied' | 'error' | 'ok' {
+export function toolOutcome(t: ToolCallItem): 'running' | 'completion not recorded' | 'blocked' | 'denied' | 'error' | 'ok' {
   if (t.inFlight) return 'running';
   if (t.safety?.decision === 'block') return 'blocked';
   if (t.permission?.decision === 'deny') return 'denied';
+  if (t.completionMissing) return 'completion not recorded';
   return t.isError ? 'error' : 'ok';
 }
 
@@ -132,6 +133,7 @@ export function exchangeRow(e: Exchange, maxChars = 240) {
     index: e.index,
     startedAt: new Date(e.startedAt).toISOString(),
     inFlight: e.inFlight || undefined,
+    completionMissing: e.completionMissing || undefined,
     user: e.userText ? clip(e.userText, maxChars) : null,
     reply: e.replyText ? clip(e.replyText, maxChars) : null,
     loops: e.loops,

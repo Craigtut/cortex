@@ -30,7 +30,7 @@ export function ExchangePanel({ sessionId, id }: { sessionId: string; id: string
       <div className={cx(mono, css({ display: 'flex', gap: '2', alignItems: 'baseline' }))}>
         <span className={css({ fontSize: '14px', color: 'fg' })}>exchange {x.index}</span>
         <span className={css({ fontSize: '11px', color: 'faint' })}>
-          {x.id} · {clock(x.startedAt)} · {x.inFlight ? 'in flight' : duration(x.stats.durationMs)}
+          {x.id} · {clock(x.startedAt)} · {x.inFlight ? 'in flight' : x.completionMissing ? 'no completion recorded' : duration(x.stats.durationMs)}
           {x.loops.length > 0 ? ` · ${x.loops.join(', ')}` : ''}
         </span>
       </div>
@@ -49,7 +49,7 @@ export function ExchangePanel({ sessionId, id }: { sessionId: string; id: string
       </div>
       <div>
         <SectionLabel>reply</SectionLabel>
-        {x.replyText ? <Prose text={x.replyText} clamp={8} /> : x.replyRef ? <BlobText blobRef={x.replyRef} /> : <span className={cx(mono, css({ color: 'faint', fontSize: '11px' }))}>{x.inFlight ? 'not yet' : 'nothing said'}</span>}
+        {x.replyText ? <Prose text={x.replyText} clamp={8} /> : x.replyRef ? <BlobText blobRef={x.replyRef} /> : <span className={cx(mono, css({ color: 'faint', fontSize: '11px' }))}>{x.inFlight ? 'not yet' : x.completionMissing ? 'no reply recorded' : 'nothing said'}</span>}
       </div>
       <div>
         <SectionLabel right={<span className={cx(mono, css({ fontSize: '11px', color: 'faint' }))}>{x.steps.length}</span>}>steps</SectionLabel>

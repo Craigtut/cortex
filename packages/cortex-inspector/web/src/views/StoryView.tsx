@@ -133,7 +133,7 @@ function ExchangeCard({ exchange: e, now }: { exchange: Exchange; now: number })
         <div className={cx(mono, css({ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '1', fontSize: '11px', color: 'muted' }))}>
           <span className={css({ display: 'inline-flex', alignItems: 'center', gap: '1.5', color: 'fg' })}>
             {e.inFlight && <LiveDot state="running" />}
-            {e.inFlight ? `running ${duration(now - e.startedAt)}` : duration(e.stats.durationMs)}
+            {e.inFlight ? `running ${duration(now - e.startedAt)}` : e.completionMissing ? 'no completion recorded' : duration(e.stats.durationMs)}
           </span>
           <span>
             {usd(e.stats.costUsd)} · {e.stats.calls} calls

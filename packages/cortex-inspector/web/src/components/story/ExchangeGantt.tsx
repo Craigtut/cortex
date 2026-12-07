@@ -13,7 +13,9 @@ const GAP = 5;
 
 export function ExchangeGantt({ exchange, now }: { exchange: Exchange; now: number }) {
   const start = exchange.startedAt;
-  const end = Math.max(exchange.endedAt ?? now, start + 1);
+  const observedEnd = (step: Exchange['steps'][number]) =>
+    step.run?.endTs ?? step.run?.calls.reduce((last, c) => Math.max(last, c.startedAt + (c.durationMs ?? 0)), step.ts) ?? step.ts;
+  const end = Math.max(exchange.endedAt ?? (exchange.inFlight ? now : exchange.steps.reduce((last, step) => Math.max(last, observedEnd(step)), start)), start + 1);
   const span = end - start;
   const x = (ts: number) => `${Math.min(100, Math.max(0, ((ts - start) / span) * 100))}%`;
   const lanes = laneOrder(exchange.loops);
@@ -39,7 +41,7 @@ export function ExchangeGantt({ exchange, now }: { exchange: Exchange; now: numb
         ))}
         {exchange.steps.map((step, i) => {
           if (step.kind === 'run' && step.run) {
-            const runEnd = step.run.endTs ?? now;
+            const runEnd = step.run.endTs ?? (exchange.inFlight ? now : observedEnd(step));
             return (
               <div key={i} className={css({ position: 'absolute', borderRadius: '2px', background: 'rgba(242,235,214,0.16)' })} style={{ left: x(step.ts), width: `calc(${x(runEnd)} - ${x(step.ts)})`, minWidth: 2, top: top(step.loopPath), height: LANE }}>
                 {step.run.calls.length > 0 &&

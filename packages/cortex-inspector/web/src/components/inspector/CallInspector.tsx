@@ -69,7 +69,7 @@ export function CallInspector({ sessionId, callId }: { sessionId: string; callId
         </div>
         <p className={css({ color: 'muted', fontSize: '13px' })}>{d.sentence}</p>
         <div className={css({ display: 'grid', gridTemplateColumns: 'repeat(5, minmax(0,1fr))', gap: '3' })}>
-          <Readout label="duration" value={d.inFlight ? 'streaming' : duration(d.durationMs)} {...(d.inFlight ? { tone: 'live' as const } : {})} />
+          <Readout label="duration" value={d.inFlight ? 'streaming' : d.completionMissing ? 'not recorded' : duration(d.durationMs)} {...(d.inFlight ? { tone: 'live' as const } : {})} />
           <Readout label="first token" value={duration(d.ttftMs)} />
           <Readout label="input" value={`~${tokens(d.totalTokens)}`} />
           <Readout label="output" value={tokens(d.usage?.output)} />

@@ -61,7 +61,7 @@ function ToolPanel({ sessionId, toolCallId }: { sessionId: string; toolCallId: s
   const t = tool.data;
   const blocked = t.safety?.decision === 'block';
   const denied = t.permission?.decision === 'deny';
-  const outcome = t.inFlight ? 'running' : blocked ? 'blocked' : denied ? 'denied' : t.isError ? 'error' : 'ok';
+  const outcome = t.inFlight ? 'running' : blocked ? 'blocked' : denied ? 'denied' : t.completionMissing ? 'not recorded' : t.isError ? 'error' : 'ok';
   const bad = blocked || denied || t.isError;
   return (
     <div className={css({ padding: '4', display: 'flex', flexDirection: 'column', gap: '4' })}>
@@ -102,7 +102,7 @@ function ToolPanel({ sessionId, toolCallId }: { sessionId: string; toolCallId: s
           <Gate label="requested" ok />
           <Gate label={t.permission ? `permission · ${t.permission.decision} by ${t.permission.decidedBy}${t.permission.waitMs ? ` · waited ${duration(t.permission.waitMs)}` : ''}` : 'permission · not asked'} ok={t.permission?.decision !== 'deny'} muted={!t.permission} />
           <Gate label={t.safety ? `safety · ${t.safety.decision}${t.safety.layer ? ` (${t.safety.layer})` : ''}` : 'safety · n/a'} ok={t.safety?.decision !== 'block'} muted={!t.safety} />
-          <Gate label={t.inFlight ? 'executing' : blocked || denied ? 'not executed' : t.isError ? 'failed' : 'executed'} ok={!bad} muted={blocked || denied} />
+          <Gate label={t.inFlight ? 'executing' : blocked || denied ? 'not executed' : t.completionMissing ? 'no completion recorded' : t.isError ? 'failed' : 'executed'} ok={!bad} muted={blocked || denied || t.completionMissing} />
           {t.persisted && <Gate label={`result ${t.persisted.mode} · ${chars(t.persisted.originalSize)} → ${chars(t.persisted.keptSize)}`} ok />}
         </div>
         {t.safety?.reason && <p className={css({ color: blocked ? 'danger' : 'warn', fontSize: '12.5px', marginTop: '2' })}>{t.safety.reason}</p>}
@@ -210,7 +210,7 @@ function LoopPanel({ sessionId, loopPath }: { sessionId: string; loopPath: strin
         <Readout label="calls" value={loop.calls} />
         <Readout label="cost" value={usd(loop.costUsd)} />
         <Readout label="cache read" value={pct(loop.cacheReadShare)} />
-        <Readout label="state" value={loop.disposed ? 'disposed' : loop.inFlight ? 'running' : 'idle'} {...(loop.inFlight ? { tone: 'live' as const } : {})} />
+        <Readout label="state" value={loop.disposed ? 'disposed' : loop.inFlight ? 'running' : session.data?.session.state === 'ended' ? 'offline' : session.data?.session.state === 'recorded' ? 'recorded' : 'idle'} {...(loop.inFlight ? { tone: 'live' as const } : {})} />
       </div>
       {loop.lastParts.length > 0 && (
         <div className={css({ display: 'flex', flexDirection: 'column', gap: '2' })}>
