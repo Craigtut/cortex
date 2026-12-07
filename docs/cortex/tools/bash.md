@@ -203,9 +203,54 @@ No concerns means these checks found nothing. It does not mean the command is sa
 
 **The commands in a script.** A consumer with its own allow and deny rules needs to know every command a script would run, not only the first. `listShellCommands(command)` returns them from the same parse: each stage of a pipeline and each side of `&&`, and the commands inside substitutions, loops, branches, function bodies and text handed to another shell (`bash -c '…'`, `eval`, a heredoc on a shell's stdin). Each entry has the command as written (`source`), its program and arguments without the assignments in front (`words`), what a wrapper such as `sudo` or `timeout` hands control to (`wraps`), and the files its output is redirected into, its groups' redirects included (`writes`). `complete: false` means part of the script could not be read, so the list may be missing commands: a deny rule can still act on what is listed, and an allow rule should not approve the script. It returns `null` on Windows, where the commands are PowerShell and nothing lists them yet. It reports syntax only and makes no claim about what a command does.
 
-### Layer 2 on Windows: Critical Path Protection
+### Layer 2 on Windows: command assessment, with the older path checks
 
-Windows commands are PowerShell, which the parser does not read yet. Until it does, Windows keeps the older rule: block a command that names a critical system directory and is not classified as a read.
+Windows commands are PowerShell. A PowerShell front end (tree-sitter-powershell, `src/tools/bash/parse/parse-powershell.ts`) reads them into the same structure the bash parser produces, and the same assessment judges them with Windows rules (`windows-rules.ts`, `windows-paths.ts`, `windows-write-targets.ts` and `cmdlets.ts` in `src/tools/bash/assess/`). The refusals, the concerns and who may approve each are the ones described above.
+
+**What is read exactly.** A deliberately small subset:
+
+- Statement lists and pipelines: `;`, newlines, `|`, `&&`, `||`, a trailing `&`.
+- A command with a literal name, including through the call operator (`& 'C:\Program Files\Git\bin\git.exe' status`) and dot-sourcing of a named file.
+- Arguments that are bare words, plain decimal numbers, single-quoted strings, and double-quoted strings whose only expansions are simple variable references. A backtick before an ordinary character is that character (``Remove-`Item``). A backtick that names a control character (`` `t ``, `` `n ``) is not read.
+- Parameters: `-Name`, `-Name value`, `-Name:value`, a dash typed as an en dash, and a comma list (`a, b`) as one argument holding several values.
+- References: `~`, `$HOME`, `$PWD`, `$env:NAME`, `$name` and `${name}`, in any letter case. A variable given one plain value earlier in the command is followed.
+- Redirects to a literal target: `>`, `>>`, `2>`, `*>`, with or without a space.
+- Command text handed to another interpreter, when it is literal: `powershell` and `pwsh` with `-Command`, `-c` or `-EncodedCommand` (decoded), `cmd /c`, `Invoke-Expression`, `Start-Process`. cmd text has its own small reader (`&`, `&&`, `||`, `|`, `%NAME%`, redirects, `rd/s/q`).
+
+**What is reported as `uncertain`.** Everything else, with the reason: script blocks (`ForEach-Object { ... }`, `Where-Object { ... }`), subexpressions, parenthesized commands, method calls and property access, splatting, here-strings, hashtables, `--%`, `if`, loops and functions, an assignment of anything but one plain value, numbers PowerShell rewrites (`1kb`, `0x10`), typographic quotes, and anything the grammar reports as an error. The commands inside are still listed and judged, so `ForEach-Object { Set-Content C:\Windows\x $_ }` is refused. Command text that is not literal (`iex $text`, `iwr ... | iex`, `& $cmd`, `powershell -Command "... $x"`) is uncertain, and so are `bash -c` and `wsl`. A parse counts as complete only when every character of the command belongs to something the reader understood.
+
+The grammar is approximate in places, and those places are uncertain too, though the command is still read as a best guess and judged. The common one: a variable followed directly by a path with no quotes (`Remove-Item $env:TEMP\cache`). Quote it (`"$env:TEMP\cache"`) and it is read exactly.
+
+**Cmdlets** (`cmdlets.ts`). Names and parameters are case-insensitive. Aliases resolve (`rm`, `del`, `erase`, `ri`, `rd` and `rmdir` are `Remove-Item`; likewise `cp`, `mv`, `cd`, `iwr` and the rest), except for a program named with a path or an extension (`curl.exe`). A parameter may be shortened to any prefix that names only one (`-Rec`), and positional parameters are bound in order. `-WhatIf` means nothing is written.
+
+**Write targets** are read from `Remove-Item`, `Set-Content`, `Add-Content`, `Clear-Content`, `Out-File`, `Tee-Object`, `Export-Csv`, `Copy-Item`, `Move-Item`, `Rename-Item`, `New-Item` (a link when `-ItemType` is a link or junction), `mkdir`, `Invoke-WebRequest -OutFile`, `Start-BitsTransfer`, `Expand-Archive`, `Compress-Archive`, `Set-ItemProperty`, `New-ItemProperty`, `Remove-ItemProperty`, `Set-Acl`, `reg`, `robocopy`, `xcopy`, `mklink`, `icacls`, `takeown`, `attrib`, `certutil -urlcache`, `bitsadmin /transfer`, cmd's `del`, `rd`, `copy`, `move`, `ren` and `md`, and redirects. A listing piped into `Remove-Item` reaches the listed directory. Programs that behave the same everywhere (`git`, `tar`, `curl.exe`) use the extractors macOS and Linux use.
+
+**Refused** on Windows, in every mode:
+
+- Anything on the catastrophic floor (Layer 0).
+- A parsed write into a system directory: `%SystemRoot%`, `%ProgramFiles%`, `%ProgramFiles(x86)%`, `%ProgramData%`, and the root of a drive itself. They are read from the environment, not assumed to be on `C:`; `AssessContext.windows` overrides them. `%SystemRoot%\Temp` and the user's temp directory are ordinary places to write, and a project checked out below a system directory is still the project.
+- A write to the machine's registry: `HKLM`, `HKCR`, `HKU` and `HKCC`, through the `HKLM:` drive, a `Registry::` path or `reg.exe`. Also the machine certificate store (`Cert:\LocalMachine`), `WSMan:` and raw devices (`\\.\PhysicalDrive0`).
+- A recursive delete of the whole profile: `Remove-Item ~ -Recurse`, `Remove-Item "$HOME\*" -Recurse`, `Move-Item ~ D:\x`.
+
+Reading any of these is not refused: `Get-Content C:\Windows\System32\drivers\etc\hosts`, `reg query HKLM\SOFTWARE\...`, `Copy-Item "C:\Program Files\Git\etc\gitconfig" .\gitconfig.bak`.
+
+**Concerns** on Windows, by example:
+
+| Concern | Example |
+|---|---|
+| `write-outside-project` | `Set-Content ..\other\x.txt y`, `Set-Content \\server\share\x y`, `Set-ItemProperty HKCU:\Software\MyApp ...` |
+| `unresolved-write-target` | `Set-Content $target x`, a path with an 8.3 short name that cannot be looked up, a relative path after dot-sourcing a script |
+| `link-outside-project` | `New-Item -ItemType Junction -Path link -Target C:\Windows`, `cmd /c "mklink /d link C:\Users\u"` |
+| `elevated` | `Start-Process ... -Verb RunAs`, `sudo`, `gsudo`, `runas` |
+| `uncertain` | the list above, and a file the command downloads and then runs |
+| `destructive-unresolved-target` | `Remove-Item -Recurse -Force $target`, `Remove-Item -Recurse C:\PROGRA~1` (both a person only) |
+| `sensitive-write` | `Add-Content $PROFILE ...`, a file copied into the Startup folder, the `HKCU:\Software\Microsoft\Windows\CurrentVersion\Run` and `RunOnce` keys, `schtasks /create`, `sc create`, `New-Service`, `setx` |
+| `credential-access` | `Get-Content ~\.ssh\id_rsa`, `Copy-Item "$env:USERPROFILE\.aws\credentials" .` |
+| `deletes-project` | `Remove-Item . -Recurse`, `rd /s /q .`, `Remove-Item ~\Documents -Recurse`, `Get-ChildItem . \| Remove-Item -Recurse` |
+
+**Paths.** Windows lets one file be spelled many ways, and all of these are brought to one form before a path is judged: either slash, any letter case, the `\\?\` and `\\.\` prefixes, this machine's administrative shares (`\\localhost\C$\Windows`), provider-qualified paths (`FileSystem::C:\x`), trailing dots and spaces, and `file:stream`. `NUL` and `$null` discard output, and so does `/dev/null` written out of habit. An 8.3 short name (`PROGRA~1`) stands for whatever the file system says: on a Windows host it is looked up through the part of the path that exists, and where it cannot be looked up the path is unresolved. A drive PowerShell was given at run time (`Scratch:\x`) is unresolved.
+
+**The older path checks still run.** For now the Bash tool on Windows applies its older checks first (the floor on the raw text, the critical-path rule below, and Layer 4), then the assessment. It refuses whatever either would, so nothing it blocked before is let through. The older rule blocks a command that names one of these and is not classified as a read:
 
 - `C:\Windows`, `C:\Windows\System32`
 - `C:\Program Files`, `C:\Program Files (x86)`
@@ -214,7 +259,11 @@ Windows commands are PowerShell, which the parser does not read yet. Until it do
 
 Block message: "This command would modify a critical system directory. This cannot be auto-allowed."
 
-The catastrophic floor (Layer 0) is the only other Windows protection for now. `tests/unit/tools/danger/windows-corpus.ts` lists what it must refuse and, by reason, what Windows does not catch until the PowerShell front end exists.
+That rule still refuses some harmless commands that only mention a system directory. It stays until the assessment has been compared with it on a Windows machine. `assessBashCommand` on Windows returns the assessment alone, for a consumer's permission gate. It does not offer the read-only proof there (`readOnly` is absent, since the proof reads bash), and `listShellCommands` still returns null on Windows. On Windows the regex guards of Layer 5 also apply to every command, whatever the parser read.
+
+**What Windows still does not catch** is listed by reason in `tests/unit/tools/danger/windows-corpus.ts` (`WINDOWS_PENDING`): system configuration changed through a tool (`Set-ExecutionPolicy`, `netsh`, `net user`), recovery data and logs destroyed through a service (`vssadmin`, `wevtutil`), stopping the machine or its processes, and a script file or remote script run without being read (`powershell -File payload.ps1`, `mshta`, `rundll32`). Those are left to a classifier, a person and the sandbox, as a program in another language is on every platform.
+
+**Checked against real PowerShell.** `tests/unit/tools/powershell-oracle/parse-with-powershell.ps1` asks PowerShell's own parser how it reads each fixture command, under `pwsh` and `powershell.exe`. It only parses; no fixture is run. `powershell-oracle.test.ts` compares the front end's reading with the result. The result files have not been generated yet, so the comparison is skipped until the script is run on a Windows machine and its output committed.
 
 ### Layer 3: Command Classification
 
@@ -253,7 +302,7 @@ Classify commands by their impact to inform the permission gate.
 
 ### Layer 4: Path Validation (Windows)
 
-On macOS and Linux the command assessment (Layer 2) replaced this layer. On Windows, for write/create commands, extract target file paths and validate:
+On macOS and Linux the command assessment (Layer 2) replaced this layer. On Windows it still runs, in front of the assessment (see Layer 2 on Windows). For write/create commands, extract target file paths and validate:
 - Target must not be a critical system path. Descendants are also blocked for non-broad critical roots such as `/etc`, `/boot`, `/sbin`, `/System`, `/proc`, and `/sys`.
 - Target must resolve inside the configured working directory, except for `/dev/null`.
 - Output redirection targets such as `>`, `>>`, `2>`, `&>`, and `>|` are treated as write targets.
