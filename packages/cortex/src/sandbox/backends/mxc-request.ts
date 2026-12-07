@@ -64,6 +64,13 @@ export interface MxcRequestInputs {
    * snapshot, as in Codex: a secret created later is denied from the next command.
    */
   existingDenyRead: string[];
+  /**
+   * The `denyWrite` entries that do not exist right now. MXC ignores a
+   * read-only path that does not exist, so a contained command could create
+   * it (observed on a real host). These are denied outright instead, per
+   * command: once one exists it becomes an ordinary read-only carve-out.
+   */
+  missingDenyWrite: string[];
   /** Host-side code the launcher executes (the SDK, node.exe's directory). Carved out read-only. */
   hostCodePaths: string[];
 }
@@ -161,21 +168,28 @@ export function windowsCommandLine(argv: readonly string[]): string {
  * Map Cortex's "read everything except secrets, write the workspace" policy
  * onto MXC's allowlists:
  *   - readwrite: the writable roots, minus any root inside a denied path;
- *   - denied: the secrets that exist now (enforced natively by PSEC FS_DENY);
+ *   - denied: the secrets that exist now (enforced natively by PSEC FS_DENY),
+ *     and the `denyWrite` entries inside writable roots that do not exist yet;
  *   - readonly: the volume snapshot and platform roots (the read set), plus
- *     read-only carve-outs inside writable roots for `denyWrite` entries and
- *     host-side code. Carve-outs are kept even when the path does not exist yet,
- *     so the command cannot create it either.
+ *     read-only carve-outs inside writable roots for existing `denyWrite`
+ *     entries and host-side code. MXC ignores a read-only path that does not
+ *     exist, which is why a missing carve-out is denied instead.
  * Write and read lists are pruned of exact duplicates of a stricter list, the
  * same precedence MXC applies (deny > readonly > readwrite).
  */
 export function buildMxcFilesystem(inputs: MxcRequestInputs): MxcFilesystemPolicy {
   const fs = inputs.policy.filesystem;
-  const deniedPaths = uniquePaths(inputs.existingDenyRead);
-  const readwritePaths = uniquePaths(fs.writableRoots).filter((root) => !isWithinAny(root, deniedPaths));
-  const carveOuts = uniquePaths([...fs.denyWrite, ...inputs.hostCodePaths]).filter(
-    (path) => isWithinAny(path, readwritePaths) && !isWithinAny(path, deniedPaths),
+  const secrets = uniquePaths(inputs.existingDenyRead);
+  const readwritePaths = uniquePaths(fs.writableRoots).filter((root) => !isWithinAny(root, secrets));
+  const missingKeys = new Set(inputs.missingDenyWrite.map(normalizeWindowsPath));
+  const protectedPaths = uniquePaths([...fs.denyWrite, ...inputs.hostCodePaths]).filter(
+    (path) => isWithinAny(path, readwritePaths) && !isWithinAny(path, secrets),
   );
+  const carveOuts = protectedPaths.filter((path) => !missingKeys.has(normalizeWindowsPath(path)));
+  const deniedPaths = uniquePaths([
+    ...secrets,
+    ...protectedPaths.filter((path) => missingKeys.has(normalizeWindowsPath(path))),
+  ]);
   const carveOutKeys = new Set(carveOuts.map(normalizeWindowsPath));
   const writeKeys = new Set(
     readwritePaths.filter((p) => !carveOutKeys.has(normalizeWindowsPath(p))).map(normalizeWindowsPath),

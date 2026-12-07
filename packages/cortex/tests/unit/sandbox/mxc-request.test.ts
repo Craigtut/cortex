@@ -38,6 +38,7 @@ function inputs(p: SandboxPolicy, extra: Partial<MxcRequestInputs> = {}): MxcReq
     policy: p,
     readSet: { volumeEntries: ['C:\\', 'C:\\Users', 'C:\\Program Files', 'D:\\', 'D:\\data'], platformRoots: ['C:\\Windows', 'C:\\ProgramData'] },
     existingDenyRead: ['C:\\Users\\dev\\.ssh'],
+    missingDenyWrite: [],
     hostCodePaths: ['C:\\Program Files\\nodejs', 'C:\\Users\\dev\\AppData\\Roaming\\npm\\node_modules\\@microsoft\\mxc-sdk'],
     ...extra,
   };
@@ -143,11 +144,23 @@ describe('buildMxcFilesystem', () => {
     expect(fs.readonlyPaths).toEqual(expect.arrayContaining(['C:\\', 'C:\\Users', 'D:\\data', 'C:\\Windows', 'C:\\ProgramData']));
   });
 
-  it('carves denyWrite entries inside writable roots out read-only, including missing ones', () => {
+  it('carves existing denyWrite entries inside writable roots out read-only', () => {
     const fs = buildMxcFilesystem(inputs(policy()));
     expect(fs.readonlyPaths).toEqual(expect.arrayContaining([`${WS}\\.git\\hooks`, `${WS}\\.git\\config`]));
     // Outside every writable root it is already read-only through the read set.
     expect(fs.readonlyPaths).not.toContain('C:\\Users\\dev\\.gitconfig');
+  });
+
+  it('denies a missing denyWrite entry inside a writable root, since MXC ignores a missing read-only path', () => {
+    const fs = buildMxcFilesystem(inputs(policy(), {
+      missingDenyWrite: [`${WS}\\.git\\hooks`, 'C:\\Users\\dev\\.gitconfig'],
+    }));
+    expect(fs.deniedPaths).toEqual(['C:\\Users\\dev\\.ssh', `${WS}\\.git\\hooks`]);
+    expect(fs.readonlyPaths).not.toContain(`${WS}\\.git\\hooks`);
+    expect(fs.readonlyPaths).toContain(`${WS}\\.git\\config`);
+    // Outside every writable root a missing entry cannot be created anyway, and is not denied.
+    expect(fs.deniedPaths).not.toContain('C:\\Users\\dev\\.gitconfig');
+    expect(fs.readwritePaths).toEqual([WS, TMP]);
   });
 
   it('carves host-side code out read-only only when it sits inside a writable root', () => {

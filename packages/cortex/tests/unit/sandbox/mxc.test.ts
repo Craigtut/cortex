@@ -46,7 +46,7 @@ function harness(overrides: Partial<MxcProviderDeps> = {}, report: ProbeReport =
   let decide: ((host: string, port: number) => Promise<boolean>) | undefined;
   const proxyClose = vi.fn(async () => {});
   const probeEnvs: Array<Record<string, string>> = [];
-  const existing = new Set(['C:\\Users\\dev\\.ssh']);
+  const existing = new Set(['C:\\Users\\dev\\.ssh', `${WS}\\.git\\hooks`]);
   const deps: MxcProviderDeps = {
     platform: 'win32',
     nodePath: NODE,
@@ -227,6 +227,22 @@ describe('MxcSandboxProvider.wrapSpawn / wrapExec', () => {
     expect(await denied()).toEqual(['C:\\Users\\dev\\.ssh']);
     h.existing.add('C:\\Users\\dev\\.aws');
     expect(await denied()).toEqual(['C:\\Users\\dev\\.ssh', 'C:\\Users\\dev\\.aws']);
+  });
+
+  it('denies a protected path while it is missing, and carves it out read-only once it exists', async () => {
+    const h = harness();
+    h.existing.delete(`${WS}\\.git\\hooks`);
+    const p = provider(h);
+    await p.initialize(policy());
+    const filesystem = async () =>
+      decodeLauncherPayload((await p.wrapSpawn(spec)).env).payload.request['filesystem'] as { deniedPaths: string[]; readonlyPaths: string[] };
+    const missing = await filesystem();
+    expect(missing.deniedPaths).toContain(`${WS}\\.git\\hooks`);
+    expect(missing.readonlyPaths).not.toContain(`${WS}\\.git\\hooks`);
+    h.existing.add(`${WS}\\.git\\hooks`);
+    const present = await filesystem();
+    expect(present.deniedPaths).not.toContain(`${WS}\\.git\\hooks`);
+    expect(present.readonlyPaths).toContain(`${WS}\\.git\\hooks`);
   });
 
   it('wraps direct program invocations the same way (Grep, stdio MCP)', async () => {

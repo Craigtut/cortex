@@ -285,6 +285,7 @@ export class MxcSandboxProvider implements SandboxProvider {
       policy,
       readSet: this.readSet,
       existingDenyRead: policy.filesystem.denyRead.filter((path) => this.deps.exists(path)),
+      missingDenyWrite: policy.filesystem.denyWrite.filter((path) => !this.deps.exists(path)),
       hostCodePaths: this.hostCodePaths,
     });
   }
@@ -301,7 +302,8 @@ export class MxcSandboxProvider implements SandboxProvider {
 
   private launch(argv: string[], env: Record<string, string>): WrappedSpawn {
     const policy = this.policy!;
-    // Deny paths are re-checked per command: a secret created mid-session is denied from the next one.
+    // Existence is re-checked per command: a secret created mid-session is denied from the next
+    // one, and a protected path that appears switches from denied to read-only.
     const base = this.requestBase(policy);
     const childEnv = this.scrubCredentialEnv(env);
     deleteWindowsEnv(
