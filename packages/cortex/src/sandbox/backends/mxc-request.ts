@@ -65,10 +65,12 @@ export interface MxcRequestInputs {
    */
   existingDenyRead: string[];
   /**
-   * The `denyWrite` entries that do not exist right now. MXC ignores a
-   * read-only path that does not exist, so a contained command could create
-   * it (observed on a real host). These are denied outright instead, per
-   * command: once one exists it becomes an ordinary read-only carve-out.
+   * For each `denyWrite` entry that does not exist right now, the path to deny
+   * in its place: the entry, or its highest missing ancestor (MXC refuses a
+   * denied path whose parent does not exist). MXC ignores a read-only path
+   * that does not exist, so a contained command could create it (observed on
+   * a real host). Re-gathered per command: once an entry exists it becomes an
+   * ordinary read-only carve-out.
    */
   missingDenyWrite: string[];
   /** Host-side code the launcher executes (the SDK, node.exe's directory). Carved out read-only. */
@@ -181,15 +183,16 @@ export function buildMxcFilesystem(inputs: MxcRequestInputs): MxcFilesystemPolic
   const fs = inputs.policy.filesystem;
   const secrets = uniquePaths(inputs.existingDenyRead);
   const readwritePaths = uniquePaths(fs.writableRoots).filter((root) => !isWithinAny(root, secrets));
-  const missingKeys = new Set(inputs.missingDenyWrite.map(normalizeWindowsPath));
-  const protectedPaths = uniquePaths([...fs.denyWrite, ...inputs.hostCodePaths]).filter(
-    (path) => isWithinAny(path, readwritePaths) && !isWithinAny(path, secrets),
+  const insideWritable = (path: string): boolean => isWithinAny(path, readwritePaths) && !isWithinAny(path, secrets);
+  const rootKeys = new Set(readwritePaths.map(normalizeWindowsPath));
+  // A missing protected path is denied where it would appear, never a whole writable root.
+  const missing = uniquePaths(inputs.missingDenyWrite).filter(
+    (path) => insideWritable(path) && !rootKeys.has(normalizeWindowsPath(path)),
   );
-  const carveOuts = protectedPaths.filter((path) => !missingKeys.has(normalizeWindowsPath(path)));
-  const deniedPaths = uniquePaths([
-    ...secrets,
-    ...protectedPaths.filter((path) => missingKeys.has(normalizeWindowsPath(path))),
-  ]);
+  const carveOuts = uniquePaths([...fs.denyWrite, ...inputs.hostCodePaths]).filter(
+    (path) => insideWritable(path) && !isWithinAny(path, missing),
+  );
+  const deniedPaths = uniquePaths([...secrets, ...missing]);
   const carveOutKeys = new Set(carveOuts.map(normalizeWindowsPath));
   const writeKeys = new Set(
     readwritePaths.filter((p) => !carveOutKeys.has(normalizeWindowsPath(p))).map(normalizeWindowsPath),

@@ -163,6 +163,14 @@ describe('buildMxcFilesystem', () => {
     expect(fs.readwritePaths).toEqual([WS, TMP]);
   });
 
+  it('denies a missing ancestor in place of the protected paths under it, but never a writable root', () => {
+    const fs = buildMxcFilesystem(inputs(policy(), { missingDenyWrite: [`${WS}\\.git`, WS] }));
+    expect(fs.deniedPaths).toEqual(['C:\\Users\\dev\\.ssh', `${WS}\\.git`]);
+    expect(fs.readonlyPaths).not.toContain(`${WS}\\.git\\hooks`);
+    expect(fs.readonlyPaths).not.toContain(`${WS}\\.git\\config`);
+    expect(fs.readwritePaths).toEqual([WS, TMP]);
+  });
+
   it('carves host-side code out read-only only when it sits inside a writable root', () => {
     const sdkInWorkspace = `${WS}\\node_modules\\@microsoft\\mxc-sdk`;
     const fs = buildMxcFilesystem(inputs(policy(), { hostCodePaths: [sdkInWorkspace, 'C:\\Program Files\\nodejs'] }));

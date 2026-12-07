@@ -46,7 +46,7 @@ function harness(overrides: Partial<MxcProviderDeps> = {}, report: ProbeReport =
   let decide: ((host: string, port: number) => Promise<boolean>) | undefined;
   const proxyClose = vi.fn(async () => {});
   const probeEnvs: Array<Record<string, string>> = [];
-  const existing = new Set(['C:\\Users\\dev\\.ssh', `${WS}\\.git\\hooks`]);
+  const existing = new Set(['C:\\Users\\dev', 'C:\\Users\\dev\\.ssh', WS, `${WS}\\.git`, `${WS}\\.git\\hooks`]);
   const deps: MxcProviderDeps = {
     platform: 'win32',
     nodePath: NODE,
@@ -55,6 +55,7 @@ function harness(overrides: Partial<MxcProviderDeps> = {}, report: ProbeReport =
     removeDir: vi.fn(),
     gatherReadSet: async () => ({ volumeEntries: ['C:\\', 'C:\\Users'], platformRoots: ['C:\\Windows'] }),
     exists: (path) => existing.has(path),
+    isDirectory: (path) => existing.has(path) && !path.endsWith('.git-file'),
     runProbe: vi.fn(async (_node: string, _launcher: string, env: Record<string, string>) => {
       probeEnvs.push(env);
       return report;
@@ -243,6 +244,27 @@ describe('MxcSandboxProvider.wrapSpawn / wrapExec', () => {
     const present = await filesystem();
     expect(present.deniedPaths).not.toContain(`${WS}\\.git\\hooks`);
     expect(present.readonlyPaths).toContain(`${WS}\\.git\\hooks`);
+  });
+
+  it('denies the highest missing ancestor when the protected path\'s parent is missing too', async () => {
+    const h = harness();
+    h.existing.delete(`${WS}\\.git`);
+    h.existing.delete(`${WS}\\.git\\hooks`);
+    const p = provider(h);
+    await p.initialize(policy());
+    const { deniedPaths, readonlyPaths } = decodeLauncherPayload((await p.wrapSpawn(spec)).env).payload.request['filesystem'] as { deniedPaths: string[]; readonlyPaths: string[] };
+    expect(deniedPaths).toEqual(['C:\\Users\\dev\\.ssh', `${WS}\\.git`]);
+    expect(readonlyPaths).not.toContain(`${WS}\\.git\\hooks`);
+  });
+
+  it('needs nothing for a protected path under a file, which can never be created', async () => {
+    const h = harness();
+    const gitFile = `${WS}\\.git-file`;
+    h.existing.add(gitFile);
+    const p = provider(h);
+    await p.initialize({ ...policy(), filesystem: { ...policy().filesystem, denyWrite: [`${gitFile}\\hooks`] } });
+    const { deniedPaths } = decodeLauncherPayload((await p.wrapSpawn(spec)).env).payload.request['filesystem'] as { deniedPaths: string[] };
+    expect(deniedPaths).toEqual(['C:\\Users\\dev\\.ssh']);
   });
 
   it('wraps direct program invocations the same way (Grep, stdio MCP)', async () => {

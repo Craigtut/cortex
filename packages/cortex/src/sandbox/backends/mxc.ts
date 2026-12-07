@@ -73,6 +73,7 @@ export interface MxcProviderDeps {
   /** Snapshot the read set: volume roots, their immediate children, platform roots. */
   gatherReadSet(): Promise<MxcReadSet>;
   exists(path: string): boolean;
+  isDirectory(path: string): boolean;
   /** Run `node <launcher> --probe` with the given environment and parse its report. */
   runProbe(nodePath: string, launcherPath: string, env: Record<string, string>): Promise<ProbeReport>;
   startProxy(decide: (host: string, port: number) => Promise<boolean>): Promise<MxcDomainProxy>;
@@ -285,9 +286,32 @@ export class MxcSandboxProvider implements SandboxProvider {
       policy,
       readSet: this.readSet,
       existingDenyRead: policy.filesystem.denyRead.filter((path) => this.deps.exists(path)),
-      missingDenyWrite: policy.filesystem.denyWrite.filter((path) => !this.deps.exists(path)),
+      missingDenyWrite: this.missingDenyWrite(policy),
       hostCodePaths: this.hostCodePaths,
     });
+  }
+
+  /**
+   * Where to deny each `denyWrite` entry that does not exist: the entry
+   * itself, or its highest missing ancestor. MXC fails the whole command
+   * when a denied path's parent does not exist (a non-git workspace has no
+   * `.git` for `.git\config`), so the missing `.git` is denied instead. An
+   * entry under a file (`.git` in a worktree is a file) can never be
+   * created, so it needs nothing.
+   */
+  private missingDenyWrite(policy: SandboxPolicy): string[] {
+    const missing: string[] = [];
+    for (const path of policy.filesystem.denyWrite) {
+      if (this.deps.exists(path)) continue;
+      let top = path;
+      let parent = win32.dirname(top);
+      while (parent !== top && !this.deps.exists(parent)) {
+        top = parent;
+        parent = win32.dirname(top);
+      }
+      if (parent !== top && this.deps.isDirectory(parent)) missing.push(top);
+    }
+    return missing;
   }
 
   private payload(base: MxcRequestBase, command: string, environment: Record<string, string> = {}): LauncherPayload {

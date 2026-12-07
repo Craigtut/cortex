@@ -25,6 +25,13 @@ export function defaultMxcHostDeps(): MxcProviderDeps {
     removeDir: (dir) => rmSync(dir, { recursive: true, force: true }),
     gatherReadSet,
     exists: (path) => existsSync(path),
+    isDirectory: (path) => {
+      try {
+        return statSync(path).isDirectory();
+      } catch {
+        return false;
+      }
+    },
     runProbe: runLauncherProbe,
     startProxy: startMxcDomainProxy,
   };
