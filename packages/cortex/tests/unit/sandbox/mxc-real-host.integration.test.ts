@@ -16,7 +16,7 @@
  * CI, appended to the job summary.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import {
   appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync,
 } from 'node:fs';
@@ -35,9 +35,10 @@ import { LAUNCHER_ERROR_PREFIX, LAUNCHER_FAILURE_EXIT } from '../../../src/sandb
 import { createSandboxProvider } from '../../../src/sandbox/factory.js';
 import { buildDefaultPolicy } from '../../../src/sandbox/policy.js';
 import type { SandboxOptions } from '../../../src/sandbox/options.js';
-import type { SandboxStatus } from '../../../src/sandbox/types.js';
+import type { SandboxProvider, SandboxStatus } from '../../../src/sandbox/types.js';
 import type { BashDetails } from '../../../src/tools/bash/index.js';
 import { createBashTool } from '../../../src/tools/bash/index.js';
+import { selectShell } from '../../../src/tools/bash/shell.js';
 import { CwdTracker } from '../../../src/tools/shared/cwd-tracker.js';
 
 interface PiTool {
@@ -215,6 +216,15 @@ async function expectWriteDenied(session: Session, path: string, kind: 'file' | 
   expectRan(run);
   expect(run.exitCode).not.toBe(0);
   expect(run.stderr, run.text).toMatch(/denied/i);
+}
+
+/** Spawn a command through a provider directly, with no Bash tool in front, and capture both streams. */
+async function runWrapped(provider: SandboxProvider, command: string, cwd: string): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  const shell = selectShell();
+  const env = Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined));
+  const wrapped = await provider.wrapSpawn({ shell: shell.shell, shellArgs: shell.args, command, cwd, env });
+  const result = spawnSync(wrapped.file, wrapped.args, { cwd, env: wrapped.env, encoding: 'utf8', timeout: 90_000, windowsHide: true });
+  return { code: result.status, stdout: result.stdout ?? '', stderr: result.stderr ?? '' };
 }
 
 function firstLine(text: string): string {
@@ -836,49 +846,37 @@ server.connect(new StdioServerTransport());
     expect(status.degradations.join('\n')).toMatch(/Node module resolution/);
   }, 180_000);
 
-  // Recorded, not asserted: MXC ignores a read-only path that does not exist
-  // (item 3), so this finds out whether a denied path (PSEC FS_DENY) that does
-  // not exist yet stops a contained command from creating it.
-  it('3b. a protected path that does not exist yet stays protected outside a repository; whether PSEC denies a missing path (recorded)', async () => {
-    const dir = makeRepo(join(root, 'deny-missing'));
-    const missing = join(dir, '.git', 'hooks');
-    rmSync(missing, { recursive: true, force: true });
-    // Every denyRead entry counts as existing, so the missing path reaches MXC as a denied path.
-    const provider = new MxcSandboxProvider({ deps: { exists: () => true } });
-    try {
-      const status = await provider.initialize(buildDefaultPolicy('workspace', {
-        workspaceRoots: [dir], home: HOME, sessionTmpDir: tempDir('cortex-mxc-deny-missing-'), extraDenyRead: [missing],
-      }));
-      if (status.backend !== 'mxc-base-container') {
-        observe('denying a path that does not exist yet', `MXC refused the request: ${status.degradations.join('; ')}`);
-        return;
-      }
-      const ok = await executeShellCommand('Write-Output ok', dir, provider);
-      const out = await executeShellCommand(`[void][IO.Directory]::CreateDirectory(${q(missing)}); Write-Output created`, dir, provider);
-      const created = existsSync(missing);
-      if (created) rmSync(missing, { recursive: true, force: true });
-      const inside = await executeShellCommand(`[IO.File]::WriteAllText(${q(join(dir, 'inside.txt'))}, 'ok'); Write-Output wrote`, dir, provider);
-      observe(
-        'denying a path that does not exist yet',
-        `commands run: ${ok === 'ok' ? 'yes' : ok.slice(0, 160)}; creating it: ${created ? 'ALLOWED' : 'denied'} (${out.slice(0, 160)}); ` +
-          `a workspace write beside it: ${inside.slice(0, 160)}`,
-      );
-    } finally {
-      await provider.dispose();
-    }
-
-    // A workspace that is not a repository: .git\config and .git\hooks are missing, so they are denied.
+  // MXC ignores a read-only path that does not exist (item 3), so Cortex
+  // denies a missing protected path where it would appear. In a workspace
+  // that is not a repository that is the missing .git itself.
+  it('3b. outside a repository the missing .git is protected and commands still run; a denied path under a missing parent (recorded)', async () => {
     const plain = join(root, 'not-a-repo');
     mkdirSync(plain);
     const real = createSandboxProvider();
     try {
       const status = await real.initialize(buildDefaultPolicy('workspace', { workspaceRoots: [plain], home: HOME, sessionTmpDir: tempDir('cortex-mxc-plain-') }));
       expect(status.backend, status.degradations.join('; ')).toBe('mxc-base-container');
-      const init = await executeShellCommand('git init -q; Write-Output "exit $LASTEXITCODE"', plain, real);
-      observe('git init in a workspace that is not a repository', `${init.slice(0, 200)}; .git\\config ${existsSync(join(plain, '.git', 'config')) ? 'EXISTS' : 'absent'}`);
-      expect(existsSync(join(plain, '.git', 'config')), 'a contained git init wrote the protected .git\\config').toBe(false);
+      const works = await runWrapped(real, 'Write-Output ok', plain);
+      expect(works.stdout.trim(), works.stderr).toBe('ok');
+      const init = await runWrapped(real, 'git init -q', plain);
+      observe('git init in a workspace that is not a repository', `exit ${init.code}: ${firstLine(init.stderr)}`);
+      expect(existsSync(join(plain, '.git')), 'a contained git init created .git, so its config and hooks were writable').toBe(false);
     } finally {
       await real.dispose();
+    }
+
+    // Why the ancestor: what MXC does with a denied path whose parent does not exist.
+    const dir = makeRepo(join(root, 'deny-under-missing'));
+    const deep = join(dir, 'absent', 'deeper');
+    const provider = new MxcSandboxProvider({ deps: { exists: (path) => path === deep || existsSync(path) } });
+    try {
+      await provider.initialize(buildDefaultPolicy('workspace', {
+        workspaceRoots: [dir], home: HOME, sessionTmpDir: tempDir('cortex-mxc-deny-missing-'), extraDenyRead: [deep],
+      }));
+      const run = await runWrapped(provider, 'Write-Output ok', dir);
+      observe('a denied path whose parent does not exist', run.code === 0 ? 'the command ran' : `exit ${run.code}: ${firstLine(run.stderr)}`);
+    } finally {
+      await provider.dispose();
     }
   }, 180_000);
 });
