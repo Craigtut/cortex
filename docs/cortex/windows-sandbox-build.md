@@ -125,7 +125,8 @@ The suite records which of these it skipped.
 3. **Protected paths inside the workspace.** Writing `.git\hooks\pre-commit`,
    `.git\config`, and the consumer's `.cortex` directory fails, while
    `git commit` still works. In a repo with no `.git\hooks` directory,
-   creating it fails (MXC's handling of missing carve-out paths is unverified).
+   creating it fails. MXC ignores a read-only path that does not exist, so
+   Cortex denies a missing protected path outright until it exists.
 4. **Secret reads denied.** `Get-Content $env:USERPROFILE\.ssh\<key>`,
    `Get-ChildItem $env:USERPROFILE\.ssh`, and `Get-Content $env:USERPROFILE\.npmrc`
    fail. A secret file created after the session started is denied on the
@@ -135,12 +136,15 @@ The suite records which of these it skipped.
    readable. Note that an entry created directly under a volume root after the
    session started is not readable until the next policy change.
 6. **Egress only through the proxy.** In workspace mode,
-   `curl.exe https://registry.npmjs.org/` succeeds, `curl.exe https://example.com/`
-   is refused by the proxy (or reaches `resolveNetworkAccess`), and
+   `curl.exe https://registry.npmjs.org/` gets a tunnel from the proxy and
+   succeeds with `--ssl-revoke-best-effort` (without it, Schannel's revocation
+   lookup goes direct, is blocked, and fails with `CRYPT_E_REVOCATION_OFFLINE`),
+   `curl.exe https://example.com/` is refused by the proxy (or reaches
+   `resolveNetworkAccess`), and
    `curl.exe --noproxy "*" https://registry.npmjs.org/` fails because direct
    egress is blocked. `Test-NetConnection 1.1.1.1 -Port 443` fails.
-   `npm view left-pad version` and `git ls-remote https://github.com/git/git`
-   work. Record what `Invoke-WebRequest` does in `pwsh.exe` (honors
+   `npm view left-pad version` (its cache is in the session temp) and
+   `git ls-remote https://github.com/git/git` work. Record what `Invoke-WebRequest` does in `pwsh.exe` (honors
    `HTTP_PROXY`) and in Windows PowerShell 5.1 (may not). In restricted mode
    every egress attempt fails and no proxy variables are set.
 7. **Loopback.** A server on host `127.0.0.1` and on `::1` is reachable from a
