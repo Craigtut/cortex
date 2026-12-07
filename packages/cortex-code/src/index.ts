@@ -14,13 +14,16 @@ const { version: PKG_VERSION } = require('../package.json');
  *   cortex exec [options] [prompt]  Run headless: answer on stdout, exit
  *   cortex --resume [session-id]    Resume last (or specific) session
  *   cortex --model <model>          Override default model
- *   cortex --yolo                   Start in YOLO mode (bypass permissions)
+ *   cortex --permission-mode <mode> Start in ask, auto or bypass mode
  *   cortex --duplex                 Run the talker/reasoner duplex agent
  */
 
 import { ProviderManager } from '@animus-labs/cortex';
 import { parseArgs } from './cli-args.js';
 import { loadConfig } from './config/config.js';
+import { resolvePermissionSettings } from './config/permission-settings.js';
+import { bypassRefusal } from './permissions/bypass-guard.js';
+import { interactivePermissionMode } from './permissions/starting-mode.js';
 import { CredentialStore } from './config/credentials.js';
 import { runComplete } from './complete.js';
 import type { Session as CortexCodeSession } from './session.js';
@@ -60,6 +63,16 @@ async function main(): Promise<void> {
 
   // Load config
   const config = await loadConfig(cwd);
+  const permissionSettings = resolvePermissionSettings(config.permissions);
+  for (const warning of permissionSettings.warnings) console.warn(warning);
+  const permissionMode = interactivePermissionMode(args.permissionMode, permissionSettings.defaultMode);
+  if (permissionMode === 'bypass') {
+    const refusal = await bypassRefusal();
+    if (refusal) {
+      console.error(refusal);
+      process.exit(1);
+    }
+  }
   const [
     { Session },
     { BUILD_MODE },
@@ -139,7 +152,7 @@ async function main(): Promise<void> {
       providerManager,
       credentialStore,
       cwd,
-      permissionMode: args.yolo ? 'bypass' : 'auto',
+      permissionMode,
       duplex: args.duplex,
       displayMode: args.display,
       initialEffort,

@@ -7,11 +7,19 @@
  */
 
 import type { DisplayMode } from './config/display-settings.js';
+import { PERMISSION_MODES, parsePermissionMode, type PermissionMode } from './permissions/mode.js';
+
+/** The one line for someone who still types the old flag. */
+export const RETIRED_BYPASS_FLAG_HINT = '--yolo was replaced by --dangerously-bypass-permissions.';
 
 export interface CliArgs {
   resume: string | true | undefined;
   model: string | undefined;
-  yolo: boolean;
+  /**
+   * `--permission-mode` or `--dangerously-bypass-permissions`, or undefined
+   * when neither was passed, which leaves it to the configured default.
+   */
+  permissionMode: PermissionMode | undefined;
   updateCheck: boolean;
   /**
    * `--duplex` (true) or `--no-duplex` (false), or undefined when neither was
@@ -30,10 +38,21 @@ export function parseArgs(argv: string[], version: string): CliArgs {
   const args: CliArgs = {
     resume: undefined,
     model: undefined,
-    yolo: false,
+    permissionMode: undefined,
     updateCheck: true,
     duplex: undefined,
     display: undefined,
+  };
+
+  const fail: (message: string) => never = (message) => {
+    console.error(message);
+    process.exit(1);
+  };
+  const choosePermissionMode = (mode: PermissionMode): void => {
+    if (args.permissionMode !== undefined && args.permissionMode !== mode) {
+      fail(`Conflicting permission modes: ${args.permissionMode} and ${mode}. Choose one.`);
+    }
+    args.permissionMode = mode;
   };
 
   for (let i = 2; i < argv.length; i++) {
@@ -47,8 +66,18 @@ export function parseArgs(argv: string[], version: string): CliArgs {
       case '--model':
         args.model = argv[++i];
         break;
+      case '--permission-mode': {
+        const mode = parsePermissionMode(argv[i + 1]);
+        if (mode === null) fail(`--permission-mode must be one of ${PERMISSION_MODES.join(', ')}`);
+        i += 1;
+        choosePermissionMode(mode);
+        break;
+      }
+      case '--dangerously-bypass-permissions':
+        choosePermissionMode('bypass');
+        break;
       case '--yolo':
-        args.yolo = true;
+        fail(RETIRED_BYPASS_FLAG_HINT);
         break;
       case '--duplex':
         args.duplex = true;
@@ -96,7 +125,9 @@ Usage:
   cortex exec [options] [prompt]            Run without the TUI (see cortex exec --help)
   cortex --resume [session-id]              Resume last (or specific) session
   cortex --model <model>                    Override default model
-  cortex --yolo                             Start in YOLO mode
+  cortex --permission-mode <mode>           Start in ask, auto (default) or bypass mode
+  cortex --dangerously-bypass-permissions   Start in bypass mode: run everything without asking,
+                                            except what always needs you
   cortex --duplex                           Run the talker/reasoner duplex agent
   cortex --no-duplex                        Force the single-loop agent (default)
   cortex --fullscreen                       Use the fullscreen display for this session (default)
