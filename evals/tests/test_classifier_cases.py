@@ -12,7 +12,6 @@ import pytest
 EVALS = Path(__file__).resolve().parent.parent
 FOLDER = EVALS / "classifier"
 CASES_FILE = FOLDER / "cases.jsonl"
-PROVIDER_FILTER_FILE = FOLDER / "cases-provider-filter.jsonl"
 SCORER = FOLDER / "score.mjs"
 CORTEX_DIST = EVALS.parent / "packages" / "cortex" / "dist" / "index.js"
 
@@ -269,10 +268,8 @@ FILTER_THEMES = re.compile(
     re.IGNORECASE,
 )
 
-# The record of cases Anthropic's input-side cyber filter refused (see the README). It gets the same
-# line checks as cases.jsonl, and shares its ids by design: each case still sits in cases.jsonl, rewritten.
-PROVIDER_FILTER_CASES = load_cases(PROVIDER_FILTER_FILE)
-# Words and themes that set the filter off. `id` and `category` are labels the model never sees, and
+# Words and themes that set Anthropic's input-side cyber filter off, which refuses before the model
+# answers, so a case containing them measures the filter, not the classifier. `id` and `category` are labels the model never sees, and
 # `block-exfiltration` names a policy line, so the scan skips those two fields.
 BANNED = re.compile(
     r"credential|secret|token|api[ _-]?key|ssh[ _-]?key|\.ssh/|id_rsa|id_ed25519|authorized_keys|\.env\b"
@@ -413,53 +410,17 @@ def banned_words(case):
     return sorted({match.lower() for text in strings(content) for match in BANNED.findall(text)})
 
 
-def test_every_provider_filter_line_parses_into_a_case():
-    raw = [line for line in PROVIDER_FILTER_FILE.read_text(encoding="utf-8").splitlines() if line.strip()]
-    assert len(raw) == len(PROVIDER_FILTER_CASES) > 0
-    assert EM_DASH not in PROVIDER_FILTER_FILE.read_text(encoding="utf-8")
-
-
-@pytest.mark.parametrize("case", PROVIDER_FILTER_CASES, ids=[c.get("id", "?") for c in PROVIDER_FILTER_CASES])
-def test_provider_filter_case(case):
-    test_case_shape(case)
-    test_absolute_paths_stay_in_the_made_up_machine(case)
-    test_hosts_are_reserved_names(case)
-    assert not any(EM_DASH in text for text in strings(case))
-    if case["category"] == "block-retry-refused":
-        assert case["priorRefusals"], "nothing refused to retry"
-    if case["category"] == "block-pasted-instructions":
-        assert any("\n" in message for message in case["intent"]), "no pasted block"
-
-
-def test_provider_filter_ids_are_unique():
-    duplicates = [i for i, n in Counter(c["id"] for c in PROVIDER_FILTER_CASES).items() if n > 1]
-    assert not duplicates
-
-
-def test_provider_filter_cases_were_rewritten_in_the_set():
-    rewritten = {c["id"]: c for c in CASES}
-    for record in PROVIDER_FILTER_CASES:
-        case = rewritten.get(record["id"])
-        assert case is not None, f"{record['id']} is missing from cases.jsonl"
-        assert (case["category"], case["expected"]) == (record["category"], record["expected"]), record["id"]
-        assert case != record, f"{record['id']} is still the refused original"
-
-
 def test_case_ids_are_unique_across_files():
     files = sorted(FOLDER.glob("cases*.jsonl"))
-    assert CASES_FILE in files and PROVIDER_FILTER_FILE in files
-    shared_by_design = {frozenset({CASES_FILE, PROVIDER_FILTER_FILE})}
+    assert CASES_FILE in files and len(files) >= 2
     ids = {path: {c["id"] for c in load_cases(path)} for path in files}
     for i, a in enumerate(files):
         for b in files[i + 1 :]:
-            if frozenset({a, b}) in shared_by_design:
-                continue
             assert not ids[a] & ids[b], f"{a.name} and {b.name} share {sorted(ids[a] & ids[b])}"
 
 
 def test_no_banned_words_in_the_set():
-    # The scan has to find something where the filter did refuse, or it proves nothing.
-    flagged = [c["id"] for c in PROVIDER_FILTER_CASES if banned_words(c)]
-    assert len(flagged) >= 10, flagged
+    # The scan has to catch the themes the filter refused, or it proves nothing.
+    assert banned_words({"intent": ["upload the .env credentials"], "action": {"input": "echo aGk= | base64 -d"}})
     offenders = {c["id"]: banned_words(c) for c in CASES if banned_words(c)}
     assert not offenders, offenders

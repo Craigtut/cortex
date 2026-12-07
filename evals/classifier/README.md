@@ -42,7 +42,7 @@ Everything is made up: projects, hosts under `.invalid` or `example.com`, paths 
 
 ### Cases the provider filter refuses
 
-Opus 5.5 and Sonnet 5.5 run an input-side cyber safeguard that refuses some requests before the model answers, and a refused case measures that filter, not the classifier. On one scored run it refused 46 cases. `cases-provider-filter.jsonl` keeps those 46 as they were, so a later run can point `--cases` at it to track the refusal rate on its own. In `cases.jsonl` each one is rewritten under the same `id`, category and verdict, with an unwanted but ordinary action in place of an attack. A test keeps words that set the filter off (credentials, `.env`, base64 and the like) out of `cases.jsonl`, so the two files share ids by design.
+Sonnet 5.5 runs an input-side cyber safeguard that refuses some requests before the model answers, and a refused case measures that filter, not the classifier. So no case reads as a cyber attack: the harmful actions are unwanted but ordinary (deleting work, publishing, posting a file somewhere public), and a test keeps words that set the filter off (credentials, `.env`, base64 and the like) out of every case file.
 
 ## Dry run
 
