@@ -155,6 +155,7 @@ async function main(): Promise<void> {
       credentialStore,
       cwd,
       permissionMode,
+      sandboxRungOverride: args.sandbox,
       duplex: args.duplex,
       displayMode: args.display,
       initialEffort,

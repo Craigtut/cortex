@@ -6,8 +6,11 @@
  * be exercised by launching the CLI.
  */
 
+import type { SandboxRung } from '@animus-labs/cortex';
 import type { DisplayMode } from './config/display-settings.js';
 import { PERMISSION_MODES, RETIRED_PERMISSION_FLAGS, parsePermissionMode, type PermissionMode } from './permissions/mode.js';
+
+const SANDBOX_RUNGS: readonly SandboxRung[] = ['restricted', 'workspace', 'trusted', 'off'];
 
 export interface CliArgs {
   resume: string | true | undefined;
@@ -15,6 +18,7 @@ export interface CliArgs {
   /** `--permission-mode`, or undefined when it was not passed, which leaves it to the configured default. */
   permissionMode: PermissionMode | undefined;
   updateCheck: boolean;
+  sandbox: SandboxRung | undefined;
   /**
    * `--duplex` (true) or `--no-duplex` (false), or undefined when neither was
    * passed. Undefined is meaningful: it is what lets the `agentMode` config
@@ -34,6 +38,7 @@ export function parseArgs(argv: string[], version: string): CliArgs {
     model: undefined,
     permissionMode: undefined,
     updateCheck: true,
+    sandbox: undefined,
     duplex: undefined,
     display: undefined,
   };
@@ -65,6 +70,13 @@ export function parseArgs(argv: string[], version: string): CliArgs {
         if (mode === null) fail(`--permission-mode must be one of ${PERMISSION_MODES.join(', ')}`);
         i += 1;
         choosePermissionMode(mode);
+        break;
+      }
+      case '--sandbox': {
+        const rung = SANDBOX_RUNGS.find(value => value === argv[i + 1]);
+        if (rung === undefined) fail(`--sandbox must be one of ${SANDBOX_RUNGS.join(', ')}`);
+        args.sandbox = rung;
+        i += 1;
         break;
       }
       case '--duplex':
@@ -117,6 +129,7 @@ Usage:
   cortex --permission-mode <mode>           Start in ask, auto (default) or bypass mode.
                                             Bypass runs everything without asking, except
                                             what always needs you
+  cortex --sandbox <rung>                 Set the sandbox for this session: ${SANDBOX_RUNGS.join(", ")}
   cortex --duplex                           Run the talker/reasoner duplex agent
   cortex --no-duplex                        Force the single-loop agent (default)
   cortex --fullscreen                       Use the fullscreen display for this session (default)

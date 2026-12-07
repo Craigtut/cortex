@@ -89,6 +89,8 @@ export interface SessionOptions {
   cwd: string;
   /** The permission mode the session starts in. */
   permissionMode: PermissionMode;
+  /** Sandbox rung for this launch only. */
+  sandboxRungOverride?: SandboxRung | undefined;
   /**
    * The `--duplex` / `--no-duplex` flag, or undefined when neither was passed.
    * Undefined hands the decision to the `agentMode` config key.
@@ -202,7 +204,10 @@ export class Session {
     });
 
     const services = createSessionServices({
-      config: options.config,
+      config: options.sandboxRungOverride && options.sandboxRungOverride !== 'off'
+        ? { ...options.config, sandbox: { ...options.config.sandbox, enabled: true } }
+        : options.config,
+      sandboxRungOverride: options.sandboxRungOverride,
       agentMode: this.agentMode,
       mode: options.mode,
       provider: options.provider,

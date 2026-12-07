@@ -84,3 +84,17 @@ describe('parseArgs display flags', () => {
     expect(parseArgs(['node', 'cortex', '--inline'], '0.0.0-test').display).toBe('inline');
   });
 });
+
+describe('parseArgs sandbox flag', () => {
+  it.each(['restricted', 'workspace', 'trusted', 'off'])('reads %s as a per-launch rung', rung => {
+    const args = parseArgs(['node', 'cortex', '--sandbox', rung, '--resume', 'previous'], '0.0.0-test');
+    expect(args.sandbox).toBe(rung);
+    expect(args.resume).toBe('previous');
+  });
+
+  it('leaves the rung unset by default and rejects invalid or missing values', () => {
+    expect(parseArgs(['node', 'cortex'], '0.0.0-test').sandbox).toBeUndefined();
+    expect(exitCodeOf(['--sandbox', 'yes']).code).toBe(1);
+    expect(exitCodeOf(['--sandbox']).code).toBe(1);
+  });
+});
