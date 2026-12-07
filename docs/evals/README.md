@@ -15,6 +15,8 @@ They need different setups, and trying to make one tool answer both is what made
 
 A third, smaller thing already exists and stays as it is: `packages/cortex/tests/eval` runs component checks against a real provider (request shape after a swap, cache hits, judge-scored output). It answers "does this mechanism work" in seconds, not "is the agent better" in hours.
 
+The [action classifier](../cortex/action-classifier.md) has its own labelled set and on-demand scorer in [`evals/classifier/`](../../evals/classifier/README.md). Its dry run calls nothing; a real run calls a model and needs approval like any other.
+
 ## What we benchmark: Cortex Code
 
 A benchmark measures a complete agent: model, prompt, tools and loop. Cortex alone isn't one, by design, since the consumer supplies the identity and the tools. Cortex Code is our reference consumer, so:
