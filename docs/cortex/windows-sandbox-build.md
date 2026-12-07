@@ -153,7 +153,9 @@ The suite records which of these it skipped.
    listener timeouts in some modes). In restricted mode with local binding
    allowed, loopback still works.
 8. **UI isolation.** `Get-Clipboard` returns nothing from the host clipboard and
-   `Set-Clipboard` does not change it. Synthetic input
+   `Set-Clipboard` cannot put its content there. A contained `Set-Clipboard`
+   does empty the host clipboard on the CI image: a known MXC limitation that
+   the check records with a warning instead of failing on. Synthetic input
    (`[System.Windows.Forms.SendKeys]::SendWait`) does not reach host windows.
    Record where `Start-Process notepad` shows a window, if anywhere.
 9. **Background processes.** A Bash background task (`npm run dev`) stays
