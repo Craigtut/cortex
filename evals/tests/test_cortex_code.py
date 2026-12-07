@@ -60,7 +60,7 @@ def test_credentials_file_matches_the_cortex_code_store_shape():
 
 def test_exec_flags_default_and_full():
     base = exec_flags(CortexCodeOptions(), "anthropic", "m", resume=False)
-    assert base == ["--json", "--auto", "--sandbox", "off", "--provider", "anthropic", "--model", "m"]
+    assert base == ["--json", "--permission-mode", "auto", "--sandbox", "off", "--provider", "anthropic", "--model", "m"]
 
     full = exec_flags(
         CortexCodeOptions(duplex=False, effort="high", max_cost_usd=2.5, include_reasoning=True),
@@ -68,7 +68,7 @@ def test_exec_flags_default_and_full():
         "m",
         resume=True,
     )
-    assert full[8:] == ["--no-duplex", "--effort", "high", "--max-cost", "2.5", "--include-reasoning", "--continue"]
+    assert full[9:] == ["--no-duplex", "--effort", "high", "--max-cost", "2.5", "--include-reasoning", "--continue"]
     assert "--duplex" in exec_flags(CortexCodeOptions(duplex=True), "a", "m", resume=False)
 
 

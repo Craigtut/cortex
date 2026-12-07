@@ -215,6 +215,9 @@ describe('cortex exec: passthrough', () => {
     const allowed = await run(launchFor('write the file', { permissionMode: 'bypass' }));
     expect(allowed.code).toBe(0);
     expect((jsonLines(allowed.stdout)[0] as ExecStartedEvent).permissions).toBe('bypass');
+    // Bypass is announced on stderr; the run in ask above said nothing of the kind.
+    expect(allowed.stderr.text()).toContain('Permission mode: bypass');
+    expect(denied.stderr.text()).not.toContain('Permission mode: bypass');
     expect(fs.readFileSync(target, 'utf8')).toBe('hello');
   });
 
@@ -266,7 +269,7 @@ describe('cortex exec: permission modes', () => {
   /** A Bash call the classifier is asked about. It is always blocked here, so it never runs. */
   const bashCall = (n: number): ScriptedTurn => ({ text: '', calls: [{ name: 'Bash', args: { command: `touch made-${n}.txt`, description: 'make a file' } }] });
 
-  it('runs in ask with the sandbox off, and in auto when the sandbox is enforcing or --auto is passed', async () => {
+  it('runs in ask with the sandbox off, and in auto when the sandbox is enforcing or auto is asked for', async () => {
     scriptLoops({ main: [{ text: 'ok' }] });
     const off = await run(launchFor('hello'));
     expect((jsonLines(off.stdout)[0] as ExecStartedEvent).permissions).toBe('ask');

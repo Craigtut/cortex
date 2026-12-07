@@ -20,7 +20,7 @@ import { resolveAgentMode } from '../config/config.js';
 import { resolvePermissionSettings, type PermissionSettings } from '../config/permission-settings.js';
 import { DEFAULT_BLOCK_LIMITS, type JudgedAction } from '../permissions/action-judge.js';
 import { bypassRefusal } from '../permissions/bypass-guard.js';
-import type { PermissionMode } from '../permissions/mode.js';
+import { BYPASS_START_WARNING, type PermissionMode } from '../permissions/mode.js';
 import { execPermissionMode } from '../permissions/starting-mode.js';
 import { log } from '../logger.js';
 import { BUILD_MODE } from '../modes/build.js';
@@ -167,6 +167,7 @@ class ExecRun {
         this.sink.notice(`cortex exec: ${refusal}`);
         return EXIT.usage;
       }
+      this.sink.notice(`cortex exec: ${BYPASS_START_WARNING}`);
     }
     const signals = this.options.signals ?? process;
     const onSigint = (): void => this.onSignal('SIGINT');

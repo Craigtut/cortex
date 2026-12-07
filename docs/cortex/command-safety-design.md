@@ -195,7 +195,7 @@ Correction to the first draft, which had the sandbox enforce a read allowlist. T
 
 - **Ask asks for every Bash command that isn't read-only, sandbox or not.** Today sandboxed Bash runs without asking, which would leave Ask less careful than Auto about what the sandbox doesn't contain (deleting project files, a force push).
 
-Auto is the default in the TUI (Shift+Tab switches to Ask; the footer shows the mode). `cortex exec` defaults to Auto when the sandbox is enforcing; when it isn't, Auto has to be asked for with `--auto`, which is what the eval configs do. Bypass is `--dangerously-bypass-permissions`, or an in-session command that confirms first, and refuses to start as root outside a recognised container. Evals run in Auto. Trial containers can't nest the sandbox, so there the classifier is the only judge.
+Auto is the default in the TUI (Shift+Tab switches to Ask; the footer shows the mode). `cortex exec` defaults to Auto when the sandbox is enforcing; when it isn't, Auto has to be asked for with `--permission-mode auto`, which is what the eval configs do. Bypass is `--permission-mode bypass`, which prints a warning, or an in-session command that confirms first, and refuses to start as root outside a recognised container. Evals run in Auto. Trial containers can't nest the sandbox, so there the classifier is the only judge.
 
 ## The classifier
 
@@ -237,7 +237,7 @@ A Cortex capability the consumer's mode calls, replacing `checkAutoModeClassifie
 1. Writes to system directories are refused outright, on parsed targets.
 2. Commands the parser can't analyse are never refused for that reason. A person judges them in Ask, the classifier in Auto.
 3. tree-sitter-bash is the parser.
-4. Three modes: Ask, Auto (the default), Bypass (`--dangerously-bypass-permissions`). The floor holds in all three.
+4. Three modes: Ask, Auto (the default), Bypass. One flag chooses among them, `--permission-mode`; a separate bypass flag was dropped on 2026-12-06 as a second spelling of the same choice. The floor holds in all three.
 5. Ask asks for every Bash command that isn't read-only, with the sandbox on or off.
 6. The sandbox is the user's setting. Running one command outside it needs a person, in every mode.
 7. Recursive deletion of the project root, its parents, or a top-level home folder needs a person, in every mode.

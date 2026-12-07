@@ -7,18 +7,12 @@
  */
 
 import type { DisplayMode } from './config/display-settings.js';
-import { PERMISSION_MODES, parsePermissionMode, type PermissionMode } from './permissions/mode.js';
-
-/** The one line for someone who still types the old flag. */
-export const RETIRED_BYPASS_FLAG_HINT = '--yolo was replaced by --dangerously-bypass-permissions.';
+import { PERMISSION_MODES, RETIRED_PERMISSION_FLAGS, parsePermissionMode, type PermissionMode } from './permissions/mode.js';
 
 export interface CliArgs {
   resume: string | true | undefined;
   model: string | undefined;
-  /**
-   * `--permission-mode` or `--dangerously-bypass-permissions`, or undefined
-   * when neither was passed, which leaves it to the configured default.
-   */
+  /** `--permission-mode`, or undefined when it was not passed, which leaves it to the configured default. */
   permissionMode: PermissionMode | undefined;
   updateCheck: boolean;
   /**
@@ -73,12 +67,6 @@ export function parseArgs(argv: string[], version: string): CliArgs {
         choosePermissionMode(mode);
         break;
       }
-      case '--dangerously-bypass-permissions':
-        choosePermissionMode('bypass');
-        break;
-      case '--yolo':
-        fail(RETIRED_BYPASS_FLAG_HINT);
-        break;
       case '--duplex':
         args.duplex = true;
         break;
@@ -105,6 +93,7 @@ export function parseArgs(argv: string[], version: string): CliArgs {
         process.exit(0);
         break;
       default:
+        if (arg !== undefined && RETIRED_PERMISSION_FLAGS[arg]) fail(RETIRED_PERMISSION_FLAGS[arg]);
         console.error(`Unknown argument: ${arg}`);
         console.log(usageText(version));
         process.exit(1);
@@ -125,9 +114,9 @@ Usage:
   cortex exec [options] [prompt]            Run without the TUI (see cortex exec --help)
   cortex --resume [session-id]              Resume last (or specific) session
   cortex --model <model>                    Override default model
-  cortex --permission-mode <mode>           Start in ask, auto (default) or bypass mode
-  cortex --dangerously-bypass-permissions   Start in bypass mode: run everything without asking,
-                                            except what always needs you
+  cortex --permission-mode <mode>           Start in ask, auto (default) or bypass mode.
+                                            Bypass runs everything without asking, except
+                                            what always needs you
   cortex --duplex                           Run the talker/reasoner duplex agent
   cortex --no-duplex                        Force the single-loop agent (default)
   cortex --fullscreen                       Use the fullscreen display for this session (default)

@@ -37,7 +37,7 @@ describe('parseArgs', () => {
 
   it('accepts the flags it still has', () => {
     // Precondition for the rejection above: parsing itself works.
-    expect(exitCodeOf(['--dangerously-bypass-permissions', '--no-update-check']).code).toBeUndefined();
+    expect(exitCodeOf(['--permission-mode', 'bypass', '--no-update-check']).code).toBeUndefined();
   });
 });
 
@@ -48,26 +48,29 @@ describe('parseArgs permission flags', () => {
     expect(parse().permissionMode).toBeUndefined();
   });
 
-  it('reads --permission-mode and --dangerously-bypass-permissions', () => {
+  it('reads every mode from --permission-mode', () => {
     expect(parse('--permission-mode', 'ask').permissionMode).toBe('ask');
     expect(parse('--permission-mode', 'auto').permissionMode).toBe('auto');
     expect(parse('--permission-mode', 'bypass').permissionMode).toBe('bypass');
-    expect(parse('--dangerously-bypass-permissions').permissionMode).toBe('bypass');
-    expect(parse('--dangerously-bypass-permissions', '--permission-mode', 'bypass').permissionMode).toBe('bypass');
+    expect(parse('--permission-mode', 'bypass', '--permission-mode', 'bypass').permissionMode).toBe('bypass');
   });
 
   it('rejects an unknown mode, and two different modes', () => {
     expect(exitCodeOf(['--permission-mode', 'yes']).code).toBe(1);
     expect(exitCodeOf(['--permission-mode']).code).toBe(1);
-    const conflict = exitCodeOf(['--permission-mode', 'ask', '--dangerously-bypass-permissions']);
+    const conflict = exitCodeOf(['--permission-mode', 'ask', '--permission-mode', 'bypass']);
     expect(conflict.code).toBe(1);
     expect(conflict.error).toContain('Conflicting permission modes');
   });
 
-  it('fails on --yolo with one line naming the flag that replaced it', () => {
-    const result = exitCodeOf(['--yolo']);
+  it.each([
+    ['--yolo', '--yolo was replaced by --permission-mode bypass.'],
+    ['--dangerously-bypass-permissions', '--dangerously-bypass-permissions was replaced by --permission-mode bypass.'],
+    ['--auto', '--auto was replaced by --permission-mode auto.'],
+  ])('fails on %s with one line naming what replaced it', (flag, hint) => {
+    const result = exitCodeOf([flag]);
     expect(result.code).toBe(1);
-    expect(result.error).toBe('--yolo was replaced by --dangerously-bypass-permissions.');
+    expect(result.error).toBe(hint);
   });
 });
 

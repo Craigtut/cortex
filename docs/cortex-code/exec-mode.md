@@ -42,9 +42,7 @@ A model named with `--model` is used or the run fails with exit code 2. The inte
 | `--model <id>`, `--provider <id>` | Override the configured model and provider |
 | `--effort <level>` | `off`, `minimal`, `low`, `medium`, `high`, `max` |
 | `--duplex`, `--no-duplex` | Agent mode, same as the interactive flags |
-| `--permission-mode <mode>` | `ask`, `auto` or `bypass`. Default: `auto` when the sandbox is fully enforcing, otherwise `ask`. See [Permissions](#permissions) |
-| `--auto` | Same as `--permission-mode auto` |
-| `--dangerously-bypass-permissions` | Same as `--permission-mode bypass`. Refused as root outside a recognised container (exit code 2) |
+| `--permission-mode <mode>` | `ask`, `auto` or `bypass`. Default: `auto` when the sandbox is fully enforcing, otherwise `ask`. Bypass prints a warning on stderr, and is refused as root outside a recognised container (exit code 2). See [Permissions](#permissions) |
 | `--sandbox <rung>` | `restricted`, `workspace`, `trusted` or `off`, for this run only. Not remembered for the workspace |
 | `--max-cost <usd>` | Stop the run when spend reaches this. Maps to `duplex.maxTotalCost` in duplex and a lifetime `budgetGuard.maxCost` in passthrough |
 | `--resume <session-id>` | Continue a saved session |
@@ -133,8 +131,8 @@ Status:
 
 Exec runs in one of the three permission modes (who approves what is in [command-safety-design.md](../cortex/command-safety-design.md#modes-cortex-code)):
 
-- With no flag, it runs in `auto` when the sandbox is fully enforcing (filesystem and network both `enforced`) and in `ask` otherwise. With the sandbox off or degraded nothing contains a mistaken approval, so auto has to be asked for with `--auto`. A user config default of `ask` (`permissions.defaultMode` in `~/.cortex/config.json`) keeps exec in ask; a default of `auto` does not lift the sandbox condition.
-- `--dangerously-bypass-permissions` refuses to start as root outside a recognised container.
+- With no flag, it runs in `auto` when the sandbox is fully enforcing (filesystem and network both `enforced`) and in `ask` otherwise. With the sandbox off or degraded nothing contains a mistaken approval, so auto has to be asked for with `--permission-mode auto`. A user config default of `ask` (`permissions.defaultMode` in `~/.cortex/config.json`) keeps exec in ask; a default of `auto` does not lift the sandbox condition.
+- `--permission-mode bypass` prints a warning on stderr and refuses to start as root outside a recognised container.
 
 No one is present to answer a prompt, so:
 

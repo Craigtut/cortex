@@ -12,6 +12,20 @@
 export const PERMISSION_MODES = ['ask', 'auto', 'bypass'] as const;
 export type PermissionMode = (typeof PERMISSION_MODES)[number];
 
+/**
+ * Flags that chose a mode before `--permission-mode` was the only way, with
+ * the one line that says what to type instead.
+ */
+export const RETIRED_PERMISSION_FLAGS: Readonly<Record<string, string>> = {
+  '--yolo': '--yolo was replaced by --permission-mode bypass.',
+  '--dangerously-bypass-permissions': '--dangerously-bypass-permissions was replaced by --permission-mode bypass.',
+  '--auto': '--auto was replaced by --permission-mode auto.',
+};
+
+/** Said when a session starts in bypass, so a pasted command line cannot turn it on unnoticed. */
+export const BYPASS_START_WARNING =
+  'Permission mode: bypass. Nothing asks before running, except what always needs a person (the floor, sensitive locations, leaving the sandbox, deleting the project).';
+
 export const DEFAULT_PERMISSION_MODE: PermissionMode = 'auto';
 
 export function parsePermissionMode(value: unknown): PermissionMode | null {

@@ -4,8 +4,7 @@
  */
 
 import type { SandboxRung, ThinkingLevel } from '@animus-labs/cortex';
-import { RETIRED_BYPASS_FLAG_HINT } from '../cli-args.js';
-import { PERMISSION_MODES, parsePermissionMode, type PermissionMode } from '../permissions/mode.js';
+import { PERMISSION_MODES, RETIRED_PERMISSION_FLAGS, parsePermissionMode, type PermissionMode } from '../permissions/mode.js';
 import { isThinkingLevel, THINKING_LEVELS } from '../providers/launch-model.js';
 
 export interface ExecArgs {
@@ -19,10 +18,7 @@ export interface ExecArgs {
   effort: ThinkingLevel | undefined;
   /** `--duplex` / `--no-duplex`, or undefined to leave it to config. */
   duplex: boolean | undefined;
-  /**
-   * `--permission-mode`, `--auto` or `--dangerously-bypass-permissions`, or
-   * undefined to let the run decide from the sandbox (see execPermissionMode).
-   */
+  /** `--permission-mode`, or undefined to let the run decide from the sandbox (see execPermissionMode). */
   permissionMode: PermissionMode | undefined;
   /** The rung for this run only, never remembered. */
   sandbox: SandboxRung | undefined;
@@ -127,14 +123,10 @@ export function parseExecArgs(argv: readonly string[]): ExecArgsResult {
         if (conflict) return conflict;
         break;
       }
-      case '--auto':
-      case '--dangerously-bypass-permissions': {
-        const conflict = choosePermissionMode(arg === '--auto' ? 'auto' : 'bypass');
-        if (conflict) return conflict;
-        break;
-      }
       case '--yolo':
-        return { kind: 'error', message: RETIRED_BYPASS_FLAG_HINT };
+      case '--auto':
+      case '--dangerously-bypass-permissions':
+        return { kind: 'error', message: RETIRED_PERMISSION_FLAGS[arg]! };
       case '--sandbox': {
         const v = value();
         if (v === null) return missing();
@@ -210,11 +202,10 @@ Options:
   --effort <level>          ${THINKING_LEVELS.join(', ')}
   --duplex, --no-duplex     Agent mode (default from config)
   --permission-mode <mode>  ${PERMISSION_MODES.join(', ')}. Default: auto when the sandbox is
-                            enforcing, otherwise ask (asks are refused: no one is there)
-  --auto                    Same as --permission-mode auto: a safety classifier approves
-  --dangerously-bypass-permissions
-                            Same as --permission-mode bypass: run everything without asking,
-                            except what always needs a person
+                            enforcing, otherwise ask (asks are refused: no one is there).
+                            Auto: a safety classifier approves in a person's place.
+                            Bypass: run everything without asking, except what always
+                            needs a person
   --sandbox <rung>          ${SANDBOX_RUNGS.join(', ')} (this run only)
   --max-cost <usd>          Stop the run when spend reaches this
   --resume <session-id>     Continue a saved session

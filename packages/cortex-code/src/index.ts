@@ -23,6 +23,7 @@ import { parseArgs } from './cli-args.js';
 import { loadConfig } from './config/config.js';
 import { resolvePermissionSettings } from './config/permission-settings.js';
 import { bypassRefusal } from './permissions/bypass-guard.js';
+import { BYPASS_START_WARNING } from './permissions/mode.js';
 import { interactivePermissionMode } from './permissions/starting-mode.js';
 import { CredentialStore } from './config/credentials.js';
 import { runComplete } from './complete.js';
@@ -72,6 +73,7 @@ async function main(): Promise<void> {
       console.error(refusal);
       process.exit(1);
     }
+    console.warn(BYPASS_START_WARNING);
   }
   const [
     { Session },

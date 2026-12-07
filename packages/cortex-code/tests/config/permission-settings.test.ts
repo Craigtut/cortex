@@ -19,7 +19,7 @@ describe('resolvePermissionSettings', () => {
     const settings = resolvePermissionSettings({ defaultMode: 'bypass' });
     expect(settings.defaultMode).toBeNull();
     expect(settings.warnings).toHaveLength(1);
-    expect(settings.warnings[0]).toContain('--dangerously-bypass-permissions');
+    expect(settings.warnings[0]).toContain('--permission-mode bypass');
   });
 
   it('drops an unknown default mode with a warning', () => {

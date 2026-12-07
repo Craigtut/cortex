@@ -59,7 +59,7 @@ export function resolvePermissionSettings(configured: unknown): PermissionSettin
     if (mode.success) {
       settings.defaultMode = mode.data;
     } else if (block['defaultMode'] === 'bypass') {
-      settings.warnings.push('Ignoring permissions.defaultMode "bypass": bypass is chosen per session with --dangerously-bypass-permissions or /permissions.');
+      settings.warnings.push('Ignoring permissions.defaultMode "bypass": bypass is chosen per session with --permission-mode bypass or /permissions.');
     } else {
       settings.warnings.push('Ignoring permissions.defaultMode: it must be "ask" or "auto".');
     }

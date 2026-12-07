@@ -29,7 +29,7 @@ describe('parseExecArgs', () => {
   it('reads every flag', () => {
     expect(args([
       '--json', '-o', 'out.txt', '--model', 'm', '--provider', 'p', '--effort', 'high',
-      '--duplex', '--auto', '--sandbox', 'off', '--max-cost', '2.5', '--resume', 'abc',
+      '--duplex', '--permission-mode', 'auto', '--sandbox', 'off', '--max-cost', '2.5', '--resume', 'abc',
       '-C', '/work', '--include-reasoning', 'go',
     ])).toEqual({
       prompt: 'go',
@@ -71,19 +71,20 @@ describe('parseExecArgs', () => {
   it('reads the permission mode flags', () => {
     expect(args(['--permission-mode', 'ask']).permissionMode).toBe('ask');
     expect(args(['--permission-mode', 'bypass']).permissionMode).toBe('bypass');
-    expect(args(['--auto']).permissionMode).toBe('auto');
-    expect(args(['--dangerously-bypass-permissions']).permissionMode).toBe('bypass');
-    expect(args(['--auto', '--permission-mode', 'auto']).permissionMode).toBe('auto');
+    expect(args(['--permission-mode', 'auto']).permissionMode).toBe('auto');
+    expect(args(['--permission-mode', 'auto', '--permission-mode', 'auto']).permissionMode).toBe('auto');
   });
 
   it('rejects an unknown mode and two different modes', () => {
     expect(error(['--permission-mode', 'yes'])).toContain('--permission-mode must be one of ask, auto, bypass');
     expect(error(['--permission-mode'])).toBe('--permission-mode needs a value');
-    expect(error(['--auto', '--dangerously-bypass-permissions'])).toContain('Conflicting permission modes');
+    expect(error(['--permission-mode', 'auto', '--permission-mode', 'bypass'])).toContain('Conflicting permission modes');
   });
 
-  it('fails on --yolo with one line naming the flag that replaced it', () => {
-    expect(error(['--yolo', 'go'])).toBe('--yolo was replaced by --dangerously-bypass-permissions.');
+  it('fails on a retired mode flag with one line naming what replaced it', () => {
+    expect(error(['--yolo', 'go'])).toBe('--yolo was replaced by --permission-mode bypass.');
+    expect(error(['--dangerously-bypass-permissions'])).toBe('--dangerously-bypass-permissions was replaced by --permission-mode bypass.');
+    expect(error(['--auto'])).toBe('--auto was replaced by --permission-mode auto.');
   });
 
   it('asks for help', () => {

@@ -18,7 +18,7 @@ export function interactivePermissionMode(
 /**
  * `cortex exec`: the flag, else auto only when the sandbox fully contains
  * shell commands. Without that containment nobody is watching and nothing
- * contains a mistaken approval, so auto has to be asked for with `--auto`. A
+ * contains a mistaken approval, so auto has to be asked for with `--permission-mode auto`. A
  * configured default of ask still applies; a configured auto does not lift
  * the sandbox condition.
  */
