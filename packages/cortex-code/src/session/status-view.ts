@@ -1,7 +1,8 @@
 /**
  * What the session reports about itself: the footer the user reads and the
  * `<environment>` block the model reads. Both are views over the same facts
- * (provider and model, context usage, yolo, sandbox rung, resolution notes),
+ * (provider and model, context usage, permission mode, sandbox rung,
+ * resolution notes),
  * so they are computed in one place and cannot disagree.
  */
 
@@ -10,10 +11,18 @@ import { promisify } from 'node:util';
 import type { CortexAgent, CortexAgentConfig, ResolutionNote, ThinkingLevel } from '@animus-labs/cortex';
 import type { App } from '../tui/app.js';
 import { AVAILABLE_MODES } from '../modes/index.js';
+import type { PermissionMode } from '../permissions/mode.js';
 import type { ModelSelection } from './model-selection.js';
 import type { SessionSandbox } from './sandbox-state.js';
 
 const execFileAsync = promisify(execFile);
+
+/** How each permission mode reads to the model, so it can tell why a call was refused. */
+const PERMISSION_MODE_FOR_MODEL: Record<PermissionMode, string> = {
+  ask: 'the user approves edits and commands that change things',
+  auto: 'a safety classifier approves actions; a blocked action was judged not to be what the user asked for',
+  bypass: 'actions run without approval, except those that always need the user',
+};
 
 export type StatusAgent = Pick<
   CortexAgent,
@@ -30,7 +39,7 @@ export interface SessionStatusViewDeps {
   agentMode: NonNullable<CortexAgentConfig['mode']>;
   models: Pick<ModelSelection, 'provider' | 'modelId'>;
   sandbox: Pick<SessionSandbox, 'indicatorState' | 'getRung'>;
-  getYoloMode: () => boolean;
+  getPermissionMode: () => PermissionMode;
   getAgent: () => StatusAgent | null;
   getApp: () => Pick<App, 'updateStatus'> | null;
 }
@@ -41,7 +50,7 @@ export class SessionStatusView {
   private readonly agentMode: SessionStatusViewDeps['agentMode'];
   private readonly models: SessionStatusViewDeps['models'];
   private readonly sandbox: SessionStatusViewDeps['sandbox'];
-  private readonly getYoloMode: () => boolean;
+  private readonly getPermissionMode: () => PermissionMode;
   private readonly getAgent: () => StatusAgent | null;
   private readonly getApp: SessionStatusViewDeps['getApp'];
 
@@ -51,7 +60,7 @@ export class SessionStatusView {
     this.agentMode = deps.agentMode;
     this.models = deps.models;
     this.sandbox = deps.sandbox;
-    this.getYoloMode = deps.getYoloMode;
+    this.getPermissionMode = deps.getPermissionMode;
     this.getAgent = deps.getAgent;
     this.getApp = deps.getApp;
   }
@@ -86,7 +95,7 @@ export class SessionStatusView {
       `Current working directory: ${this.cwd}`,
       branch ? `Git branch: ${branch}` : '',
       `Model: ${this.models.provider}/${this.models.modelId}`,
-      this.getYoloMode() ? 'YOLO mode is active: all tools auto-approved' : '',
+      `Permission mode: ${this.getPermissionMode()} (${PERMISSION_MODE_FOR_MODEL[this.getPermissionMode()]})`,
       this.sandbox.getRung() !== 'off'
         ? `Sandbox: ${this.sandbox.getRung()} rung, ${enforcementLabel}`
         : '',
@@ -119,7 +128,7 @@ export class SessionStatusView {
       contextTokenCount: agent.contextUsage.tokens,
       contextTokenLimit: agent.contextUsage.window,
       gitBranch: branch,
-      yoloMode: this.getYoloMode(),
+      permissionMode: this.getPermissionMode(),
       effortLevel,
       ...this.sandbox.indicatorState(),
       ...this.resolutionIndicatorState(),

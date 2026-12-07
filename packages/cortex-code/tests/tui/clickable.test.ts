@@ -27,7 +27,7 @@ function footer(state: Partial<StatusBarState> = {}) {
   bar.onCommand = (command) => commands.push(command);
   bar.setHoverTracker(hover);
   bar.setState({
-    provider: 'anthropic', model: 'claude-opus-5-5', gitBranch: 'main', effortLevel: 'high', yoloMode: true,
+    provider: 'anthropic', model: 'claude-opus-5-5', gitBranch: 'main', effortLevel: 'high', permissionMode: 'bypass',
     sandboxRung: 'workspace', sandboxEnforcement: 'enforced', contextTokenCount: 1_000, contextTokenLimit: 200_000,
     ...state,
   });
@@ -49,7 +49,7 @@ function footer(state: Partial<StatusBarState> = {}) {
 describe('footer clicks', () => {
   it('opens the menu behind each setting it shows', () => {
     const f = footer({ agentMode: 'duplex' });
-    expect(f.click('YOLO')).toBe('/yolo');
+    expect(f.click('bypass')).toBe('/permissions');
     expect(f.click('E:High')).toBe('/effort');
     expect(f.click('sandbox: workspace')).toBe('/sandbox');
     expect(f.click('anthropic/claude-opus-5-5')).toBe('/model');

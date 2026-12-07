@@ -27,6 +27,8 @@ export interface AppCallbacks {
   onAbort: () => void;
   /** Called when user double-presses Ctrl+C to exit. */
   onExit: () => void;
+  /** Called on Shift+Tab: switch between the ask and auto permission modes. */
+  onTogglePermissionMode?: () => void;
 }
 
 export interface AppOptions {
@@ -97,6 +99,7 @@ export class App {
       onToggleExpandAll: () => this.transcript.toggleExpandAll(),
       onSubAgentInput: (data) => this.transcript.subAgents.handleInput(data),
       onInputActivity: (kind) => this.diagnostics?.recordKeypress(kind),
+      ...(callbacks.onTogglePermissionMode ? { onTogglePermissionMode: callbacks.onTogglePermissionMode } : {}),
     };
     this.editor = new CustomEditor(this.tui, editorTheme, editorCallbacks, cwd);
 

@@ -9,6 +9,7 @@ import {
 import chalk from 'chalk';
 import { colors } from './theme.js';
 import { NO_HOVER, type HoverOwner, type HoverTracker } from './pointer-hover.js';
+import { DEFAULT_PERMISSION_MODE, type PermissionMode } from '../permissions/mode.js';
 
 /**
  * A run of footer text. One with a `command` is clickable in fullscreen: a
@@ -67,7 +68,7 @@ export interface StatusBarState {
   contextTokenCount: number;
   contextTokenLimit: number;
   gitBranch: string;
-  yoloMode: boolean;
+  permissionMode: PermissionMode;
   effortLevel: string;
   /** Token count of the observational memory slot. */
   observationTokenCount: number;
@@ -130,10 +131,10 @@ function pulseEase(t: number): number {
 // Mode + flag glyphs
 // ---------------------------------------------------------------------------
 //
-// Mode and YOLO render as bold colored text with a leading icon, not a
-// background block. The U+FE0E variation selector requests text (monochrome)
-// presentation so the glyph honors the chalk color and stays single-width
-// where the terminal obeys it.
+// The mode and the bypass badge render as bold colored text with a leading
+// icon, not a background block. The U+FE0E variation selector requests text
+// (monochrome) presentation so the glyph honors the chalk color and stays
+// single-width where the terminal obeys it.
 
 /** Per-mode icon, keyed by mode name. Unknown modes fall back to a neutral mark. */
 const MODE_ICONS: Record<string, string> = {
@@ -141,8 +142,17 @@ const MODE_ICONS: Record<string, string> = {
 };
 const DEFAULT_MODE_ICON = '◆'; // ◆
 
-/** Icon for the YOLO (auto-approve) flag. */
-const YOLO_ICON = '⚡︎'; // ⚡ high voltage
+/** Icon for the bypass permission mode. */
+const BYPASS_ICON = '⚡︎'; // ⚡ high voltage
+
+/**
+ * The permission mode badge. Ask and auto are calm, a fact about the session;
+ * bypass is loud, because almost nothing is being checked.
+ */
+function permissionModeBadge(mode: PermissionMode): string {
+  if (mode === 'bypass') return colors.bold(colors.accent(`${BYPASS_ICON} bypass`));
+  return colors.muted(`${mode} mode`);
+}
 
 /**
  * Marker for a degraded resolution note, appended to the model segment.
@@ -169,7 +179,7 @@ export class StatusBar implements Component, HoverOwner {
     contextTokenCount: 0,
     contextTokenLimit: 200_000,
     gitBranch: '',
-    yoloMode: false,
+    permissionMode: DEFAULT_PERMISSION_MODE,
     effortLevel: '',
     observationTokenCount: 0,
     observerActive: false,
@@ -277,13 +287,14 @@ export class StatusBar implements Component, HoverOwner {
     if (this.shuttingDown) return [truncateToWidth('Shutting down…', width)];
     const s = this.state;
 
-    // Build segments. Mode + YOLO render as bold colored text with a leading
+    // Build segments. Mode and bypass render as bold colored text with a leading
     // icon (no background block). The mode badge is hidden while only one mode
     // exists, since there is nothing to choose between.
     const modeIcon = MODE_ICONS[s.mode] ?? DEFAULT_MODE_ICON;
     const modeBadge = s.modeCount > 1 ? `${modeIcon} ${s.mode}` : '';
     const duplexBadge = s.agentMode === 'duplex' ? 'duplex' : '';
-    const yoloBadge = s.yoloMode ? `${YOLO_ICON} YOLO` : '';
+    const permissionBadge = permissionModeBadge(s.permissionMode);
+    const squeezedPermissionBadge = s.permissionMode === 'bypass' ? permissionBadge : '';
     const effortBadge = s.effortLevel && s.effortLevel !== 'off'
       ? `E:${s.effortLevel.charAt(0).toUpperCase() + s.effortLevel.slice(1)}`
       : '';
@@ -303,20 +314,22 @@ export class StatusBar implements Component, HoverOwner {
     // branch, and mem segments and is only dropped just before the minimal
     // layout on very narrow terminals. The duplex badge goes with the effort
     // badge: both describe how the session was configured, and neither is
-    // worth the width once the terminal is squeezed.
+    // worth the width once the terminal is squeezed. Ask and auto go with them
+    // for the same reason; bypass stays until the minimal layout, like the
+    // sandbox badge, because it says almost nothing is being checked.
     const layouts = [
-      // Full: mode [duplex] [YOLO] [effort] [sandbox] | provider/model    tokens  mem Xk ●    branch
-      () => this.layoutFull(modeBadge, duplexBadge, yoloBadge, effortBadge, sandboxBadge, fullModel, tokenStr, memStr, branchStr, width),
-      // No provider: mode [duplex] [YOLO] [effort] [sandbox] | model    tokens  mem Xk ●    branch
-      () => this.layoutFull(modeBadge, duplexBadge, yoloBadge, effortBadge, sandboxBadge, shortModel, tokenStr, memStr, branchStr, width),
-      // No effort or duplex badge: mode [YOLO] [sandbox] | model    tokens  mem Xk ●    branch
-      () => this.layoutFull(modeBadge, '', yoloBadge, '', sandboxBadge, shortModel, tokenStr, memStr, branchStr, width),
-      // No branch: mode [YOLO] [sandbox] | model    tokens  mem Xk ●
-      () => this.layoutFull(modeBadge, '', yoloBadge, '', sandboxBadge, shortModel, tokenStr, memStr, '', width),
-      // No mem: mode [YOLO] [sandbox] | model    tokens
-      () => this.layoutFull(modeBadge, '', yoloBadge, '', sandboxBadge, shortModel, tokenStr, '', '', width),
-      // No sandbox: mode [YOLO] | model    tokens
-      () => this.layoutFull(modeBadge, '', yoloBadge, '', '', shortModel, tokenStr, '', '', width),
+      // Full: mode [duplex] [permissions] [effort] [sandbox] | provider/model    tokens  mem Xk ●    branch
+      () => this.layoutFull(modeBadge, duplexBadge, permissionBadge, effortBadge, sandboxBadge, fullModel, tokenStr, memStr, branchStr, width),
+      // No provider: mode [duplex] [permissions] [effort] [sandbox] | model    tokens  mem Xk ●    branch
+      () => this.layoutFull(modeBadge, duplexBadge, permissionBadge, effortBadge, sandboxBadge, shortModel, tokenStr, memStr, branchStr, width),
+      // No effort, duplex, ask or auto badge: mode [bypass] [sandbox] | model    tokens  mem Xk ●    branch
+      () => this.layoutFull(modeBadge, '', squeezedPermissionBadge, '', sandboxBadge, shortModel, tokenStr, memStr, branchStr, width),
+      // No branch: mode [bypass] [sandbox] | model    tokens  mem Xk ●
+      () => this.layoutFull(modeBadge, '', squeezedPermissionBadge, '', sandboxBadge, shortModel, tokenStr, memStr, '', width),
+      // No mem: mode [bypass] [sandbox] | model    tokens
+      () => this.layoutFull(modeBadge, '', squeezedPermissionBadge, '', sandboxBadge, shortModel, tokenStr, '', '', width),
+      // No sandbox: mode [bypass] | model    tokens
+      () => this.layoutFull(modeBadge, '', squeezedPermissionBadge, '', '', shortModel, tokenStr, '', '', width),
       // Minimal: mode    tokens
       () => this.layoutMinimal(modeBadge, tokenStr, width),
     ];
@@ -344,7 +357,7 @@ export class StatusBar implements Component, HoverOwner {
   private layoutFull(
     modeBadge: string,
     duplexBadge: string,
-    yoloBadge: string,
+    permissionBadge: string,
     effortBadge: string,
     sandboxBadge: string,
     /** Pre-colored model pieces ({@link modelSegment}). */
@@ -358,7 +371,7 @@ export class StatusBar implements Component, HoverOwner {
     if (modeBadge) flags.push({ text: colors.bold(colors.primary(modeBadge)) });
     // Muted, like the effort badge: a fact about the session, not a warning.
     if (duplexBadge) flags.push(this.clickable(colors.muted(duplexBadge), '/settings general'));
-    if (yoloBadge) flags.push(this.clickable(colors.bold(colors.accent(yoloBadge)), '/yolo'));
+    if (permissionBadge) flags.push(this.clickable(permissionBadge, '/permissions')); // pre-colored (mode-dependent)
     if (effortBadge) flags.push(this.clickable(colors.muted(effortBadge), '/effort'));
     if (sandboxBadge) flags.push(this.clickable(sandboxBadge, '/sandbox')); // pre-colored (state-dependent)
 
@@ -430,7 +443,7 @@ export class StatusBar implements Component, HoverOwner {
    * - enforced contained rung   -> "sandbox: workspace" (calm, muted)
    * - partial OS enforcement    -> "sandbox: workspace (partial)" (warning)
    * - configured, not enforced  -> "sandbox: workspace (not enforced)" (error)
-   * - off                       -> "sandbox: off" (loud, like the YOLO badge)
+   * - off                       -> "sandbox: off" (loud, like the bypass badge)
    * Empty rung (state not yet reported) hides the badge.
    */
   private buildSandboxBadge(): string {

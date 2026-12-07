@@ -41,7 +41,7 @@ import {
 } from '@animus-labs/cortex';
 import type { ResumableSession } from './persistence/session-checkpoints.js';
 import type { SessionFiles } from './persistence/session-files.js';
-import { getCommand, registerBuiltinCommands } from './commands/index.js';
+import { getCommand, registerBuiltinCommands, retiredCommandHint } from './commands/index.js';
 import { resolveAgentMode, type CortexCodeConfig } from './config/config.js';
 import { resolveDisplaySettings, type DisplayMode } from './config/display-settings.js';
 import { UserConfigStore } from './config/user-config-store.js';
@@ -54,7 +54,8 @@ import type { HookEvent, HookHandler } from './hooks/types.js';
 import { log } from './logger.js';
 import { McpReloadScheduler } from './mcp/reload-scheduler.js';
 import type { Mode } from './modes/types.js';
-import { DEFAULT_PERMISSION_MODE } from './permissions/mode.js';
+import type { ActionJudge } from './permissions/action-judge.js';
+import { toggledPermissionMode, type PermissionMode } from './permissions/mode.js';
 import type { PermissionBroker } from './permissions/prompt-broker.js';
 import { generateSessionId } from './persistence/sessions.js';
 import type { AuthResolver } from './providers/api-key-resolver.js';
@@ -86,7 +87,8 @@ export interface SessionOptions {
   providerManager: ProviderManager;
   credentialStore: CredentialStore;
   cwd: string;
-  yoloMode: boolean;
+  /** The permission mode the session starts in. */
+  permissionMode: PermissionMode;
   /**
    * The `--duplex` / `--no-duplex` flag, or undefined when neither was passed.
    * Undefined hands the decision to the `agentMode` config key.
@@ -126,7 +128,7 @@ export class Session {
   private readonly providerManager: ProviderManager;
   private readonly credentialStore: CredentialStore;
   private readonly cwd: string;
-  private yoloMode: boolean;
+  private permissionMode: PermissionMode;
   private readonly initialUtilityModelId: string | undefined;
   private readonly updateInfo: UpdateInfo | null;
   private readonly files: SessionFiles;
@@ -148,6 +150,7 @@ export class Session {
   private readonly auth: AuthResolver;
   private readonly sandbox: SessionSandbox;
   private readonly permissions: PermissionBroker;
+  private readonly judge: ActionJudge;
   private readonly elicitation: McpElicitationHandler;
   private readonly status: SessionStatusView;
   private readonly work: WorkTracker;
@@ -170,7 +173,7 @@ export class Session {
     this.providerManager = options.providerManager;
     this.credentialStore = options.credentialStore;
     this.cwd = options.cwd;
-    this.yoloMode = options.yoloMode;
+    this.permissionMode = options.permissionMode;
     this.initialUtilityModelId = options.initialUtilityModelId;
     this.updateInfo = options.updateInfo ?? null;
     const sessionId = options.resumeSessionId ?? generateSessionId();
@@ -213,7 +216,7 @@ export class Session {
       cliVersion: PKG_VERSION,
       getAgent,
       getApp,
-      getPermissionMode: () => (this.yoloMode ? 'bypass' : DEFAULT_PERMISSION_MODE),
+      getPermissionMode: () => this.permissionMode,
       getTitleManager: () => this.titleManager,
       getHookHandlers: () => this.hookHandlers,
       onWorkSettled: () => this.applyWorkSettledUi(),
@@ -225,6 +228,7 @@ export class Session {
     this.auth = services.auth;
     this.sandbox = services.sandbox;
     this.permissions = services.permissions;
+    this.judge = services.judge;
     this.elicitation = services.elicitation;
     this.status = services.status;
     this.work = services.work;
@@ -260,6 +264,7 @@ export class Session {
       onSubmit: (text) => this.handleInput(text),
       onAbort: () => this.abort(),
       onExit: () => this.shutdown(),
+      onTogglePermissionMode: () => this.togglePermissionMode(),
     };
     this.app = new App(callbacks, this.cwd, {
       display: this.display.get(),
@@ -377,6 +382,11 @@ export class Session {
           } finally {
             if (!this.shutdownPromise) void this.activity.recordAwaitingInput();
           }
+          return;
+        }
+        const hint = retiredCommandHint(cmdName);
+        if (hint) {
+          this.app?.transcript.addNotification('Unknown command', hint);
           return;
         }
       }
@@ -673,19 +683,28 @@ export class Session {
 
   /** What the assembly resolved to where it differs from the config. Read live. */
   getResolutionReport(): ResolutionNote[] { return this.status.resolutionReport(); }
-  getYoloMode(): boolean { return this.yoloMode; }
+  getPermissionMode(): PermissionMode { return this.permissionMode; }
   /** The facade mode in force, resolved at construction. See {@link agentMode}. */
   getAgentMode(): NonNullable<CortexAgentConfig['mode']> { return this.agentMode; }
-  setYoloMode(enabled: boolean): void {
-    this.yoloMode = enabled;
-    this.app?.updateStatus({ yoloMode: enabled });
+  /**
+   * Change the permission mode. A person's action only: the callers are the
+   * /permissions command and Shift+Tab, never a tool.
+   */
+  setPermissionMode(mode: PermissionMode): void {
+    this.permissionMode = mode;
+    this.app?.updateStatus({ permissionMode: mode });
+    void this.status.refreshEnvironment();
   }
+  /** Shift+Tab: between ask and auto, never into bypass. */
+  togglePermissionMode(): void { this.setPermissionMode(toggledPermissionMode(this.permissionMode)); }
   getPreferredEffort(): ThinkingLevel { return this.models.getPreferredEffort(); }
   getEffectiveEffort(): ThinkingLevel { return this.models.getEffectiveEffort(); }
   setPreferredEffort(level: ThinkingLevel): Promise<void> { return this.models.setPreferredEffort(level); }
 
   /** Reset the terminal title on a fresh-start signal (e.g. /clear). */
   resetTitle(): void { this.titleManager?.reset(); }
+  /** A fresh conversation: the classifier forgets what was asked and done. */
+  resetClassifier(): void { this.judge.reset(); }
   getSandboxRung(): SandboxRung { return this.sandbox.getRung(); }
   getSandboxStatus(): SandboxStatus | undefined { return this.sandbox.getStatus(); }
   getSandboxPolicy(): SandboxPolicy | undefined { return this.sandbox.getPolicy(); }

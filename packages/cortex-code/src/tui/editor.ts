@@ -11,6 +11,7 @@ export interface CustomEditorCallbacks {
   onToggleExpandAll: () => void;
   onSubAgentInput?: (data: string) => boolean;
   onInputActivity?: (kind: string) => void;
+  onTogglePermissionMode?: () => void;
 }
 
 /**
@@ -19,6 +20,7 @@ export interface CustomEditorCallbacks {
  * - Ctrl+C handling (single: clear, double: exit)
  * - Escape to abort
  * - Ctrl+E to toggle tool expand/collapse
+ * - Shift+Tab to switch between the ask and auto permission modes
  */
 export class CustomEditor extends Editor {
   /** The currently active inline prompt (tool permission or network access), if any. */
@@ -110,6 +112,12 @@ export class CustomEditor extends Editor {
     if (matchesKey(data, Key.ctrl('e'))) {
       this.callbacks.onInputActivity?.('toggle-expand');
       this.callbacks.onToggleExpand();
+      return;
+    }
+
+    if (matchesKey(data, 'shift+tab') && this.callbacks.onTogglePermissionMode) {
+      this.callbacks.onInputActivity?.('toggle-permission-mode');
+      this.callbacks.onTogglePermissionMode();
       return;
     }
 

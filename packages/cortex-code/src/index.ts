@@ -139,7 +139,7 @@ async function main(): Promise<void> {
       providerManager,
       credentialStore,
       cwd,
-      yoloMode: args.yolo,
+      permissionMode: args.yolo ? 'bypass' : 'auto',
       duplex: args.duplex,
       displayMode: args.display,
       initialEffort,

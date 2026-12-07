@@ -9,7 +9,7 @@ import { contextWindowCommand } from './context-window.js';
 import { resumeCommand, resumeAllCommand } from './resume.js';
 import { loginCommand } from './login.js';
 import { logoutCommand } from './logout.js';
-import { yoloCommand } from './yolo.js';
+import { permissionsCommand } from './permissions.js';
 import { effortCommand } from './effort.js';
 import { exitCommand } from './exit.js';
 import { debugCommand } from './debug.js';
@@ -42,9 +42,10 @@ export type CommandSession = Pick<Session,
   | 'getSandboxPolicy'
   | 'getSandboxRung'
   | 'getSandboxStatus'
-  | 'getYoloMode'
+  | 'getPermissionMode'
   | 'isSandboxConfigEnabled'
   | 'promptForUpdate'
+  | 'resetClassifier'
   | 'resetTitle'
   | 'resetUtilityModel'
   | 'resume'
@@ -52,7 +53,7 @@ export type CommandSession = Pick<Session,
   | 'setPreferredEffort'
   | 'setSandboxRung'
   | 'setUtilityModel'
-  | 'setYoloMode'
+  | 'setPermissionMode'
   | 'shutdown'
   | 'switchModel'
   | 'switchProvider'
@@ -85,6 +86,15 @@ export function getCommands(): Command[] {
   return [...commands.values()];
 }
 
+/** Removed commands, each with the line that points at what replaced it. */
+const RETIRED_COMMANDS: Readonly<Record<string, string>> = {
+  yolo: '/yolo was replaced by /permissions bypass.',
+};
+
+export function retiredCommandHint(name: string): string | undefined {
+  return Object.hasOwn(RETIRED_COMMANDS, name) ? RETIRED_COMMANDS[name] : undefined;
+}
+
 /**
  * Filter commands using pi-tui's fuzzyFilter.
  * Returns commands whose names fuzzy-match the query, sorted by score.
@@ -114,7 +124,7 @@ export function registerBuiltinCommands(): void {
   registerCommand(resumeAllCommand);
   registerCommand(loginCommand);
   registerCommand(logoutCommand);
-  registerCommand(yoloCommand);
+  registerCommand(permissionsCommand);
   registerCommand(effortCommand);
   registerCommand(exitCommand);
   registerCommand(debugCommand);

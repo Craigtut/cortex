@@ -178,7 +178,7 @@ export const sandboxCommand: Command = {
     };
 
     // Turning containment fully off is the one direction with real blast
-    // radius, so it confirms first (mirroring /yolo's first activation).
+    // radius, so it confirms first, as /permissions bypass does.
     // Every other rung change applies immediately.
     if (rung === 'off' && session.getSandboxRung() !== 'off') {
       const items: SelectItem[] = [

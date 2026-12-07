@@ -486,7 +486,7 @@ export function makeSession(cwd: string, overrides: Record<string, unknown> = {}
     providerManager: {} as never,
     credentialStore: {} as never,
     cwd,
-    yoloMode: false,
+    permissionMode: 'auto',
     initialEffort: 'medium',
     resumeSessionId: undefined,
     ...overrides,

@@ -77,3 +77,23 @@ describe('CustomEditor Ctrl+C handling', () => {
     expect(callbacks.onExit).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('CustomEditor Shift+Tab', () => {
+  it('toggles the permission mode and keeps the key out of the text', () => {
+    const onTogglePermissionMode = vi.fn();
+    const callbacks: CustomEditorCallbacks = {
+      onSubmit: vi.fn(), onAbort: vi.fn(), onExit: vi.fn(), onExitHint: vi.fn(),
+      onToggleExpand: vi.fn(), onToggleExpandAll: vi.fn(), onTogglePermissionMode,
+    };
+    const editor = new CustomEditor({} as never, {} as never, callbacks, '/tmp');
+    const passedOn = vi.spyOn(Object.getPrototypeOf(CustomEditor.prototype) as { handleInput: (d: string) => void }, 'handleInput');
+
+    editor.handleInput('x');
+    expect(passedOn).toHaveBeenCalledWith('x');
+    passedOn.mockClear();
+
+    editor.handleInput('shift+tab');
+    expect(onTogglePermissionMode).toHaveBeenCalledOnce();
+    expect(passedOn).not.toHaveBeenCalled();
+  });
+});

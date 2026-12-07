@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import chalk from 'chalk';
 import { StatusBar, type StatusBarState } from '../../src/tui/status.js';
 
 const stripAnsi = (s: string): string => s.replace(/\u001b\[[0-9;]*m/g, "");
@@ -56,6 +57,43 @@ describe('StatusBar sandbox indicator', () => {
       64,
     );
     expect(line).toContain('sandbox: workspace');
+  });
+});
+
+describe('StatusBar permission mode', () => {
+  it('shows ask and auto calmly', () => {
+    expect(renderStatus({ permissionMode: 'ask' })).toContain('ask mode');
+    expect(renderStatus({ permissionMode: 'auto' })).toContain('auto mode');
+  });
+
+  it('shows bypass loudly, in bold, where ask and auto are not', () => {
+    const saved = chalk.level;
+    chalk.level = 1;
+    try {
+      const render = (permissionMode: StatusBarState['permissionMode']) => {
+        const bar = new StatusBar();
+        bar.setState({ provider: 'anthropic', model: 'claude-fable-5', permissionMode });
+        const raw = bar.render(200)[0]!;
+        bar.destroy();
+        return raw;
+      };
+      expect(render('bypass')).toMatch(/\u001b\[1m(\u001b\[[0-9;]*m)*[^\u001b ]+ bypass/);
+      expect(render('auto')).toContain('auto mode');
+      expect(render('auto')).not.toMatch(/\u001b\[1m(\u001b\[[0-9;]*m)*auto mode/);
+    } finally {
+      chalk.level = saved;
+    }
+  });
+
+  it('keeps the badge when narrow width drops the effort segment', () => {
+    // Precondition: at this width the effort badge is gone.
+    const narrow = renderStatus({ permissionMode: 'bypass', sandboxRung: 'workspace', sandboxEnforcement: 'enforced', gitBranch: '' }, 64);
+    expect(narrow).not.toContain('E:Medium');
+    expect(narrow).toContain('bypass');
+    // Ask and auto give their width up with the effort badge.
+    const calm = renderStatus({ permissionMode: 'auto', sandboxRung: 'workspace', sandboxEnforcement: 'enforced', gitBranch: '' }, 64);
+    expect(calm).toContain('sandbox: workspace');
+    expect(calm).not.toContain('auto mode');
   });
 });
 

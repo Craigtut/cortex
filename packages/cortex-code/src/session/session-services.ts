@@ -134,7 +134,7 @@ export function createSessionServices(options: SessionServicesOptions): SessionS
     agentMode: options.agentMode,
     models,
     sandbox,
-    getYoloMode: () => options.getPermissionMode() === 'bypass',
+    getPermissionMode: options.getPermissionMode,
     getAgent,
     getApp,
   });
