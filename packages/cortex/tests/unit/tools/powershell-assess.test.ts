@@ -11,11 +11,21 @@ import { registryKeyPath, windowsPathRules } from '../../../src/tools/bash/asses
 import { loadPowerShellParser, type PowerShellParser } from '../../../src/tools/bash/parse/parse-powershell.js';
 
 // Everything here is a string judged by pure functions against a made-up
-// Windows machine, so it runs on any host. Nothing is executed.
+// Windows machine, so it runs on any host. Nothing is executed. The made-up
+// machine's file system resolves nothing, so a real Windows host's own file
+// system (which would resolve `PROGRA~1`) never decides a result.
 
 const PROJECT = 'C:\\work\\proj';
 const HOME = 'C:\\Users\\u';
-const CONTEXT: AssessContext = { cwd: PROJECT, projectRoots: [PROJECT], home: HOME, platform: 'win32' };
+const nothingResolves = (target: string): string => {
+  throw new Error(`ENOENT: ${target}`);
+};
+const CONTEXT: AssessContext = { cwd: PROJECT, projectRoots: [PROJECT], home: HOME, platform: 'win32', realpath: nothingResolves };
+/** Short names resolve as they do on a stock Windows install. */
+const resolvesProgramFiles = (target: string): string => {
+  if (/^C:\\PROGRA~1$/i.test(target)) return 'C:\\Program Files';
+  throw new Error(`ENOENT: ${target}`);
+};
 
 let parser: PowerShellParser;
 beforeAll(async () => {
@@ -296,6 +306,14 @@ describe('PowerShell command assessment (Windows)', () => {
       expect(unknown.concerns.map(found => found.kind)).toContain('destructive-unresolved-target');
       expect(unknown.humanOnly).toBe(true);
       expect(assess('Remove-Item -Recurse -Force C:\\PROGRA~1').humanOnly).toBe(true);
+    });
+
+    it('refuses a short name outright once the file system says it is a system directory', () => {
+      // Where nothing resolves it, the same command needs a person (above); resolved, it is the stricter refusal.
+      for (const command of ['Set-Content C:\\PROGRA~1\\x y', 'Remove-Item -Recurse -Force C:\\PROGRA~1']) {
+        expect(assess(command).refusal, command).toBeNull();
+        expect(assess(command, { realpath: resolvesProgramFiles }).refusal?.category, command).toBe('system-directory-write');
+      }
     });
   });
 

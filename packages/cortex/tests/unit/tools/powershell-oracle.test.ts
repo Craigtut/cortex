@@ -9,7 +9,10 @@ import { ORACLE_FIXTURES } from './powershell-oracle/fixtures.js';
 // Windows machine, `powershell-oracle/parse-with-powershell.ps1` writes how
 // `pwsh` and `powershell.exe` parse each fixture (parse only: no fixture is
 // ever run). Where those files exist, the front end's reading is compared
-// with them here; where they do not, the comparison is skipped.
+// with them here; where they do not, the comparison is skipped. The files from
+// the last Windows CI run are committed beside the script (CI keeps them as the
+// `powershell-oracle` artifact); after changing the fixtures, take the new ones
+// from that artifact.
 
 const file = (name: string) => fileURLToPath(new URL(`./powershell-oracle/${name}`, import.meta.url));
 
@@ -79,7 +82,9 @@ describe('the PowerShell oracle fixtures', () => {
   it('keeps the list the script reads in step with the fixtures', () => {
     const expected = `${JSON.stringify(ORACLE_FIXTURES, null, 2)}\n`;
     if (process.env['UPDATE_POWERSHELL_ORACLE'] === '1') writeFileSync(file('commands.json'), expected);
-    expect(readFileSync(file('commands.json'), 'utf8'), 'run with UPDATE_POWERSHELL_ORACLE=1 to regenerate commands.json').toBe(expected);
+    // A Windows checkout may turn the line endings into CRLF; the list is the same.
+    const written = readFileSync(file('commands.json'), 'utf8').replace(/\r\n/g, '\n');
+    expect(written, 'run with UPDATE_POWERSHELL_ORACLE=1 to regenerate commands.json').toBe(expected);
   });
 
   it('never runs a fixture: the script only calls the parser', () => {
@@ -89,6 +94,26 @@ describe('the PowerShell oracle fixtures', () => {
     expect(code).not.toMatch(/Invoke-Expression|\biex\b|Invoke-Command|Start-Process|\[scriptblock\]|\.Invoke\(|&\s*\$/i);
   });
 });
+
+/**
+ * Errors Windows PowerShell 5.1 gives for syntax PowerShell 7 added: `&&` and
+ * `||` between pipelines, and `&` to run in the background. The front end reads
+ * PowerShell 7's grammar. Windows PowerShell parses a whole script before it
+ * runs any of it, so a script it rejects runs nothing, and reading that script
+ * the way PowerShell 7 would can never misjudge something that runs.
+ */
+const NEWER_SYNTAX_ERRORS = new Set(['InvalidEndOfLine', 'AmpersandNotAllowed']);
+const coreOracle: Oracle | null = existsSync(file('oracle.core.json'))
+  ? JSON.parse(readFileSync(file('oracle.core.json'), 'utf8').replace(/^\uFEFF/, '')) as Oracle
+  : null;
+
+/** Windows PowerShell rejected it only for newer syntax, and PowerShell 7 parsed the same text cleanly. */
+function newerSyntaxOnly(oracle: Oracle, result: OracleResult): boolean {
+  if (oracle.edition !== 'desktop' || coreOracle === null) return false;
+  if (!result.errors.every(error => NEWER_SYNTAX_ERRORS.has(error))) return false;
+  const core = coreOracle.results.find(entry => entry.source === result.source);
+  return core !== undefined && core.errors.length === 0;
+}
 
 describe.each(['oracle.core.json', 'oracle.desktop.json'])('the PowerShell front end against %s', (name) => {
   const present = existsSync(file(name));
@@ -100,13 +125,17 @@ describe.each(['oracle.core.json', 'oracle.desktop.json'])('the PowerShell front
     oracle = JSON.parse(readFileSync(file(name), 'utf8').replace(/^\uFEFF/, '')) as Oracle;
   });
 
-  it.skipIf(!present)('covers the fixtures as they are now', () => {
+  // Only Windows can regenerate the files, and CI does so on every run before
+  // this test, so that is where they must match the fixtures exactly. Elsewhere
+  // the committed files are compared for the fixtures they cover.
+  it.skipIf(!present || process.platform !== 'win32')('covers the fixtures as they are now', () => {
     expect(oracle.results.map(result => result.source)).toEqual(ORACLE_FIXTURES);
   });
 
   it.skipIf(!present)('never reads as understood what PowerShell rejects', () => {
     const wrong = oracle.results
       .filter(result => result.errors.length > 0 && parser.parse(result.source).uncertain.length === 0)
+      .filter(result => !newerSyntaxOnly(oracle, result))
       .map(result => result.source);
     expect(wrong).toEqual([]);
   });
