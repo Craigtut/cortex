@@ -33,7 +33,7 @@ describe('JSON sink', () => {
     const sink = createJsonSink({ stdout, stderr });
     sink.started({
       cliVersion: '1', cwd: '/w', sessionId: 's', resumed: false,
-      permissions: 'deny-asks', sandbox: { rung: 'off', status: null }, maxCostUsd: null,
+      permissions: 'ask', sandbox: { rung: 'off', status: null }, maxCostUsd: null,
     });
     sink.event(reply(1, 'hi'));
     sink.notice('a diagnostic');

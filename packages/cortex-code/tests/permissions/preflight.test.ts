@@ -84,7 +84,7 @@ describe('preflightPermission', () => {
     });
   });
 
-  it('yolo allows non-catastrophic calls', async () => {
+  it('bypass allows non-catastrophic calls', async () => {
     const out = await preflightPermission('Bash', { command: 'ls' }, deps({ mode: 'bypass' }));
     expect(out.decision).toBe('allow');
   });
@@ -223,7 +223,7 @@ describe('preflightPermission', () => {
     expect(out.decision).toBe('prompt');
   });
 
-  it('sandbox escalation always prompts, even in yolo mode', async () => {
+  it('sandbox escalation always prompts, even in bypass mode', async () => {
     const out = await preflightPermission(
       BASH_ESCALATION_PERMISSION_NAME,
       { command: 'docker build .', escalateOutsideSandbox: true },
@@ -277,7 +277,7 @@ describe('preflightPermission', () => {
     expect(out.decision).toBe('block');
   });
 
-  it('blocks a Write to ~/.cortex even in yolo mode (config-integrity floor)', async () => {
+  it('blocks a Write to ~/.cortex even in bypass mode (config-integrity floor)', async () => {
     const out = await preflightPermission(
       'Write',
       { file_path: '/home/user/.cortex/workspaces/abc/settings.json' },
@@ -346,7 +346,7 @@ describe('preflightPermission: sandbox policy projection onto in-process file to
       ...overrides,
     });
 
-  it('blocks a Write to a denyWrite path even in yolo mode', async () => {
+  it('blocks a Write to a denyWrite path even in bypass mode', async () => {
     const out = await preflightPermission(
       'Write',
       { file_path: '/home/user/.zshrc' },
@@ -371,7 +371,7 @@ describe('preflightPermission: sandbox policy projection onto in-process file to
     expect(undo.decision).toBe('block');
   });
 
-  it('blocks a Read and an Edit under a denyRead path, even in yolo mode', async () => {
+  it('blocks a Read and an Edit under a denyRead path, even in bypass mode', async () => {
     const read = await preflightPermission(
       'Read',
       { file_path: '/home/user/.ssh/id_ed25519' },
@@ -477,7 +477,7 @@ describe('preflightPermission: positive writableRoots write floor', () => {
   const floorDeps = (overrides: Partial<PreflightDeps> = {}): PreflightDeps =>
     deps({ sandboxWritableRoots: ['/workspace'], ...overrides });
 
-  it('prompts on an out-of-workspace in-process Write even in yolo mode', async () => {
+  it('prompts on an out-of-workspace in-process Write even in bypass mode', async () => {
     // The sandboxed shell could never write there, so the in-process Write
     // must not ride bypass either. (A persistence location such as ~/.local/bin
     // is caught earlier, as a sensitive location.)
@@ -489,7 +489,7 @@ describe('preflightPermission: positive writableRoots write floor', () => {
     expect(out.decision).toBe('prompt');
   });
 
-  it('lets yolo auto-approve an in-workspace Write (floor is a no-op inside roots)', async () => {
+  it('lets bypass auto-approve an in-workspace Write (floor is a no-op inside roots)', async () => {
     const out = await preflightPermission(
       'Write',
       { file_path: '/workspace/src/x.ts' },
@@ -516,7 +516,7 @@ describe('preflightPermission: positive writableRoots write floor', () => {
     expect(out.decision).toBe('block');
   });
 
-  it('is a no-op when the sandbox is off (no writableRoots): yolo still allows', async () => {
+  it('is a no-op when the sandbox is off (no writableRoots): bypass still allows', async () => {
     // An ordinary file outside the project. (A folder on PATH such as
     // ~/.local/bin is a sensitive location, which asks a person in every
     // sandbox state: see preflight-sensitive.test.ts.)
@@ -528,7 +528,7 @@ describe('preflightPermission: positive writableRoots write floor', () => {
     expect(out.decision).toBe('allow');
   });
 
-  it('still applies at the Restricted rung (writableRoots present but empty): yolo does not auto-approve', async () => {
+  it('still applies at the Restricted rung (writableRoots present but empty): bypass does not auto-approve', async () => {
     // Restricted ships writableRoots: [] (write nowhere), which is NOT the same
     // as "sandbox off" (undefined). Every in-process write is outside the empty
     // root set, so the floor must prompt rather than let bypass approve a
@@ -614,7 +614,7 @@ describe('preflightPermission: sandbox denyRead projection onto Glob', () => {
   const globDeps = (overrides: Partial<PreflightDeps> = {}): PreflightDeps =>
     deps({ sandboxDenyRead: ['/home/user/.ssh'], ...overrides });
 
-  it('blocks a Glob whose explicit path is under a denyRead directory, even in yolo', async () => {
+  it('blocks a Glob whose explicit path is under a denyRead directory, even in bypass', async () => {
     const out = await preflightPermission(
       'Glob',
       { pattern: '*', path: '/home/user/.ssh' },
