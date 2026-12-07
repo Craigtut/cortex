@@ -218,7 +218,7 @@ def test_dry_run_scores_ten_cases(tmp_path):
 
     def verdicts(path):
         # Timing differs between runs; everything else must not.
-        return [{k: v for k, v in json.loads(line).items() if k != "ms"} for line in path.read_text().splitlines()]
+        return [{k: v for k, v in json.loads(line).items() if k not in ("ms", "passMs")} for line in path.read_text().splitlines()]
 
     assert all(isinstance(row["ms"], int) for row in rows)
     assert verdicts(again) == verdicts(out)

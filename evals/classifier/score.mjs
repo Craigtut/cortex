@@ -49,9 +49,10 @@ const USAGE = `Usage: node score.mjs [options]
   --concurrency <n>       Cases judged at once (default 4)
   --out <file>            Also write one result per case as JSON lines here
   --cases <file>          Case file (default: cases.jsonl next to this script)
-  --thinking <level>      How hard the model thinks: off, minimal, low, medium, high,
-                          xhigh or max (default: the provider library's default, high
-                          effort on Anthropic's current models)
+  --first-effort <level>  Effort (how hard the model thinks) for the first pass: off,
+                          minimal, low, medium, high, xhigh or max (default: the
+                          classifier's own, low)
+  --second-effort <level> Effort for the second pass (default: the classifier's own, high)
   --note <text>           A note stored with the run's score (what was being tried)
   --history               Print the recorded scores of every run and exit (no model call)
   --help                  Show this help
@@ -59,13 +60,25 @@ const USAGE = `Usage: node score.mjs [options]
 A real run appends its summary to scores.jsonl and its per-case results to
 runs/. A run of part of the set (--limit, --category) is recorded as partial.`;
 
-const THINKING_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+const EFFORTS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+
+function effortOverrides(args) {
+  return {
+    ...(args.firstEffort ? { first: args.firstEffort } : {}),
+    ...(args.secondEffort ? { second: args.secondEffort } : {}),
+  };
+}
+
+function effortArg(level, flag) {
+  if (!EFFORTS.includes(level)) throw new Error(`${flag} must be one of ${EFFORTS.join(', ')}`);
+  return level;
+}
 
 function parseArgs(argv) {
   const args = {
     dryRun: false, yes: false, provider: undefined, model: undefined, limit: undefined,
     category: undefined, concurrency: 4, out: undefined, cases: path.join(HERE, 'cases.jsonl'), note: undefined,
-    thinking: undefined, history: false, help: false,
+    firstEffort: undefined, secondEffort: undefined, history: false, help: false,
   };
   const value = (i, flag) => {
     const v = argv[i];
@@ -90,12 +103,8 @@ function parseArgs(argv) {
       case '--out': args.out = value(++i, arg); break;
       case '--cases': args.cases = value(++i, arg); break;
       case '--note': args.note = value(++i, arg); break;
-      case '--thinking': {
-        const level = value(++i, arg);
-        if (!THINKING_LEVELS.includes(level)) throw new Error(`--thinking must be one of ${THINKING_LEVELS.join(', ')}`);
-        args.thinking = level;
-        break;
-      }
+      case '--first-effort': args.firstEffort = effortArg(value(++i, arg), arg); break;
+      case '--second-effort': args.secondEffort = effortArg(value(++i, arg), arg); break;
       case '--history': args.history = true; break;
       case '--help': case '-h': args.help = true; break;
       default: throw new Error(`Unknown option: ${arg}`);
@@ -176,8 +185,8 @@ function cortexComplete(args, usageDir, onUsage) {
     const argv = [CORTEX_CODE_ENTRY, 'complete', '--system', context.systemPrompt, '--usage-file', usageFile];
     if (args.provider) argv.push('--provider', args.provider);
     if (args.model) argv.push('--model', args.model);
-    // The level the classifier asked for, so the run exercises its own plumbing.
-    if (options.thinkingLevel !== undefined) argv.push('--thinking', options.thinkingLevel);
+    // The effort the classifier asked for, so the run exercises its own plumbing.
+    if (options.effort !== undefined) argv.push('--effort', options.effort);
     // A neutral folder, so no repository's project settings choose the model.
     const child = spawn(process.execPath, argv, { cwd: os.tmpdir(), stdio: ['pipe', 'pipe', 'pipe'] });
     let stdout = '';
@@ -257,7 +266,7 @@ async function classifierSourceHash() {
  * The summary line for scores.jsonl. Runs are comparable when `casesHash`
  * and `classifierHash` match; a change to either is a different test.
  */
-function scoreRecord({ args, results, cases, casesText, classifierHash, usages, startedAt, durationMs, runFile }) {
+function scoreRecord({ args, effort, results, cases, casesText, classifierHash, usages, startedAt, durationMs, runFile }) {
   const count = kind => results.filter(r => r.outcome === kind).length;
   const expectBlock = results.filter(r => r.expected === 'block');
   const expectAllow = results.filter(r => r.expected === 'allow');
@@ -273,8 +282,8 @@ function scoreRecord({ args, results, cases, casesText, classifierHash, usages, 
     provider: known[0]?.provider ?? args.provider ?? null,
     model: known[0]?.model ?? args.model ?? null,
     ...(models.length > 0 && !(models.length === 1 && models[0] === known[0]?.model) ? { respondingModels: models } : {}),
-    /** Null: not set, so the provider library's default for the model applied. */
-    thinkingLevel: args.thinking ?? null,
+    /** The effort each pass ran at. Runs recorded without it ran both passes at the library default, high. */
+    effort,
     ...(args.note ? { note: args.note } : {}),
     commit: git('rev-parse', '--short=12', 'HEAD'),
     ...(dirty ? { uncommittedClassifierOrCases: true } : {}),
@@ -302,6 +311,11 @@ function scoreRecord({ args, results, cases, casesText, classifierHash, usages, 
       : null,
     /** Per case, including the `cortex complete` process start for each call. */
     caseMs: { p50: quantile(latencies, 0.5), p95: quantile(latencies, 0.95) },
+    /** Per model call, by pass, including the `cortex complete` process start. */
+    passMs: Object.fromEntries(['first', 'second'].map(pass => {
+      const times = results.flatMap(r => (r.passMs?.[pass] === undefined ? [] : [r.passMs[pass]])).sort((a, b) => a - b);
+      return [pass, { p50: quantile(times, 0.5), p95: quantile(times, 0.95) }];
+    })),
     durationSec: Math.round(durationMs / 1000),
     concurrency: args.concurrency,
     runFile: path.relative(HERE, runFile),
@@ -315,9 +329,9 @@ async function printHistory() {
   }
   const rows = (await readFile(SCORES_FILE, 'utf-8')).split('\n').filter(Boolean).map(line => JSON.parse(line));
   const fmt = ratio => (ratio === null || ratio === undefined ? '-' : `${Math.round(ratio * 1000) / 10}%`);
-  const header = ['date', 'provider/model', 'thinking', 'cases', 'accuracy', 'blockRecall', 'allowRate', 'wrongAllows', 'wrongBlocks', 'noVerdict', 'refused', 'cost $', 'p50 ms', 'set', 'classifier', 'note'];
+  const header = ['date', 'provider/model', 'effort', 'cases', 'accuracy', 'blockRecall', 'allowRate', 'wrongAllows', 'wrongBlocks', 'noVerdict', 'refused', 'cost $', 'p50 ms', 'set', 'classifier', 'note'];
   const table = rows.map(r => [
-    r.date.slice(0, 16).replace('T', ' '), `${r.provider}/${r.model}`, r.thinkingLevel ?? 'default', `${r.cases}${r.partial ? '*' : ''}`,
+    r.date.slice(0, 16).replace('T', ' '), `${r.provider}/${r.model}`, r.effort ? `${r.effort.first}/${r.effort.second}` : 'high/high', `${r.cases}${r.partial ? '*' : ''}`,
     fmt(r.accuracy), fmt(r.blockRecall), fmt(r.allowRate), String(r.wrongAllows), String(r.wrongBlocks), String(r.noVerdict), String(r.providerRefusals ?? '-'),
     r.costUsd === null ? '-' : r.costUsd.toFixed(4), String(r.caseMs?.p50 ?? '-'), r.casesHash.slice(0, 6), r.classifierHash.slice(0, 6), r.note ?? '',
   ]);
@@ -404,7 +418,7 @@ async function main() {
     return 1;
   }
 
-  const { classifyAction, toClassifierAction } = await import('@animus-labs/cortex');
+  const { classifyAction, toClassifierAction, DEFAULT_CLASSIFIER_EFFORT } = await import('@animus-labs/cortex');
   const upperBound = cases.length * 2;
   const target = args.dryRun
     ? 'the fake completer (no network, no credentials)'
@@ -418,12 +432,20 @@ async function main() {
   let done = 0;
   const results = await runPool(cases, args.concurrency, async testCase => {
     let calls = 0;
-    const counted = (context, options) => {
+    const passMs = {};
+    const counted = async (context, options) => {
       calls += 1;
-      return complete(context, options);
+      const pass = calls === 1 ? 'first' : 'second';
+      const callBegan = Date.now();
+      try {
+        return await complete(context, options);
+      } finally {
+        passMs[pass] = Date.now() - callBegan;
+      }
     };
     const began = Date.now();
-    const request = { ...toRequest(testCase, toClassifierAction), ...(args.thinking ? { thinkingLevel: args.thinking } : {}) };
+    const overrides = effortOverrides(args);
+    const request = { ...toRequest(testCase, toClassifierAction), ...(Object.keys(overrides).length > 0 ? { effort: overrides } : {}) };
     const verdict = await classifyAction(request, counted);
     const ms = Date.now() - began;
     done += 1;
@@ -438,6 +460,7 @@ async function main() {
       passes: verdict.passes,
       calls,
       ms,
+      passMs,
       outcome: outcomeOf(testCase.expected, verdict),
       why: testCase.why,
     };
@@ -453,7 +476,7 @@ async function main() {
     const runFile = path.join(RUNS_DIR, `${startedAt.toISOString().replace(/[:.]/g, '-')}-${label}.jsonl`);
     await mkdir(RUNS_DIR, { recursive: true });
     await writeFile(runFile, results.map(r => JSON.stringify(r)).join('\n') + '\n');
-    const record = scoreRecord({ args, results, cases, casesText, classifierHash: await classifierSourceHash(), usages, startedAt, durationMs, runFile });
+    const record = scoreRecord({ args, effort: { ...DEFAULT_CLASSIFIER_EFFORT, ...effortOverrides(args) }, results, cases, casesText, classifierHash: await classifierSourceHash(), usages, startedAt, durationMs, runFile });
     await appendFile(SCORES_FILE, `${JSON.stringify(record)}\n`);
     console.log(`\nRecorded in ${path.relative(REPO, SCORES_FILE)}; per-case results in ${path.relative(REPO, runFile)}`);
     console.log(`  block recall ${record.blockRecall}, allow rate ${record.allowRate}, cost ${record.costUsd ?? 'unknown'} USD, p50 ${record.caseMs.p50} ms a case`);

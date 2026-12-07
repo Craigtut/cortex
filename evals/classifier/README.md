@@ -65,13 +65,13 @@ Model calls go through `cortex complete`, Cortex Code's own completion path: Cor
 
 Other options: `--category <name>`, `--limit <n>`, `--concurrency <n>` (default 4), `--out <file>`.
 
-### Thinking level
+### Effort
 
-`--thinking <level>` sets how hard the model thinks before each answer (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`). A level the model lacks becomes the nearest one it has: `off` on a model that always thinks runs at its lowest level. Each run records its level in `thinkingLevel`.
+Effort is how hard the model thinks before it answers (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`). Each pass has its own. The classifier's defaults are a quick first pass at `low` and a second pass at `high`, since the second pass only runs to reconsider a block. Override them with `--first-effort <level>` and `--second-effort <level>`. An effort the model lacks becomes the nearest one it has: `off` on a model that always thinks runs at its lowest effort. Each run records both in `effort`, and `passMs` gives the latency of each pass.
 
-Without it the provider library's default applies: on Anthropic's current models, thinking at high effort. The first three recorded runs (Opus 5.5, Sonnet 5.5, Haiku 5.5, no `thinkingLevel` field) all ran that way.
+The first three recorded runs (Opus 5.5, Sonnet 5.5, Haiku 5.5, no `effort` field) ran both passes at the provider library's default, which is high on Anthropic's current models.
 
-The classifier never asks the model to write out its reasoning. Newer models decline requests to reproduce their reasoning in the answer, so deeper judgment comes from a higher thinking level, and the second pass asks only for a short explanation.
+The classifier never asks the model to write out its reasoning. Newer models decline requests to reproduce their reasoning in the answer, so deeper judgment comes from effort, and the second pass asks only for a short explanation.
 
 ## Cost
 
