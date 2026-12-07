@@ -90,17 +90,19 @@ function selectByValue(list: SelectList, value: string): void {
 }
 
 describe('provider setup API-key entry (real pi-tui Input)', () => {
-  it('submits the typed key on Enter', async () => {
+  it('submits the typed key and lets Escape return from More to the latest models', async () => {
     const tui: TUI = new TuiMainScreen(stubTerminal());
+    const newest = { id: 'claude-haiku-4-5', name: 'Haiku 4.5' };
+    const older = { id: 'claude-3-haiku', name: 'Haiku 3' };
     const providerManager = {
-      // Resolving 'invalid' keeps the flow from advancing past validation into
-      // model listing; the assertion here is about what validateApiKey RECEIVES.
-      validateApiKey: vi.fn(async () => ({ status: 'invalid' as const })),
-      listModels: vi.fn(async () => []),
+      validateApiKey: vi.fn(async () => ({ status: 'valid' as const })),
+      listModels: vi.fn(async (_provider: string, options?: { includeAll?: boolean }) =>
+        options?.includeAll ? [older, newest] : [newest],
+      ),
     };
     const credentialStore = { setProvider: vi.fn(async () => {}), setDefaults: vi.fn(async () => {}) };
 
-    void runSetupInOverlay(tui as never, providerManager as never, credentialStore as never);
+    const done = runSetupInOverlay(tui, providerManager as never, credentialStore as never);
     await settle();
 
     const tierList = findLast<SelectList>(tui, n => n instanceof SelectList);
@@ -126,5 +128,57 @@ describe('provider setup API-key entry (real pi-tui Input)', () => {
     await settle();
 
     expect(providerManager.validateApiKey).toHaveBeenCalledWith('anthropic', key);
+    expect(providerManager.listModels).toHaveBeenCalledWith('anthropic', { accountSpecific: true, includeAll: true });
+
+    const currentList = () => findLast<SelectList>(tui, n => n instanceof SelectList)!;
+    expect(currentList().render(80).join('\n')).toContain('More models (1)');
+    expect(currentList().render(80).join('\n')).not.toContain(older.id);
+    currentList().handleInput('\x1b[B');
+    currentList().handleInput('\r');
+    expect(currentList().render(80).join('\n')).toContain(older.id);
+    expect(credentialStore.setDefaults).not.toHaveBeenCalled();
+
+    currentList().handleInput('\x1b');
+    expect(currentList().render(80).join('\n')).toContain(newest.id);
+    expect(providerManager.validateApiKey).toHaveBeenCalledOnce();
+    expect(providerManager.listModels).toHaveBeenCalledOnce();
+    currentList().handleInput('\r');
+    await expect(done).resolves.toEqual({ provider: 'anthropic', method: 'api_key', model: newest.id });
+  });
+});
+
+describe('custom setup model selection', () => {
+  it.each([true, false])('keeps endpoint models unfiltered or accepts manual entry (advertised: %s)', async (advertised) => {
+    const tui: TUI = new TuiMainScreen(stubTerminal());
+    const providerManager = { createCustomModel: vi.fn(async () => ({})), listModels: vi.fn() };
+    const credentialStore = { setProvider: vi.fn(async () => {}), setDefaults: vi.fn(async () => {}) };
+    const fetchModels = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({
+      data: advertised ? [{ id: 'gpt-4.1' }, { id: 'gpt-5.1' }] : [],
+    }));
+
+    try {
+      const done = runSetupInOverlay(tui, providerManager as never, credentialStore as never);
+      await settle();
+      selectByValue(findLast<SelectList>(tui, n => n instanceof SelectList)!, 'custom');
+      const input = () => findLast<Input>(tui, n => n instanceof Input)!;
+      input().setValue('http://localhost:1234/v1');
+      input().handleInput('\r');
+      input().handleInput('\r');
+      await settle();
+
+      if (advertised) {
+        const list = findLast<SelectList>(tui, n => n instanceof SelectList)!;
+        expect(list.render(80).join('\n')).toContain('gpt-5.1');
+        expect(list.render(80).join('\n')).not.toContain('More models');
+        selectByValue(list, 'gpt-4.1');
+      } else {
+        input().setValue('gpt-4.1');
+        input().handleInput('\r');
+      }
+      await expect(done).resolves.toMatchObject({ provider: 'custom', method: 'custom', model: 'gpt-4.1' });
+      expect(providerManager.listModels).not.toHaveBeenCalled();
+    } finally {
+      fetchModels.mockRestore();
+    }
   });
 });

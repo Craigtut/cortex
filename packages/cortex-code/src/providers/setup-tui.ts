@@ -28,6 +28,7 @@ import { ProviderManager, type CortexModel, PROVIDER_REGISTRY, OAUTH_PROVIDER_ID
 import { ProviderSetupFlow, type SetupResult, type SetupStep } from './setup.js';
 import { detectOllama } from './ollama.js';
 import { resolveConfiguredModel } from './model-resolution.js';
+import { buildModelPickerPages, listModelPickerCatalog, MODEL_PICKER_PAGE_SIZE } from './model-picker-catalog.js';
 import type { CortexCodeConfig } from '../config/config.js';
 import { CredentialStore, type CredentialEntry } from '../config/credentials.js';
 import { renderOAuthCallbackPage } from './oauth-callback-page.js';
@@ -116,33 +117,16 @@ class SetupRenderer {
       case 'provider-selection':
       case 'ollama-models':
       case 'model-selection': {
-        if (step.message) {
-          this.contentContainer.addChild(new Text(`  ${colors.white(step.message)}`, 0, 0));
-          this.contentContainer.addChild(new Spacer(1));
-        }
-
-        const items: SelectItem[] = (step.options ?? []).map(o => {
-          const item: SelectItem = { value: o.value, label: o.label };
-          if (o.description) item.description = o.description;
-          return item;
-        });
-
-        const list = new SelectList(items, Math.min(items.length, 12), selectListTheme);
-        list.onSelect = (item) => {
-          const nextStep = this.flow.advance(item.value);
-          this.handleStep(nextStep);
-        };
-        list.onCancel = () => {
-          const currentStep = this.flow.getCurrentStep();
-          if (currentStep.type === 'tier-selection') {
-            this.onCancel();
-          } else {
-            this.renderStep(this.flow.goBack());
-          }
-        };
-
-        this.contentContainer.addChild(list);
-        this.focus(list);
+        this.renderOptions(step.message, step.options ?? [],
+          item => this.handleStep(this.flow.advance(item.value)),
+          () => {
+            if (step.type === 'tier-selection') {
+              this.onCancel();
+            } else {
+              this.renderStep(this.flow.goBack());
+            }
+          },
+        );
         break;
       }
 
@@ -194,19 +178,7 @@ class SetupRenderer {
               this.contentContainer.addChild(new Spacer(1));
               this.paint();
 
-              try {
-                const models = await this.providerManager.listModels(provider, { accountSpecific: true });
-                const modelStep = this.flow.advance('valid');
-                modelStep.options = models.map(m => {
-                  const opt: { value: string; label: string; description?: string } = { value: m.id, label: m.id };
-                  if (m.name !== m.id) opt.description = m.name;
-                  return opt;
-                });
-                this.renderStep(modelStep);
-              } catch {
-                const modelStep = this.flow.advance('valid');
-                this.renderStep(modelStep);
-              }
+              await this.selectProviderModel(provider, 'valid');
             } else {
               this.contentContainer.clear();
               this.contentContainer.addChild(new Text(`  ${colors.error('\u2717')} Invalid API key: ${result.message ?? 'validation failed'}`, 0, 0));
@@ -262,19 +234,7 @@ class SetupRenderer {
           this.contentContainer.addChild(new Spacer(1));
           this.paint();
 
-          try {
-            const models = await this.providerManager.listModels(provider, { accountSpecific: true });
-            const modelStep = this.flow.advance('oauth-complete');
-            modelStep.options = models.map(m => {
-              const opt: { value: string; label: string; description?: string } = { value: m.id, label: m.id };
-              if (m.name !== m.id) opt.description = m.name;
-              return opt;
-            });
-            this.renderStep(modelStep);
-          } catch {
-            const modelStep = this.flow.advance('oauth-complete');
-            this.renderStep(modelStep);
-          }
+          await this.selectProviderModel(provider, 'oauth-complete');
         }).catch((err) => {
           loader.stop();
           this.contentContainer.clear();
@@ -374,6 +334,49 @@ class SetupRenderer {
       case 'complete':
         break;
     }
+  }
+
+  private renderOptions(
+    message: string | undefined,
+    items: SelectItem[],
+    onSelect: (item: SelectItem) => void,
+    onCancel: () => void,
+  ): void {
+    if (message) {
+      this.contentContainer.addChild(new Text(`  ${colors.white(message)}`, 0, 0));
+      this.contentContainer.addChild(new Spacer(1));
+    }
+    const list = new SelectList(items, Math.min(items.length, MODEL_PICKER_PAGE_SIZE), selectListTheme);
+    list.onSelect = onSelect;
+    list.onCancel = onCancel;
+    this.contentContainer.addChild(list);
+    this.focus(list);
+  }
+
+  private async selectProviderModel(provider: string, authResult: string): Promise<void> {
+    const models = await listModelPickerCatalog(this.providerManager, provider).catch(() => []);
+    const step = this.flow.advance(authResult);
+    const { items, moreItems, moreItem, backItem } = buildModelPickerPages(provider, models, model => ({
+      value: model.id,
+      label: model.id,
+      ...(model.name !== model.id ? { description: model.name } : {}),
+    }));
+
+    const show = (more: boolean) => {
+      this.contentContainer.clear();
+      this.renderOptions(more ? 'More models:' : step.message, more ? moreItems : items,
+        item => {
+          if (item === moreItem) show(true);
+          else if (item === backItem) show(false);
+          else this.handleStep(this.flow.advance(item.value));
+        },
+        () => {
+          if (more) show(false);
+          else this.renderStep(this.flow.goBack());
+        },
+      );
+    };
+    show(false);
   }
 
   private handleStep(step: SetupStep): void {

@@ -4,7 +4,7 @@ import { compactContext } from './compact.js';
 import { selectListTheme } from '../tui/theme.js';
 import { OverlayBox } from '../tui/overlay-box.js';
 import { detectOllama, getOllamaContextWindow } from '../providers/ollama.js';
-import { splitModelCatalog } from '../providers/model-picker-catalog.js';
+import { buildModelPickerPages, listModelPickerCatalog, MODEL_PICKER_PAGE_SIZE } from '../providers/model-picker-catalog.js';
 import { log } from '../logger.js';
 
 // ---------------------------------------------------------------------------
@@ -155,7 +155,7 @@ async function showModelPicker(
       const timeoutPromise = new Promise<never>((_, reject) => {
         timeout = setTimeout(() => reject(new Error('timed out')), 10_000);
       });
-      models = await Promise.race([pm.listModels(provider, { accountSpecific: true, includeAll: true }), timeoutPromise]);
+      models = await Promise.race([listModelPickerCatalog(pm, provider), timeoutPromise]);
     }
   } catch (err) {
     log.error('/model: listModels failed', { error: err instanceof Error ? err.message : String(err) });
@@ -191,27 +191,19 @@ async function showModelPicker(
     label: `Auto (${session.getAgent()?.getAutoResolvedUtilityModel().modelId ?? provider})${currentModelId ? '' : ' \u2190 current'}`,
   } : undefined;
   const current = models.find(model => model.id === currentModelId);
-  const { latest, more } = splitModelCatalog(provider, models);
-  const items: SelectItem[] = [];
+  const pinned: SelectItem[] = [];
   if (currentModelId) {
-    items.push(toItem(current ?? { id: currentModelId, name: currentModelId, contextWindow: 0 }, true));
+    pinned.push(toItem(current ?? { id: currentModelId, name: currentModelId, contextWindow: 0 }, true));
   }
-  if (auto) items.push(auto);
-  const pinnedCount = items.length;
-  items.push(...latest.filter(model => model.id !== currentModelId).map(model => toItem(model)));
-
-  const remaining = more.filter(model => model.id !== currentModelId).map(model => toItem(model));
-  const moreItem: SelectItem = { value: '__more__', label: `More models (${remaining.length})` };
-  const back: SelectItem = { value: '__back__', label: 'Back to model list' };
-  if (remaining.length > 0) {
-    // Keep More visible on the first page of large catalogs.
-    items.splice(items.length < 12 ? items.length : pinnedCount, 0, moreItem);
-  }
+  if (auto) pinned.push(auto);
+  const { items, moreItems, moreItem, backItem } = buildModelPickerPages(
+    provider, models, model => toItem(model), pinned, currentModelId,
+  );
 
   const title = tier === 'utility' ? `${provider} Utility Models` : `${provider} Models`;
   const pick = (rows: SelectItem[], title: string, onEscape: SelectItem | null = null) =>
     new Promise<SelectItem | null>((resolve) => {
-      const list = new SelectList(rows, Math.min(rows.length, 12), selectListTheme);
+      const list = new SelectList(rows, Math.min(rows.length, MODEL_PICKER_PAGE_SIZE), selectListTheme);
       const finish = (item: SelectItem | null) => {
         handle.hide();
         resolve(item);
@@ -228,8 +220,8 @@ async function showModelPicker(
 
   let item = await pick(items, title);
   while (item === moreItem) {
-    item = await pick([back, ...remaining], `${title} · More`, back);
-    if (item === back) item = await pick(items, title);
+    item = await pick(moreItems, `${title} · More`, backItem);
+    if (item === backItem) item = await pick(items, title);
   }
   app.focusEditor();
 

@@ -1,3 +1,12 @@
+import type { ProviderManager } from '@animus-labs/cortex';
+import type { SelectItem } from '@earendil-works/pi-tui';
+
+export const MODEL_PICKER_PAGE_SIZE = 12;
+
+export async function listModelPickerCatalog(manager: ProviderManager, provider: string) {
+  return manager.listModels(provider, { accountSpecific: true, includeAll: true });
+}
+
 interface ModelGeneration {
   family: string;
   version: readonly number[];
@@ -88,4 +97,24 @@ export function splitModelCatalog<T extends { id: string }>(provider: string, mo
     (isLatest ? latest : more).push(model);
   }
   return { latest, more };
+}
+
+export function buildModelPickerPages<T extends { id: string }>(
+  provider: string,
+  models: readonly T[],
+  toItem: (model: T) => SelectItem,
+  pinned: SelectItem[] = [],
+  currentModelId?: string,
+) {
+  const { latest, more } = splitModelCatalog(provider, models);
+  const notCurrent = (model: T) => model.id !== currentModelId;
+  const items = [...pinned, ...latest.filter(notCurrent).map(toItem)];
+  const remaining = more.filter(notCurrent).map(toItem);
+  const moreItem: SelectItem = { value: '__more__', label: `More models (${remaining.length})` };
+  const backItem: SelectItem = { value: '__back__', label: 'Back to model list' };
+  if (remaining.length > 0) {
+    // Keep More visible on the first page of large catalogs.
+    items.splice(items.length < MODEL_PICKER_PAGE_SIZE ? items.length : pinned.length, 0, moreItem);
+  }
+  return { items, moreItems: [backItem, ...remaining], moreItem, backItem };
 }

@@ -191,7 +191,10 @@ describe('provider setup overlay repaints', () => {
           };
         }),
       ),
-      listModels: vi.fn(async () => [{ id: 'claude-opus-4-8', name: 'Claude Opus 4.8' }]),
+      listModels: vi.fn(async () => [
+        { id: 'claude-opus-4-6', name: 'Claude Opus 4.6' },
+        { id: 'claude-opus-4-8', name: 'Claude Opus 4.8' },
+      ]),
     };
     const credentialStore = { setProvider: vi.fn(async () => {}), setDefaults: vi.fn(async () => {}) };
 
@@ -212,14 +215,27 @@ describe('provider setup overlay repaints', () => {
     expect(credentialStore.setProvider).toHaveBeenCalled();
     expect(loader.stopped).toBe(true);
     const modelList = selectLists.at(-1)!;
-    expect(modelList.items.map(i => i.value)).toEqual(['claude-opus-4-8']);
+    expect(modelList.items.map(i => i.label)).toEqual(['claude-opus-4-8', 'More models (1)']);
+    expect(providerManager.listModels).toHaveBeenCalledWith('anthropic', { accountSpecific: true, includeAll: true });
 
     // And the screen was told about it. Without this, everything above is true
     // while the terminal still shows the loader's final frame.
     expect(renderCalls.count).toBeGreaterThan(loader.rendersAtStop!);
 
-    choose(modelList, 'claude-opus-4-8');
-    await expect(done).resolves.toMatchObject({ provider: 'anthropic', model: 'claude-opus-4-8' });
+    const more = modelList.items[1]!;
+    modelList.onSelect!(more);
+    const older = selectLists.at(-1)!;
+    expect(older.items.map(i => i.label)).toEqual(['Back to model list', 'claude-opus-4-6']);
+    older.onSelect!(older.items[0]!);
+    expect(selectLists.at(-1)!.items).toEqual(modelList.items);
+    selectLists.at(-1)!.onSelect!(more);
+    expect(providerManager.initiateOAuth).toHaveBeenCalledOnce();
+    expect(providerManager.listModels).toHaveBeenCalledOnce();
+    expect(credentialStore.setDefaults).not.toHaveBeenCalled();
+
+    choose(selectLists.at(-1)!, 'claude-opus-4-6');
+    await expect(done).resolves.toEqual({ provider: 'anthropic', method: 'oauth', model: 'claude-opus-4-6' });
+    expect(credentialStore.setDefaults).toHaveBeenCalledWith('anthropic', 'claude-opus-4-6');
   });
 
   it('paints the failure when OAuth rejects', async () => {
