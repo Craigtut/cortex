@@ -1,5 +1,5 @@
 import { homedir } from 'node:os';
-import { sep } from 'node:path';
+import { dirname, resolve, sep } from 'node:path';
 import {
   assessBashCommand,
   BASH_ESCALATION_PERMISSION_NAME,
@@ -47,6 +47,12 @@ export type PreflightOutcome =
        * its "yes" is not needed to protect anything else).
        */
       ifBlocked: 'block' | 'ask';
+      /**
+       * Set for a Read outside the project: the file, with links followed.
+       * When the classifier allows the read, the caller may remember the
+       * file's folder so later reads there are not judged again.
+       */
+      readTarget?: string;
     };
 
 export interface PreflightDeps {
@@ -59,6 +65,12 @@ export interface PreflightDeps {
    * skips the classifier, so such a rule would switch it off.
    */
   matchRule: (toolName: string, toolArgs: unknown, options?: { narrowOnly?: boolean }) => Promise<PermissionDecision | null>;
+  /**
+   * Folders outside the project a file tool may read without asking: `roots`
+   * at any depth (toolchain folders), `directories` for the files directly in
+   * them (granted earlier this session). Absent: only the project.
+   */
+  readGrants?: { roots: readonly string[]; directories: readonly string[] };
   /** True when the call is a read-only op contained in the workspace. */
   isReadOnlyInProject: (toolName: string, toolArgs: unknown) => Promise<boolean>;
   /** Home directory override; defaults to os.homedir(). Injectable for tests. */
@@ -180,7 +192,7 @@ function targetsProtectedPath(candidates: string[], protectedPaths: readonly str
  * canonicalized too, so a symlinked workspace root (/workspace -> /private/...)
  * still contains its own files.
  */
-function isWithinWritableRoots(candidates: string[], roots: readonly string[]): boolean {
+function isWithinRoots(candidates: string[], roots: readonly string[]): boolean {
   const resolvedRoots = roots.flatMap((r) => [r, realpathOrSelf(r)]).map(normalizeBoundary);
   for (const c of candidates) {
     const cf = foldPathCase(c);
@@ -402,7 +414,7 @@ export async function preflightPermission(
     const target = fileToolTarget(toolArgs);
     if (target) {
       const candidates = resolvedTargetCandidates(target, deps.cwd);
-      if (!isWithinWritableRoots(candidates, writableRoots)) {
+      if (!isWithinRoots(candidates, writableRoots)) {
         const rule = await deps.matchRule(toolName, toolArgs);
         if (rule === 'deny') return { decision: 'block', reason: 'Denied by permission rule' };
         if (rule === 'allow') return { decision: 'allow' };
@@ -471,6 +483,10 @@ export async function preflightPermission(
   // Reading what a background task printed changes nothing.
   if (toolName === TOOL_NAMES.TaskOutput && taskAction(toolArgs) === 'poll') return { decision: 'allow' };
   if (concerns.length === 0 && await deps.isReadOnlyInProject(toolName, toolArgs)) return { decision: 'allow' };
+  // A read where reading was granted: a toolchain folder, or a folder the
+  // classifier has already allowed a read from this session. Credential
+  // stores were stopped at 1d, deny rules at 2.
+  if (SANDBOX_BROAD_READ_TOOLS.has(toolName) && readIsGranted(toolName, toolArgs, deps)) return { decision: 'allow' };
 
   // 4b. When the network policy gates each fetch by host (one decision shared
   //     with shell egress), that gate is the control and the tool call runs.
@@ -490,7 +506,10 @@ export async function preflightPermission(
     if (IN_PROCESS_WRITE_TOOLS.has(toolName)) {
       return outside === null ? { decision: 'allow' } : { decision: 'judge', notes: [outside], ifBlocked: 'block' };
     }
-    if (SANDBOX_BROAD_READ_TOOLS.has(toolName) && outside !== null) return { decision: 'judge', notes: [outside], ifBlocked: 'block' };
+    if (SANDBOX_BROAD_READ_TOOLS.has(toolName) && outside !== null) {
+      const readTarget = toolName === TOOL_NAMES.Read ? realpathOrSelf(resolvedReadTarget(toolName, toolArgs, deps.cwd)) : null;
+      return { decision: 'judge', notes: [outside], ifBlocked: 'block', ...(readTarget ? { readTarget } : {}) };
+    }
     if (toolName === 'WebFetch') return { decision: 'judge', ifBlocked: 'block' };
     // An MCP tool or anything else: what it does is not known here.
     return { decision: 'prompt' };
@@ -510,16 +529,40 @@ function taskInput(toolName: string, toolArgs: unknown): string | null {
   return String((toolArgs as Record<string, unknown>)['input'] ?? '');
 }
 
+/** What a file tool reads or writes: the file, or the folder a search starts from. '' when the call names none. */
+function resolvedReadTarget(toolName: string, toolArgs: unknown, cwd: string): string {
+  if (toolName === TOOL_NAMES.Glob) return globSearchRoot(toolArgs, cwd);
+  if (toolName === TOOL_NAMES.Grep) return grepSearchRoot(toolArgs, cwd);
+  const target = fileToolTarget(toolArgs);
+  return target ? resolve(cwd, target) : '';
+}
+
+/**
+ * True when every form of a read's target (as written and with links
+ * followed) is inside a granted root, or, for a single file, directly in a
+ * granted folder. A search is never covered by a folder grant: it reads
+ * everything below.
+ */
+function readIsGranted(toolName: string, toolArgs: unknown, deps: PreflightDeps): boolean {
+  const grants = deps.readGrants;
+  if (!grants) return false;
+  const target = resolvedReadTarget(toolName, toolArgs, deps.cwd);
+  if (!target) return false;
+  const candidates = resolvedTargetCandidates(target, deps.cwd);
+  if (grants.roots.length > 0 && isWithinRoots(candidates, grants.roots)) return true;
+  if (toolName !== TOOL_NAMES.Read || grants.directories.length === 0) return false;
+  const folders = new Set(grants.directories.flatMap(folder => [folder, realpathOrSelf(folder)]).map(foldPathCase));
+  return candidates.every(candidate => folders.has(foldPathCase(dirname(candidate))));
+}
+
 /**
  * A plain sentence when a file tool's target is outside the project, else
  * null. Links are followed, so a link in the project that points out of it
  * counts as outside.
  */
 function outsideProjectNote(toolName: string, toolArgs: unknown, cwd: string): string | null {
-  const target = toolName === 'Glob' ? globSearchRoot(toolArgs, cwd)
-    : toolName === 'Grep' ? grepSearchRoot(toolArgs, cwd)
-      : fileToolTarget(toolArgs);
+  const target = resolvedReadTarget(toolName, toolArgs, cwd);
   if (!target) return null;
-  if (isWithinWritableRoots(resolvedTargetCandidates(target, cwd), [cwd])) return null;
+  if (isWithinRoots(resolvedTargetCandidates(target, cwd), [cwd])) return null;
   return `It ${IN_PROCESS_WRITE_TOOLS.has(toolName) ? 'writes' : 'reads'} outside the project: ${target}.`;
 }

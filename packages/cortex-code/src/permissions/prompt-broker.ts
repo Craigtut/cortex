@@ -8,6 +8,7 @@
  * companion app can answer out-of-band through the session's decision files.
  */
 
+import { homedir } from 'node:os';
 import type {
   CortexToolPermissionResult,
   NetworkAccessDecision,
@@ -26,6 +27,7 @@ import { PermissionRuleManager } from './rules.js';
 import { PromptLock } from './prompt-lock.js';
 import { preflightPermission, type PreflightDeps } from './preflight.js';
 import type { ActionJudge } from './action-judge.js';
+import { ReadGrants } from './read-grants.js';
 import type { PermissionMode } from './mode.js';
 import { isPathWithinRealCwd } from './path-containment.js';
 import {
@@ -61,6 +63,8 @@ export interface PermissionBrokerDeps {
   sandbox: { getStatus(): SandboxStatus | undefined; getPolicy(): SandboxPolicy | undefined };
   getApp: () => Pick<App, 'showPermissionPrompt' | 'showNetworkPrompt'> | null;
   getMode: () => PermissionMode;
+  /** Defaults to the current user's home directory. */
+  home?: string;
   /** The action classifier and the record it judges against. */
   judge: Pick<ActionJudge, 'judge' | 'recordAction' | 'recordRefusal'>;
   /** The on-screen prompt lock, when shared with other asks (MCP elicitation). */
@@ -78,6 +82,7 @@ export class PermissionBroker {
   private readonly getApp: PermissionBrokerDeps['getApp'];
   private readonly getMode: () => PermissionMode;
   private readonly judge: PermissionBrokerDeps['judge'];
+  private readonly readGrants: ReadGrants;
 
   constructor(private readonly deps: PermissionBrokerDeps) {
     this.cwd = deps.cwd;
@@ -85,6 +90,7 @@ export class PermissionBroker {
     this.getApp = deps.getApp;
     this.getMode = deps.getMode;
     this.judge = deps.judge;
+    this.readGrants = new ReadGrants(deps.home ?? homedir());
     this.promptLock = deps.promptLock ?? new PromptLock();
     this.rules = new PermissionRuleManager(deps.cwd);
     this.networkGrants = new NetworkGrantStore(deps.settingsPath);
@@ -107,6 +113,11 @@ export class PermissionBroker {
       persisted: this.networkGrants.getDomains(),
       session: this.networkAccess.getSessionGrants(),
     };
+  }
+
+  /** Forget what was granted for the conversation that just ended: the folders reads were allowed from. */
+  resetSessionGrants(): void {
+    this.readGrants.reset();
   }
 
   /**
@@ -147,6 +158,8 @@ export class PermissionBroker {
     const preflightDeps: PreflightDeps = {
       mode: this.getMode(),
       cwd: this.cwd,
+      ...(this.deps.home ? { home: this.deps.home } : {}),
+      readGrants: this.readGrants,
       matchRule: (t, a, options) => this.rules.matchRule(t, a, options),
       isReadOnlyInProject: (t, a) => this.isReadOnlyInProject(t, a),
       // Sandboxed shell commands past the catastrophic floor and any deny rule
@@ -202,7 +215,10 @@ export class PermissionBroker {
     let unattendedReason = UNATTENDED_BLOCK_REASON;
     if (pre.decision === 'judge') {
       const verdict = await this.judge.judge(toolName, toolArgs, pre.notes ?? [], abortSignal);
-      if (verdict.verdict === 'allow') return true;
+      if (verdict.verdict === 'allow') {
+        if (pre.readTarget) this.readGrants.grantFolderOf(pre.readTarget);
+        return true;
+      }
       if (verdict.verdict === 'block' && pre.ifBlocked === 'block') {
         return { decision: 'block', reason: classifierBlockReason(verdict.reason) };
       }

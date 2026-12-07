@@ -57,9 +57,9 @@ function globPatternBase(pattern: string): string {
  * Glob's effective search root: the directory it enumerates. From the args, the
  * explicit `path`, else the base directory of an absolute `pattern`, else the
  * cwd. The tool walks this directory in-process, so it is a read target.
- * TODO(sandbox): a relative pattern that climbs out with "../" segments
- * (e.g. "../../.ssh/*") is not decomposed here; the common cases (explicit
- * path, absolute pattern) are covered, and any climb still resolves against cwd.
+ * A relative pattern that climbs with "../" (e.g. "../../.ssh/*") needs no
+ * handling: the tool walks only this directory and matches the pattern
+ * against paths relative to it, which never begin with "..".
  */
 export function globSearchRoot(toolArgs: unknown, cwd: string): string {
   const args = toolArgs as Record<string, unknown> | null | undefined;

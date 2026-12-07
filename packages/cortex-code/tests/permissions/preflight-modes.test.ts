@@ -223,7 +223,7 @@ describe('permission modes', () => {
         ['Grep', { pattern: 'x', path: outside }],
         ['Glob', { pattern: '*', path: outside }],
       ] as const) {
-        expect(await auto.tool(tool, args)).toEqual({
+        expect(await auto.tool(tool, args)).toMatchObject({
           decision: 'judge', ifBlocked: 'block', notes: [expect.stringContaining('reads outside the project')],
         });
       }
@@ -258,6 +258,73 @@ describe('permission modes', () => {
     it('sends a destructive command with an unknown target to the classifier, then a person', async () => {
       const out = await flow('auto', { matchRule: async () => 'allow' }).bash({ concerns: [DESTRUCTIVE] });
       expect(out).toMatchObject({ decision: 'judge', ifBlocked: 'ask' });
+    });
+  });
+
+  describe('reads outside the project that were granted', () => {
+    const file = () => path.join(outside, 'lib.h');
+    const nested = () => path.join(outside, 'deep', 'lib.h');
+    const roots = () => ({ readGrants: { roots: [outside], directories: [] } });
+    const folder = () => ({ readGrants: { roots: [], directories: [outside] } });
+
+    it('precondition: without a grant the read is asked about or judged', async () => {
+      expect((await flow('ask').tool('Read', { file_path: file() })).decision).toBe('prompt');
+      expect((await flow('auto').tool('Read', { file_path: file() })).decision).toBe('judge');
+    });
+
+    it.each(['ask', 'auto'] as const)('%s: a granted root covers reads and searches at any depth', async (mode) => {
+      const granted = flow(mode, roots());
+      expect(await granted.tool('Read', { file_path: file() })).toEqual({ decision: 'allow' });
+      expect(await granted.tool('Read', { file_path: nested() })).toEqual({ decision: 'allow' });
+      expect(await granted.tool('Grep', { pattern: 'x', path: outside })).toEqual({ decision: 'allow' });
+      expect(await granted.tool('Glob', { pattern: '**/*.h', path: path.join(outside, 'deep') })).toEqual({ decision: 'allow' });
+    });
+
+    it('a granted folder covers the files directly in it, and nothing else', async () => {
+      const granted = flow('auto', folder());
+      expect(await granted.tool('Read', { file_path: file() })).toEqual({ decision: 'allow' });
+      expect((await granted.tool('Read', { file_path: nested() })).decision).toBe('judge');
+      expect((await granted.tool('Grep', { pattern: 'x', path: outside })).decision).toBe('judge');
+      expect((await granted.tool('Glob', { pattern: '*', path: outside })).decision).toBe('judge');
+      // A search that starts in a subfolder reads a whole tree; the subfolder
+      // sitting directly in the granted folder does not make it a file there.
+      fs.mkdirSync(path.join(outside, 'deep'), { recursive: true });
+      expect((await granted.tool('Glob', { pattern: '**/*', path: path.join(outside, 'deep') })).decision).toBe('judge');
+      expect((await granted.tool('Grep', { pattern: 'x', path: path.join(outside, 'deep') })).decision).toBe('judge');
+    });
+
+    it('does not cover a link that leaves the granted place', async () => {
+      const elsewhere = path.join(path.dirname(outside), 'private');
+      fs.mkdirSync(elsewhere, { recursive: true });
+      fs.writeFileSync(path.join(elsewhere, 'secret.txt'), 'x');
+      const link = path.join(outside, 'link.txt');
+      fs.symlinkSync(path.join(elsewhere, 'secret.txt'), link);
+      try {
+        expect((await flow('auto', roots()).tool('Read', { file_path: link })).decision).toBe('judge');
+        expect((await flow('auto', folder()).tool('Read', { file_path: link })).decision).toBe('judge');
+      } finally {
+        fs.unlinkSync(link);
+      }
+    });
+
+    it('never covers a write', async () => {
+      expect((await flow('auto', roots()).tool('Write', { file_path: file() })).decision).toBe('judge');
+    });
+
+    it('does not outrank a credential store or a deny rule', async () => {
+      const home = path.dirname(project);
+      const everything = { home, readGrants: { roots: [home], directories: [path.join(home, '.ssh')] } };
+      const key = { file_path: path.join(home, '.ssh', 'id_ed25519') };
+      expect(await flow('auto', everything).tool('Read', key)).toMatchObject({ decision: 'prompt', onceOnly: true });
+      expect((await flow('auto', { ...roots(), matchRule: async () => 'deny' }).tool('Read', { file_path: file() })).decision).toBe('block');
+    });
+
+    it('tells the caller which file a judged Read is for, so its folder can be remembered', async () => {
+      const read = await flow('auto').tool('Read', { file_path: file() });
+      expect(read).toMatchObject({ decision: 'judge', readTarget: file() });
+      const search = await flow('auto').tool('Grep', { pattern: 'x', path: outside });
+      expect(search).toMatchObject({ decision: 'judge' });
+      expect(search).not.toHaveProperty('readTarget');
     });
   });
 

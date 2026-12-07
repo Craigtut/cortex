@@ -214,3 +214,38 @@ describe('PermissionBroker: a host that is not yet allowed', () => {
     expect(networkShown).toEqual([]);
   });
 });
+
+describe('PermissionBroker: reads outside the project in auto', () => {
+  let elsewhere: string;
+  beforeEach(() => {
+    elsewhere = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'broker-elsewhere-')));
+    fs.mkdirSync(path.join(elsewhere, 'deep'));
+  });
+  afterEach(() => { fs.rmSync(elsewhere, { recursive: true, force: true }); });
+
+  it('judges the first read from a folder and remembers the folder when it is allowed', async () => {
+    const { broker, judged } = makeBroker({ mode: 'auto', verdict: ALLOW });
+    expect(await broker.resolvePermission('Read', { file_path: path.join(elsewhere, 'a.txt') })).toBe(true);
+    expect(judged).toHaveLength(1);
+    expect(await broker.resolvePermission('Read', { file_path: path.join(elsewhere, 'b.txt') })).toBe(true);
+    expect(judged).toHaveLength(1);
+    // A folder below it was not granted.
+    await broker.resolvePermission('Read', { file_path: path.join(elsewhere, 'deep', 'c.txt') });
+    expect(judged).toHaveLength(2);
+  });
+
+  it('remembers nothing when the classifier blocks the read', async () => {
+    const { broker, judged } = makeBroker({ mode: 'auto', verdict: BLOCK });
+    await broker.resolvePermission('Read', { file_path: path.join(elsewhere, 'a.txt') });
+    await broker.resolvePermission('Read', { file_path: path.join(elsewhere, 'b.txt') });
+    expect(judged).toHaveLength(2);
+  });
+
+  it('forgets the folders when the session grants are reset', async () => {
+    const { broker, judged } = makeBroker({ mode: 'auto', verdict: ALLOW });
+    await broker.resolvePermission('Read', { file_path: path.join(elsewhere, 'a.txt') });
+    broker.resetSessionGrants();
+    await broker.resolvePermission('Read', { file_path: path.join(elsewhere, 'b.txt') });
+    expect(judged).toHaveLength(2);
+  });
+});
