@@ -26,7 +26,7 @@ history.recordAction(action);
 if (refused) history.recordRefusal(action, reason);
 ```
 
-`findings` are plain sentences about the action from the deterministic checks, for example the notes `describeConcerns` produces for a Bash command.
+`findings` are plain sentences about the action from the deterministic checks, for example the sentences `describeConcern` gives for each concern on a Bash command.
 
 ## What it sees
 
