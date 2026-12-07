@@ -20,7 +20,7 @@
  *
  * See docs/cortex/sandboxing.md ("Windows backend: MXC BaseContainer").
  */
-import { dirname } from 'node:path';
+import { dirname, win32 } from 'node:path';
 import { DEFAULT_CREDENTIAL_ENV_VARS } from '../policy.js';
 import { MXC_SDK_PLATFORM_PACKAGE, defaultMxcHostDeps } from './mxc-host.js';
 import {
@@ -317,10 +317,16 @@ export class MxcSandboxProvider implements SandboxProvider {
     // launcher, and the SDK inside it, keep the host's temp: contained commands
     // can write the session temp, so host-side code must never use it. Windows
     // itself then points both at the container's own AppContainer temp
-    // (%LOCALAPPDATA%\Packages\<container>\AC\Temp), as observed on a real
-    // host; the session temp stays writable by its path.
+    // (%LOCALAPPDATA%\Packages\<container>\AC\Temp), which it removes when the
+    // command ends, as observed on a real host; the session temp stays
+    // writable by its path. npm fails outright when it cannot write its cache,
+    // and the host's cache is not writable (nor should be: a contained command
+    // could poison what host-side npm later trusts), so npm gets a cache in the
+    // session temp, which lasts for the session.
     const tmp = policy.filesystem.sessionTmpDir;
-    const containedEnv: Record<string, string> = tmp ? { TEMP: tmp, TMP: tmp } : {};
+    const containedEnv: Record<string, string> = tmp
+      ? { TEMP: tmp, TMP: tmp, NPM_CONFIG_CACHE: win32.join(tmp, 'npm-cache') }
+      : {};
     return {
       file: this.deps.nodePath,
       args: [this.launcher!.path, '--run'],

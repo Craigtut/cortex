@@ -198,12 +198,12 @@ describe('MxcSandboxProvider.wrapSpawn / wrapExec', () => {
     expect(new Set(names).size).toBe(names.length);
   });
 
-  it('names the session temp for the contained command only, never for the host-side launcher', async () => {
+  it('names the session temp, and an npm cache in it, for the contained command only, never for the host-side launcher', async () => {
     const h = harness();
     const p = provider(h);
     await p.initialize(policy());
     const { payload, childEnv } = decodeLauncherPayload((await p.wrapSpawn(spec)).env);
-    expect(payload.environment).toEqual({ TEMP: TMP, TMP });
+    expect(payload.environment).toEqual({ TEMP: TMP, TMP, NPM_CONFIG_CACHE: `${TMP}\\npm-cache` });
     // The launcher process keeps the caller's temp, which no contained command can write.
     expect(childEnv['temp']).toBe('C:\\Real\\Temp');
     expect(Object.keys(childEnv).filter((k) => k.toUpperCase() === 'TEMP' || k.toUpperCase() === 'TMP')).toEqual(['temp']);
