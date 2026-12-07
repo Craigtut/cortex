@@ -1,6 +1,5 @@
 /**
- * The model catalog as the picker sees it: pi-ai's builtin models mapped to
- * ModelInfo, with legacy generations and alias duplicates filtered out.
+ * Pi's model catalog mapped to ModelInfo, with optional presentation filters.
  */
 
 import type { Api, Model } from '@earendil-works/pi-ai';
@@ -121,11 +120,15 @@ function mapRawToModelInfo(
   return info;
 }
 
-/** The models a provider offers, as the model picker should list them. */
-export async function listProviderModels(provider: string, catalog?: readonly Model<Api>[]): Promise<ModelInfo[]> {
+export async function listProviderModels(
+  provider: string,
+  catalog?: readonly Model<Api>[],
+  includeAll = false,
+): Promise<ModelInfo[]> {
   const piAi = await loadPiAi();
   const rawModels = catalog ?? piAi.getModels(provider);
   const models = rawModels.map(raw => mapRawToModelInfo(raw as unknown as Record<string, unknown>, piAi.getSupportedThinkingLevels));
+  if (includeAll) return models;
 
   // Filter pipeline:
   // 1. Remove legacy/deprecated generation models

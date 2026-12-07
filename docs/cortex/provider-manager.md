@@ -43,7 +43,7 @@ interface IProviderManager {
   // ── Discovery ──
   listProviders(): ProviderInfo[];
   listOAuthProviders(): string[];
-  listModels(provider: string): Promise<ModelInfo[]>;
+  listModels(provider: string, options?: ListModelsOptions): Promise<ModelInfo[]>;
 
   // ── OAuth ──
   initiateOAuth(provider: string, callbacks: OAuthCallbacks): Promise<OAuthResult>; // one flow at a time
@@ -553,7 +553,7 @@ function extractDisplayName(credentials: Record<string, unknown>): string | unde
 
 ### Legacy Model Filtering
 
-Pi-ai does not flag models as deprecated, so `ProviderManager` maintains a `LEGACY_MODEL_PREFIXES` map to keep the model picker clean. These prefixes identify older model generations that produce poor results with modern tool-use patterns. Models matching any prefix are excluded from `listModels()` results.
+By default, `listModels()` filters older model generations, duplicate aliases, and duplicate display names. Pass `{ includeAll: true }` to get every chat model ID in the selected catalog. Cortex Code uses this option to keep older models available under More in its primary and utility pickers.
 
 ```typescript
 // packages/cortex/src/provider-manager/model-catalog.ts
@@ -580,7 +580,7 @@ The filtering pipeline in `listModels()` applies three steps in sequence:
 2. **Remove "-latest" alias duplicates**: If both `model-name` and `model-name-latest` exist, only the pinned version is kept. The `-latest` alias is only included when no pinned version exists.
 3. **Remove duplicate display names**: If multiple model IDs share the same display name, only the first occurrence is kept.
 
-Providers not listed in `LEGACY_MODEL_PREFIXES` (e.g., Mistral, Groq) have no filtering applied; all their models pass through unchanged.
+The legacy prefix filter applies only to providers in `LEGACY_MODEL_PREFIXES`. Alias and display-name checks apply to every provider.
 
 ## Credential Store
 

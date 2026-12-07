@@ -82,6 +82,8 @@ export type { CustomModelConfig } from './provider-manager/model-factory.js';
 export interface ListModelsOptions extends AuthOperationOptions {
   /** Refresh account-specific prices and limits when supported, using the static catalog offline. */
   accountSpecific?: boolean;
+  /** Include older generations and alternate IDs from the catalog. */
+  includeAll?: boolean;
 }
 
 export type ClassificationOptions = Pick<ClassifierOptions, 'apiKey' | 'signal' | 'sessionId' | 'temperature' | 'identity'>;
@@ -218,7 +220,7 @@ export class ProviderManager implements IProviderManager {
       }
     }
     const catalog = await this.accountCatalog?.get(provider);
-    return listProviderModels(provider, catalog);
+    return listProviderModels(provider, catalog, options?.includeAll);
   }
 
   /** Refresh the provider's account-specific catalog. Lists and resolved handles then share the snapshot. */

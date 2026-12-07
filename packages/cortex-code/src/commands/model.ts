@@ -1,9 +1,10 @@
 import { SelectList, Text, Container, type SelectItem } from '@earendil-works/pi-tui';
 import type { Command, CommandSession } from './index.js';
 import { compactContext } from './compact.js';
-import { selectListTheme, colors } from '../tui/theme.js';
+import { selectListTheme } from '../tui/theme.js';
 import { OverlayBox } from '../tui/overlay-box.js';
 import { detectOllama, getOllamaContextWindow } from '../providers/ollama.js';
+import { splitModelCatalog } from '../providers/model-picker-catalog.js';
 import { log } from '../logger.js';
 
 // ---------------------------------------------------------------------------
@@ -121,7 +122,7 @@ export const utilityModelCommand: Command = {
 // ---------------------------------------------------------------------------
 
 async function showModelPicker(
-  session: any,
+  session: CommandSession,
   provider: string,
   currentModelId: string,
   tier: 'primary' | 'utility' = 'primary',
@@ -134,6 +135,7 @@ async function showModelPicker(
 
   // List models for the selected provider
   let models: Array<{ id: string; name: string; contextWindow: number }>;
+  let timeout: ReturnType<typeof setTimeout> | undefined;
   try {
     if (provider === 'ollama') {
       // Ollama models come from the local Ollama API, not pi-ai's registry
@@ -150,18 +152,19 @@ async function showModelPicker(
       }));
     } else {
       const pm = session.getProviderManager();
-      const timeoutPromise = new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error('timed out')), 10_000),
-      );
-      const rawModels = await Promise.race([pm.listModels(provider, { accountSpecific: true }), timeoutPromise]);
-      models = rawModels.map((m: any) => ({ id: m.id, name: m.name, contextWindow: m.contextWindow }));
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        timeout = setTimeout(() => reject(new Error('timed out')), 10_000);
+      });
+      models = await Promise.race([pm.listModels(provider, { accountSpecific: true, includeAll: true }), timeoutPromise]);
     }
   } catch (err) {
     log.error('/model: listModels failed', { error: err instanceof Error ? err.message : String(err) });
     models = [];
+  } finally {
+    clearTimeout(timeout);
+    app.hideStatusSpinner();
   }
 
-  app.hideStatusSpinner();
   log.info('/model: got models', { count: models.length });
 
   if (models.length === 0) {
@@ -173,99 +176,91 @@ async function showModelPicker(
     return;
   }
 
-  const items: SelectItem[] = [];
-
-  // For utility tier, add an "(auto)" option at the top to reset to auto-resolution.
-  // Label it with the model auto-resolution will ACTUALLY use (the primary model
-  // for Ollama/custom endpoints Cortex can't enumerate), not a value re-inferred
-  // from the local model list that the agent never consults.
-  if (tier === 'utility') {
-    const agent = session.getAgent();
-    const autoModelId = agent?.getAutoResolvedUtilityModel().modelId ?? provider;
-    items.push({
-      value: '__auto__',
-      label: `Auto (${autoModelId})`,
-      description: agent?.isUtilityModelOverridden() ? '' : '\u2190 current',
-    });
-  }
-
-  for (const m of models) {
-    const isCurrent = m.id === currentModelId;
+  const toItem = (m: typeof models[number], isCurrent = false): SelectItem => {
     const ctxK = m.contextWindow > 0
       ? `${(m.contextWindow / 1000).toFixed(0)}k${provider === 'ollama' ? ' trained maximum' : ''}`
       : 'context unknown';
-    const item: SelectItem = {
+    return {
       value: m.id,
       label: isCurrent ? `${m.id} \u2190 current` : m.id,
+      description: m.name === m.id ? ctxK : `${m.name} (${ctxK})`,
     };
-    if (m.name !== m.id) {
-      item.description = `${m.name} (${ctxK})`;
-    } else {
-      item.description = ctxK;
-    }
-    items.push(item);
+  };
+  const auto: SelectItem | undefined = tier === 'utility' ? {
+    value: '__auto__',
+    label: `Auto (${session.getAgent()?.getAutoResolvedUtilityModel().modelId ?? provider})${currentModelId ? '' : ' \u2190 current'}`,
+  } : undefined;
+  const current = models.find(model => model.id === currentModelId);
+  const { latest, more } = splitModelCatalog(provider, models);
+  const items: SelectItem[] = [];
+  if (currentModelId) {
+    items.push(toItem(current ?? { id: currentModelId, name: currentModelId, contextWindow: 0 }, true));
+  }
+  if (auto) items.push(auto);
+  const pinnedCount = items.length;
+  items.push(...latest.filter(model => model.id !== currentModelId).map(model => toItem(model)));
+
+  const remaining = more.filter(model => model.id !== currentModelId).map(model => toItem(model));
+  const moreItem: SelectItem = { value: '__more__', label: `More models (${remaining.length})` };
+  const back: SelectItem = { value: '__back__', label: 'Back to model list' };
+  if (remaining.length > 0) {
+    // Keep More visible on the first page of large catalogs.
+    items.splice(items.length < 12 ? items.length : pinnedCount, 0, moreItem);
   }
 
-  const titleSuffix = tier === 'utility' ? ' (Utility)' : '';
-  const list = new SelectList(items, Math.min(items.length, 12), selectListTheme);
-  const overlayBox = new OverlayBox(list, `${provider} Models${titleSuffix}`);
-  const handle = app.tui.showOverlay(overlayBox, {
-    anchor: 'center',
-    width: '60%',
-    maxHeight: 18,
-  });
+  const title = tier === 'utility' ? `${provider} Utility Models` : `${provider} Models`;
+  const pick = (rows: SelectItem[], title: string, onEscape: SelectItem | null = null) =>
+    new Promise<SelectItem | null>((resolve) => {
+      const list = new SelectList(rows, Math.min(rows.length, 12), selectListTheme);
+      const finish = (item: SelectItem | null) => {
+        handle.hide();
+        resolve(item);
+      };
+      const overlayBox = new OverlayBox(list, title, () => finish(null));
+      const handle = app.tui.showOverlay(overlayBox, {
+        anchor: 'center',
+        width: '60%',
+        maxHeight: 18,
+      });
+      list.onSelect = finish;
+      list.onCancel = () => finish(onEscape);
+    });
 
-  return new Promise<void>((resolve) => {
-    list.onSelect = async (item) => {
-      handle.hide();
-      app.focusEditor();
+  let item = await pick(items, title);
+  while (item === moreItem) {
+    item = await pick([back, ...remaining], `${title} · More`, back);
+    if (item === back) item = await pick(items, title);
+  }
+  app.focusEditor();
 
-      const agent = session.getAgent();
-      if (!agent) { resolve(); return; }
-
-      if (tier === 'utility') {
-        // Utility model selection
-        if (item.value === '__auto__') {
-          await session.resetUtilityModel();
-          const resolved = agent.getUtilityModel();
-          app.transcript.addNotification('Model', `Utility model reset to auto (${resolved.modelId}).`);
-        } else {
-          try {
-            await session.setUtilityModel(item.value);
-            app.transcript.addNotification('Model', `Utility model set to ${item.value}.`);
-          } catch (err) {
-            app.transcript.addNotification('Model Error', `Failed: ${err instanceof Error ? err.message : String(err)}`);
-          }
-        }
-        resolve();
-        return;
-      }
-
-      // Primary model selection
-      // Local allocation can change outside Cortex. Reselecting refreshes it.
-      if (provider !== 'ollama' && item.value === currentModelId && provider === session.getProvider()) {
-        resolve();
-        return;
-      }
-
-      // Check context window warning
-      const selectedModel = models.find(m => m.id === item.value);
-      const currentTokens = agent.contextUsage.tokens;
-
-      if (selectedModel && selectedModel.contextWindow > 0 && currentTokens > selectedModel.contextWindow) {
-        await showModelSwitchWarning(session, provider, item.value, currentTokens, selectedModel.contextWindow);
+  const agent = session.getAgent();
+  if (!item || !agent) return;
+  if (tier === 'utility') {
+    try {
+      if (item === auto) {
+        await session.resetUtilityModel();
+        const resolved = agent.getUtilityModel();
+        app.transcript.addNotification('Model', `Utility model reset to auto (${resolved.modelId}).`);
       } else {
-        await doModelSwitch(session, provider, item.value);
+        await session.setUtilityModel(item.value);
+        app.transcript.addNotification('Model', `Utility model set to ${item.value}.`);
       }
-      resolve();
-    };
+    } catch (err) {
+      app.transcript.addNotification('Model Error', `Failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    return;
+  }
 
-    list.onCancel = () => {
-      handle.hide();
-      app.focusEditor();
-      resolve();
-    };
-  });
+  // Local allocation can change outside Cortex. Reselecting refreshes it.
+  if (provider !== 'ollama' && item.value === currentModelId && provider === session.getProvider()) return;
+
+  const selectedModel = models.find(m => m.id === item.value);
+  const currentTokens = agent.contextUsage.tokens;
+  if (selectedModel && selectedModel.contextWindow > 0 && currentTokens > selectedModel.contextWindow) {
+    await showModelSwitchWarning(session, provider, item.value, currentTokens, selectedModel.contextWindow);
+  } else {
+    await doModelSwitch(session, provider, item.value);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -273,7 +268,7 @@ async function showModelPicker(
 // ---------------------------------------------------------------------------
 
 async function showModelSwitchWarning(
-  session: any,
+  session: CommandSession,
   provider: string,
   modelId: string,
   currentTokens: number,
@@ -352,7 +347,11 @@ export async function applySwitchWarningChoice(
 // Shared: Execute model switch
 // ---------------------------------------------------------------------------
 
-async function doModelSwitch(session: any, provider: string, modelId: string): Promise<void> {
+async function doModelSwitch(
+  session: Pick<CommandSession, 'getApp' | 'getProvider' | 'switchModel' | 'switchProvider'>,
+  provider: string,
+  modelId: string,
+): Promise<void> {
   const app = session.getApp();
   if (!app) return;
 

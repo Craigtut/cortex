@@ -220,6 +220,20 @@ describe('ProviderManager', () => {
   });
 
   describe('listModels', () => {
+    it('can return older generations, aliases and IDs with identical display names', async () => {
+      mockGetModels.mockReturnValue([
+        { id: 'claude-3-haiku', name: 'Claude 3 Haiku' },
+        { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5' },
+        { id: 'claude-haiku-5-5-20261001', name: 'Claude Haiku 5.5' },
+        { id: 'claude-haiku-5-5-latest', name: 'Claude Haiku 5.5' },
+      ]);
+
+      expect((await pm.listModels('anthropic')).map(model => model.id)).toEqual(['claude-haiku-5-5']);
+      expect((await pm.listModels('anthropic', { includeAll: true })).map(model => model.id)).toEqual([
+        'claude-3-haiku', 'claude-haiku-5-5', 'claude-haiku-5-5-20261001', 'claude-haiku-5-5-latest',
+      ]);
+    });
+
     it('delegates to pi-ai getModels and maps to ModelInfo', async () => {
       mockGetModels.mockReturnValue([
         {
