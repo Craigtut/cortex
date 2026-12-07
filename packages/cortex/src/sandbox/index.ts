@@ -41,5 +41,7 @@ export {
 export type { DefaultPolicyOptions } from './policy.js';
 export { sensitiveLocations, matchPersistenceLocation, matchCredentialStore } from './sensitive-locations.js';
 export type { SensitiveLocationOptions, SensitiveLocations } from './sensitive-locations.js';
+export { toolchainReadLocations } from './toolchain-locations.js';
+export type { ToolchainLocationOptions } from './toolchain-locations.js';
 
 export type { SandboxConfig, SandboxOptions, SandboxState } from './options.js';

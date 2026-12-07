@@ -555,8 +555,8 @@ export type {
   ClassifierPolicy,
 } from './action-classifier/index.js';
 // Places where access needs approval in every sandbox state (persistence locations, credential stores).
-export { sensitiveLocations, matchPersistenceLocation, matchCredentialStore } from './sandbox/index.js';
-export type { SensitiveLocationOptions, SensitiveLocations } from './sandbox/index.js';
+export { sensitiveLocations, matchPersistenceLocation, matchCredentialStore, toolchainReadLocations } from './sandbox/index.js';
+export type { SensitiveLocationOptions, SensitiveLocations, ToolchainLocationOptions } from './sandbox/index.js';
 export { getOllamaHost, detectOllama, getOllamaContextWindow } from './providers/ollama/discovery.js';
 export { getOllamaRuntimeInfo } from './providers/ollama/model.js';
 export type { OllamaModelConfig, OllamaMetrics } from './providers/ollama/runtime.js';
