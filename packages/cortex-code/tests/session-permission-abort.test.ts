@@ -121,7 +121,7 @@ async function waitUntil(predicate: () => boolean, timeoutMs = 2000): Promise<vo
 
 describe('Session.resolvePermission ask context', () => {
   it('dismisses a pending prompt when the asking run aborts, settling with a block and releasing the lock', async () => {
-    const { internals } = makeSession();
+    const { internals, showPermissionPrompt } = makeSession();
     const controller = new AbortController();
     const resolved = vi.spyOn(internals.activity, 'recordPermissionResolved');
 
@@ -131,7 +131,10 @@ describe('Session.resolvePermission ask context', () => {
       { signal: controller.signal, askId: 'ask-test-1', loopPath: 'main' },
     );
 
-    // The prompt must be pending (nothing answered it yet), holding the lock.
+    // The prompt must be on screen and pending (nothing answered it yet),
+    // holding the lock. Wait for the prompt itself: a fixed delay raced the
+    // ask's setup on slow CI machines.
+    await waitUntil(() => showPermissionPrompt.mock.calls.length > 0);
     expect((await settledWithin(resultPromise, 50)).settled).toBe(false);
     expect(internals.permissions.promptLock.isHeld).toBe(true);
 
