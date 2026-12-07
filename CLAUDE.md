@@ -102,6 +102,12 @@ Never run a benchmark eval (a Harbor job, a Terminal-Bench trial, anything in `e
 
 - **Never use em dashes** when writing copy. Use alternative punctuation (commas, colons, semicolons, parentheses, or separate sentences) instead.
 
+### Publishing npm packages
+
+Follow [the release guide](docs/release.md) when asked to publish a new version of Cortex or Cortex Code. It covers the version bump, package changelog, release checks, tag push, and GitHub approval. Use `cortex-vX.Y.Z` for Cortex and `cortex-code-vX.Y.Z` for Cortex Code. When the CLI requires the new Cortex version, finish publishing Cortex first.
+
+Push release tags only when authorized to publish. The tagged workflows use npm trusted publishing after maintainer approval in the `npm-publish` GitHub environment. Use the Cortex workflow for releases so the Windows variant is published before the main package.
+
 ### Commit Conventions
 
 This project uses [Conventional Commits](https://www.conventionalcommits.org/).
