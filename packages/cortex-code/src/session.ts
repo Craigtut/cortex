@@ -513,7 +513,10 @@ export class Session {
       if (previous && this.agent.workSettled) await this.agent.restore(previous);
       throw error;
     }
-    if (switching) this.files.select(sessionId);
+    if (switching) {
+      this.files.select(sessionId);
+      this.agent.setSessionId(sessionId);
+    }
     this.checkpoints.adoptCreatedAt(loaded.meta.createdAt);
     this.sessionAttached = true;
     if (switching) {
@@ -649,6 +652,7 @@ export class Session {
   private setupInputs(): Omit<AgentSetupDeps, 'onCreated'> {
     return {
       agentMode: this.agentMode,
+      sessionId: this.sessionId,
       model: this.model,
       cwd: this.cwd,
       mode: this.mode,

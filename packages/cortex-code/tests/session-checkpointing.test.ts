@@ -175,6 +175,7 @@ describe('a resumed session keeps its artifact', () => {
   it('does not overwrite the saved session before resume() reads it', async () => {
     const first = await createPassthroughSession(cwd);
     const sessionId = first.internals.sessionId;
+    expect(first.agent.getSessionId()).toBe(sessionId);
     first.reasonerPi.defaultText = 'Renamed it.';
     const save = vi.spyOn(first.internals.checkpoints.saver, 'save');
     await first.internals.handleInput('rename the payments module');
@@ -187,6 +188,7 @@ describe('a resumed session keeps its artifact', () => {
     expect(second.internals.sessionId).toBe(sessionId);
     await second.session.resume(sessionId);
 
+    expect(second.agent.getSessionId()).toBe(sessionId);
     expect(JSON.stringify(second.agent.getConversationHistory()))
       .toContain('rename the payments module');
     expect(JSON.stringify(readState(sessionId).reasonerHistory))
@@ -207,6 +209,7 @@ describe('interactive session switching', () => {
     const persist = source.internals.buildAgentConfig().persistResult!;
     await source.session.resume(destinationId);
     expect(source.internals.sessionId).toBe(destinationId);
+    expect(source.agent.getSessionId()).toBe(destinationId);
     expect(source.app.calls).toContain('clearTranscript');
     expect(source.app.transcript['addUserMessage']).toHaveBeenLastCalledWith('destination only');
     await source.internals.handleInput('continue destination');
@@ -216,6 +219,7 @@ describe('interactive session switching', () => {
 
     // Switching back drains all writes, including pending debounced saves.
     await source.session.resume(sourceId);
+    expect(source.agent.getSessionId()).toBe(sourceId);
     const sourceState = JSON.stringify(readState(sourceId));
     expect(sourceState).toContain('source only');
     expect(sourceState).not.toContain('continue destination');
@@ -249,6 +253,7 @@ describe('interactive session switching', () => {
     await session.resume('damaged-target');
     expect(app.transcript['addNotification']).toHaveBeenLastCalledWith('Resume Failed', expect.stringContaining('state.json'));
     expect(internals.sessionId).toBe(id);
+    expect(session.getAgent()?.getSessionId()).toBe(id);
     expect(fs.readFileSync(path.join(dir, 'state.json'), 'utf8')).toBe('{"version":');
     expect(fs.existsSync(path.join(dir, 'transcript.jsonl'))).toBe(false);
     expect(JSON.stringify(session.getAgent()?.getConversationHistory())).toContain('keep this conversation');

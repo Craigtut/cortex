@@ -20,6 +20,7 @@ export interface AgentConfigInput {
    * duplex. See `resolveAgentMode` for why passthrough is this CLI's default.
    */
   agentMode: NonNullable<CortexAgentConfig['mode']>;
+  sessionId: string;
   model: CortexModel;
   cwd: string;
   mode: Mode;
@@ -55,6 +56,7 @@ export function buildAgentConfig(input: AgentConfigInput): CortexAgentConfig {
     // than a constant to pick. The absence is visible instead:
     // `duplex-cost-cap-unset` is in the resolution report `/status` prints.
     mode: input.agentMode,
+    sessionId: input.sessionId,
     model: input.model,
     utilityModel: 'default',
     workingDirectory: input.cwd,

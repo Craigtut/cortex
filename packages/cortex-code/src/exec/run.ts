@@ -202,6 +202,7 @@ class ExecRun {
       await services.activity.initialize(loaded !== null);
       const { agent, hookHandlers } = await setUpAgent({
         agentMode: this.agentMode,
+        sessionId: this.sessionId,
         model: launch.model,
         cwd: launch.cwd,
         mode: this.mode,

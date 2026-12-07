@@ -30,6 +30,7 @@ import type { ProjectTrustGates } from './trust-gates.js';
 
 export interface AgentSetupDeps {
   agentMode: NonNullable<CortexAgentConfig['mode']>;
+  sessionId: string;
   model: CortexModel;
   cwd: string;
   mode: Mode;
@@ -77,6 +78,7 @@ export interface AgentSetupResult {
 export function agentConfigFor(deps: Omit<AgentSetupDeps, 'onCreated' | 'models' | 'status' | 'trust' | 'elicitation'>): CortexAgentConfig {
   return buildAgentConfig({
     agentMode: deps.agentMode,
+    sessionId: deps.sessionId,
     model: deps.model,
     cwd: deps.cwd,
     mode: deps.mode,

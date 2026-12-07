@@ -239,8 +239,10 @@ describe('cortex exec: passthrough', () => {
     const second = await run(launchFor('what was the word?', {}, sessionId));
 
     expect(second.code).toBe(0);
-    const started = jsonLines(second.stdout)[0] as ExecStartedEvent;
+    const lines = jsonLines(second.stdout);
+    const started = lines[0] as ExecStartedEvent;
     expect(started).toMatchObject({ sessionId, resumed: true });
+    expect(lines[1]).toMatchObject({ type: 'session.opened', sessionId });
     expect(contextAtPrompt).toContain('remember the word teal');
     expect(contextAtPrompt).toContain('First answer.');
     expect((jsonLines(second.stdout).at(-1) as ExecCompletedEvent).finalReply).toBe('It was teal.');
@@ -349,7 +351,10 @@ describe('cortex exec: the agent it builds', () => {
       configs.push(config);
       return create(config);
     });
-    await run(launchFor('hello'));
+    const { code, stdout } = await run(launchFor('hello'));
+    expect(code).toBe(0);
+    const [started] = ofType(jsonLines(stdout), 'exec.started');
+    expect(started!.sessionId).toEqual(expect.any(String));
 
     const { internals } = makeSession(cwd, {
       config: {},
@@ -357,6 +362,7 @@ describe('cortex exec: the agent it builds', () => {
       model: testModel(),
       provider: 'anthropic',
       modelId: 'claude-sonnet-4-20250514',
+      resumeSessionId: started!.sessionId,
     });
     // Functions are per-instance closures; everything else must match.
     const plain = (config: CortexAgentConfig): unknown =>
