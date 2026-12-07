@@ -18,7 +18,7 @@ import type { ReadRegistry } from './shared/read-registry.js';
 import type { ToolContentDetails } from '../types.js';
 import type { CortexToolRuntime } from './runtime.js';
 import { attachRuntimeAwareTool } from './runtime.js';
-import { isCriticalPathOrDescendant } from './bash/safety.js';
+import { isCriticalPathOrDescendant } from './shared/critical-paths.js';
 import { atomicWrite, CriticalPathWriteError } from './shared/atomic-write.js';
 
 // ---------------------------------------------------------------------------

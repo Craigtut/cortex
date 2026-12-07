@@ -4,7 +4,7 @@
  * minus the ones the consumer disabled, bound to one loop's runtime.
  */
 
-import type { SafetyCheckResult } from '../tools/bash/safety.js';
+import type { SafetyCheckResult } from '../tools/bash/check-result.js';
 import type { SandboxDenial } from '../sandbox/types.js';
 import type { ProcessTracker } from './process-tracker.js';
 import type { RegisteredTool } from './pi-agent.js';

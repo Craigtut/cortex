@@ -23,7 +23,7 @@
 import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { isCriticalPathOrDescendant } from '../bash/safety.js';
+import { isCriticalPathOrDescendant } from './critical-paths.js';
 
 /**
  * Thrown when the resolved (symlink-followed) target lands on a critical

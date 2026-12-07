@@ -2,19 +2,16 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
+import { buildSafeEnv, runSafetyChecks } from '../../../src/tools/bash/safety.js';
+import { isCriticalPath, isCriticalPathOrDescendant } from '../../../src/tools/shared/critical-paths.js';
+import { classifyCommand } from '../../../src/tools/bash/classify.js';
+import { splitOnShellOperators } from '../../../src/tools/bash/shell-text.js';
+import { extractWritePaths, validateWritePaths } from '../../../src/tools/bash/write-paths.js';
+import { checkScriptPreflight } from '../../../src/tools/bash/script-preflight.js';
+import { analyzeQuoteState } from '../../../src/tools/bash/shell-quotes.js';
 import {
-  buildSafeEnv,
-  isCriticalPath,
-  isCriticalPathOrDescendant,
-  classifyCommand,
-  splitOnShellOperators,
   checkObfuscation,
   stripInvisibleChars,
-  extractWritePaths,
-  validateWritePaths,
-  checkScriptPreflight,
-  runSafetyChecks,
-  analyzeQuoteState,
   checkIfsInjection,
   checkProcSysAccess,
   checkJqAbuse,
@@ -22,7 +19,7 @@ import {
   checkHeredocInjection,
   checkBraceExpansion,
   checkEnhancedEscapes,
-} from '../../../src/tools/bash/safety.js';
+} from '../../../src/tools/bash/obfuscation.js';
 
 const POSIX = process.platform !== 'win32';
 // Windows still runs its older critical-path rule in front of the assessment, so that layer answers there.

@@ -81,19 +81,15 @@ export type { SubAgentToolConfig, SubAgentDetails, SubAgentParamsType } from './
 export { SubAgentParams } from './sub-agent.js';
 
 // Safety layers
-export {
-  buildSafeEnv,
-  isCriticalPath,
-  classifyCommand,
-  splitOnShellOperators,
-  checkObfuscation,
-  stripInvisibleChars,
-  checkScriptPreflight,
-  runSafetyChecks,
-  validateWritePaths,
-  extractWritePaths,
-} from './bash/safety.js';
-export type { CommandClassification, SafetyCheckResult } from './bash/safety.js';
+export { buildSafeEnv, runSafetyChecks } from './bash/safety.js';
+export { isCriticalPath } from './shared/critical-paths.js';
+export { classifyCommand } from './bash/classify.js';
+export type { CommandClassification } from './bash/classify.js';
+export { splitOnShellOperators } from './bash/shell-text.js';
+export { checkObfuscation, stripInvisibleChars } from './bash/obfuscation.js';
+export { checkScriptPreflight } from './bash/script-preflight.js';
+export { validateWritePaths, extractWritePaths } from './bash/write-paths.js';
+export type { SafetyCheckResult } from './bash/check-result.js';
 
 // Catastrophic command floor (hard block, shared with permission systems)
 export { findCatastrophicCommand } from './bash/catastrophic.js';

@@ -91,7 +91,7 @@ export interface CatastrophicFinding {
 
 const MAX_RECURSION_DEPTH = 5;
 
-/** Invisible Unicode characters used for obfuscation (mirrors safety.ts). */
+/** Invisible Unicode characters used for obfuscation (mirrors obfuscation.ts). */
 const INVISIBLE_CHARS_RE =
   /[\u200B-\u200F\u2028-\u202F\uFEFF\u00AD\u034F\u061C\u180E\u2060-\u2069\uFFF9-\uFFFB\u{E0001}-\u{E007F}\u{FE00}-\u{FE0F}]/gu;
 

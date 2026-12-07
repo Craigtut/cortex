@@ -14,7 +14,8 @@
  * exhaustively unit-tested without a shell.
  */
 
-import { splitOnShellOperators, type SafetyCheckResult } from './safety.js';
+import type { SafetyCheckResult } from './check-result.js';
+import { splitOnShellOperators } from './shell-text.js';
 
 // ---------------------------------------------------------------------------
 // Rule definition

@@ -16,7 +16,7 @@ import type { ToolContentDetails, ToolExecuteContext } from '../../types.js';
 import type { SandboxDenial, SandboxProvider } from '../../sandbox/types.js';
 import { killProcessTree } from '../shared/process-tree.js';
 import { buildSafeEnv, runSafetyChecks } from './safety.js';
-import type { SafetyCheckResult } from './safety.js';
+import type { SafetyCheckResult } from './check-result.js';
 import { selectShell, buildShellCommand } from './shell.js';
 import {
   type BackgroundTask,
