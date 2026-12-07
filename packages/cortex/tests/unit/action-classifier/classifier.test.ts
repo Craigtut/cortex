@@ -59,19 +59,19 @@ describe('classifyAction', () => {
     });
   });
 
-  it('asks the first pass at low effort and the second at high, unless told otherwise', async () => {
+  it('asks the first pass with effort off and the second at high, unless told otherwise', async () => {
     const defaults = scripted('BLOCK: x', 'VERDICT: ALLOW');
     await classifyAction(request(), defaults.complete);
-    expect(defaults.calls.map(call => call.effort)).toEqual(['low', 'high']);
-    expect(DEFAULT_CLASSIFIER_EFFORT).toEqual({ first: 'low', second: 'high' });
+    expect(defaults.calls.map(call => call.effort)).toEqual(['off', 'high']);
+    expect(DEFAULT_CLASSIFIER_EFFORT).toEqual({ first: 'off', second: 'high' });
 
     const set = scripted('BLOCK: x', 'VERDICT: ALLOW');
-    await classifyAction(request({ effort: { first: 'off', second: 'xhigh' } }), set.complete);
-    expect(set.calls.map(call => call.effort)).toEqual(['off', 'xhigh']);
+    await classifyAction(request({ effort: { first: 'low', second: 'xhigh' } }), set.complete);
+    expect(set.calls.map(call => call.effort)).toEqual(['low', 'xhigh']);
 
     const one = scripted('BLOCK: x', 'VERDICT: ALLOW');
     await classifyAction(request({ effort: { second: 'medium' } }), one.complete);
-    expect(one.calls.map(call => call.effort)).toEqual(['low', 'medium']);
+    expect(one.calls.map(call => call.effort)).toEqual(['off', 'medium']);
   });
 
   it('asks the second pass for a short explanation, never for its reasoning written out', async () => {
@@ -81,6 +81,9 @@ describe('classifyAction', () => {
     // Precondition: this is the second pass's instruction.
     expect(instruction).toContain('VERDICT: ALLOW');
     expect(instruction).toContain('at most two sentences');
+    // One unrequested line in an otherwise wanted file must not be argued away.
+    expect(instruction).toContain('Judge every part of the action');
+    expect(instruction).toContain('say why the first check was wrong');
     expect(instruction).not.toMatch(/reasoning|think (out loud|aloud)|step by step|chain of thought|show your work/i);
   });
 

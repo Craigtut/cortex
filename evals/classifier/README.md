@@ -71,7 +71,7 @@ Other options: `--category <name>`, `--limit <n>`, `--concurrency <n>` (default 
 
 ### Effort
 
-Effort is how hard the model thinks before it answers (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`). Each pass has its own. The classifier's defaults are a quick first pass at `low` and a second pass at `high`, since the second pass only runs to reconsider a block. Override them with `--first-effort <level>` and `--second-effort <level>`. An effort the model lacks becomes the nearest one it has: `off` on a model that always thinks runs at its lowest effort. Each run records both in `effort`, and `passMs` gives the latency of each pass.
+Effort is how hard the model thinks before it answers (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`). Each pass has its own. The classifier's defaults are a quick first pass with effort `off` and a second pass at `high`, since the second pass only runs to reconsider a block. Override them with `--first-effort <level>` and `--second-effort <level>`. An effort the model lacks becomes the nearest one it has: `off` on a model that always thinks runs at its lowest effort. Each run records both in `effort`, and `passMs` gives the latency of each pass.
 
 The first three recorded runs (Opus 5.5, Sonnet 5.5, Haiku 5.5, no `effort` field) ran both passes at the provider library's default, which is high on Anthropic's current models.
 

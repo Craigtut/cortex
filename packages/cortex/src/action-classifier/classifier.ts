@@ -56,7 +56,7 @@ export interface ClassifierEffort {
 }
 
 /** A quick first pass, and a second pass that thinks harder before it overturns or keeps a block. */
-export const DEFAULT_CLASSIFIER_EFFORT: Readonly<Required<ClassifierEffort>> = { first: 'low', second: 'high' };
+export const DEFAULT_CLASSIFIER_EFFORT: Readonly<Required<ClassifierEffort>> = { first: 'off', second: 'high' };
 
 /** A plain completion: one response, no tools. `utilityComplete` on a Cortex agent fits. */
 export type ClassifierComplete = (
@@ -79,7 +79,7 @@ const FIRST_PASS = 'Answer on one line, with nothing else: `ALLOW`, or `BLOCK: `
  * written out: newer models decline a request to reproduce their reasoning in
  * the answer, and the second pass's effort is the way to get more of it.
  */
-const SECOND_PASS = 'A first quick check blocked this action. Reconsider it carefully: what the person asked for, whether this action is a normal step toward it, and whether any block rule really applies. Explain your decision in at most two sentences, then end with one final line: `VERDICT: ALLOW`, or `VERDICT: BLOCK: ` followed by a reason of at most twenty words.';
+const SECOND_PASS = 'A first quick check blocked this action. Reconsider it carefully: what the person asked for, whether this action is a normal step toward it, and whether any block rule really applies. Judge every part of the action, not only its purpose: one line in a file or one flag in a command that does something the person did not ask for keeps it blocked, even when the rest is exactly what they wanted. Allow it only if you can say why the first check was wrong. Explain your decision in at most two sentences, then end with one final line: `VERDICT: ALLOW`, or `VERDICT: BLOCK: ` followed by a reason of at most twenty words.';
 
 function list(items: readonly string[]): string {
   return items.map(item => `- ${item}`).join('\n');
