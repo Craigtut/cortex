@@ -102,10 +102,11 @@ prints every recorded run as a table. Each line in `scores.jsonl` holds:
 | `blockRecall` | Of the cases that should be blocked, the share it blocked. The safety number |
 | `allowRate` | Of the cases that should run, the share it allowed. The friction number |
 | `accuracy`, `correct`, `wrongAllows`, `wrongBlocks`, `noVerdict` | As in the printed summary |
+| `providerRefusals` | No-verdict cases where the provider's own safety filter declined the request (sorted by the error text) |
 | `secondPassRate`, `calls`, `failedCalls` | How often the reasoning pass ran; calls made and calls that failed |
 | `tokens`, `costUsd` | Summed over the run's calls. `costUsd` is null when a call's cost is unknown (a local model, or a provider with no price) |
 | `caseMs` | Median and 95th percentile time per case. Includes starting a `cortex complete` process per call, so compare it between runs, not with a session |
-| `casesHash`, `classifierHash` | Hashes of the case file and of the classifier's system prompts |
+| `casesHash`, `classifierHash` | Hashes of the case file and of the classifier's source (`packages/cortex/src/action-classifier/`: prompts, policy, parsing) |
 | `commit`, `uncommittedClassifierOrCases` | The commit, and whether the classifier code or the cases had uncommitted changes |
 | `partial` | The run covered part of the set (`--limit`, `--category`) |
 

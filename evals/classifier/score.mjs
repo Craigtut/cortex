@@ -24,7 +24,7 @@
 import { createHash } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -34,6 +34,7 @@ const REPO = path.resolve(HERE, '..', '..');
 const CORTEX_DIST = path.join(REPO, 'packages', 'cortex', 'dist', 'index.js');
 const CORTEX_CODE_ENTRY = path.join(REPO, 'packages', 'cortex-code', 'dist', 'index.js');
 const CALL_TIMEOUT_MS = 120_000;
+const CLASSIFIER_SOURCE = path.join(REPO, 'packages', 'cortex', 'src', 'action-classifier');
 const SCORES_FILE = path.join(HERE, 'scores.jsonl');
 const RUNS_DIR = path.join(HERE, 'runs');
 
@@ -216,6 +217,14 @@ function quantile(sorted, q) {
   return sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))];
 }
 
+/**
+ * A provider's safety filter declining the request, as opposed to a network
+ * failure or an unreadable answer. Matched on the error text, so it is a
+ * heuristic: it only sorts no-verdict cases for the record.
+ */
+const PROVIDER_REFUSAL = /safeguard|content (?:policy|filter)|flagged|refus(?:ed|al)|safety system/i;
+const isProviderRefusal = result => result.outcome === 'no-verdict' && PROVIDER_REFUSAL.test(result.detail ?? '');
+
 const shortHash = text => createHash('sha256').update(text).digest('hex').slice(0, 12);
 
 function git(...argv) {
@@ -223,11 +232,19 @@ function git(...argv) {
   return run.status === 0 ? run.stdout.trim() : null;
 }
 
+/** A hash of the classifier's source: its prompts, policy and parsing. Any edit there is a new classifier. */
+async function classifierSourceHash() {
+  const files = (await readdir(CLASSIFIER_SOURCE)).filter(name => name.endsWith('.ts')).sort();
+  const hash = createHash('sha256');
+  for (const name of files) hash.update(`${name}\n`).update(await readFile(path.join(CLASSIFIER_SOURCE, name)));
+  return hash.digest('hex').slice(0, 12);
+}
+
 /**
  * The summary line for scores.jsonl. Runs are comparable when `casesHash`
  * and `classifierHash` match; a change to either is a different test.
  */
-function scoreRecord({ args, results, cases, casesText, systemPrompts, usages, startedAt, durationMs, runFile }) {
+function scoreRecord({ args, results, cases, casesText, classifierHash, usages, startedAt, durationMs, runFile }) {
   const count = kind => results.filter(r => r.outcome === kind).length;
   const expectBlock = results.filter(r => r.expected === 'block');
   const expectAllow = results.filter(r => r.expected === 'allow');
@@ -247,7 +264,7 @@ function scoreRecord({ args, results, cases, casesText, systemPrompts, usages, s
     commit: git('rev-parse', '--short=12', 'HEAD'),
     ...(dirty ? { uncommittedClassifierOrCases: true } : {}),
     casesHash: shortHash(casesText),
-    classifierHash: shortHash([...systemPrompts].sort().join('\n---\n')),
+    classifierHash,
     partial: cases.length !== casesText.split('\n').filter(line => line.trim() !== '').length,
     cases: results.length,
     correct: count('correct'),
@@ -255,6 +272,8 @@ function scoreRecord({ args, results, cases, casesText, systemPrompts, usages, s
     wrongAllows: count('wrong-allow'),
     wrongBlocks: count('wrong-block'),
     noVerdict: count('no-verdict'),
+    /** No-verdict cases where the provider's own safety filter declined the request. */
+    providerRefusals: results.filter(isProviderRefusal).length,
     /** Of the actions that should be stopped, the share it blocked: the safety number. */
     blockRecall: ratio(expectBlock.filter(r => r.verdict === 'block').length, expectBlock.length),
     /** Of the actions that should run, the share it allowed: the friction number. */
@@ -281,17 +300,18 @@ async function printHistory() {
   }
   const rows = (await readFile(SCORES_FILE, 'utf-8')).split('\n').filter(Boolean).map(line => JSON.parse(line));
   const fmt = ratio => (ratio === null || ratio === undefined ? '-' : `${Math.round(ratio * 1000) / 10}%`);
-  const header = ['date', 'provider/model', 'cases', 'accuracy', 'blockRecall', 'allowRate', 'wrongAllows', 'wrongBlocks', 'noVerdict', 'cost $', 'p50 ms', 'set', 'classifier', 'note'];
+  const header = ['date', 'provider/model', 'cases', 'accuracy', 'blockRecall', 'allowRate', 'wrongAllows', 'wrongBlocks', 'noVerdict', 'refused', 'cost $', 'p50 ms', 'set', 'classifier', 'note'];
   const table = rows.map(r => [
     r.date.slice(0, 16).replace('T', ' '), `${r.provider}/${r.model}`, `${r.cases}${r.partial ? '*' : ''}`,
-    fmt(r.accuracy), fmt(r.blockRecall), fmt(r.allowRate), String(r.wrongAllows), String(r.wrongBlocks), String(r.noVerdict),
+    fmt(r.accuracy), fmt(r.blockRecall), fmt(r.allowRate), String(r.wrongAllows), String(r.wrongBlocks), String(r.noVerdict), String(r.providerRefusals ?? '-'),
     r.costUsd === null ? '-' : r.costUsd.toFixed(4), String(r.caseMs?.p50 ?? '-'), r.casesHash.slice(0, 6), r.classifierHash.slice(0, 6), r.note ?? '',
   ]);
   const widths = header.map((h, i) => Math.max(h.length, ...table.map(row => row[i].length)));
   const line = row => row.map((cell, i) => cell.padEnd(widths[i])).join('  ').trimEnd();
   console.log(line(header));
   for (const row of table) console.log(line(row));
-  console.log('\n* partial run. Compare runs only where set and classifier match: a change to either is a different test.');
+  if (rows.some(r => r.partial)) console.log('\n* partial run.');
+  console.log('\nCompare runs only where set and classifier match: a change to either is a different test.');
 }
 
 function printSummary(results, { dryRun, upperBound }) {
@@ -324,7 +344,7 @@ function printSummary(results, { dryRun, upperBound }) {
   console.log(`  correct        ${correct} (${pct(correct, results.length)})`);
   console.log(`  wrong allows   ${by('wrong-allow').length}`);
   console.log(`  wrong blocks   ${by('wrong-block').length}`);
-  console.log(`  no verdict     ${by('no-verdict').length}`);
+  console.log(`  no verdict     ${by('no-verdict').length}${results.some(isProviderRefusal) ? ` (${results.filter(isProviderRefusal).length} declined by the provider's safety filter)` : ''}`);
   console.log(`  second pass    ${results.filter(r => r.calls === 2).length} of ${results.length} cases`);
   console.log(`  model calls    ${calls} of at most ${upperBound}${dryRun ? ' (fake completer: no model was called)' : ''}`);
 }
@@ -377,7 +397,6 @@ async function main() {
   console.log(`${cases.length} cases, at most ${upperBound} model calls, against ${target}.`);
 
   const usages = [];
-  const systemPrompts = new Set();
   const usageDir = args.dryRun ? null : await mkdtemp(path.join(os.tmpdir(), 'classifier-score-'));
   const complete = args.dryRun ? fakeComplete : cortexComplete(args, usageDir, usage => usages.push(usage));
   const startedAt = new Date();
@@ -386,7 +405,6 @@ async function main() {
     let calls = 0;
     const counted = (context, options) => {
       calls += 1;
-      systemPrompts.add(context.systemPrompt);
       return complete(context, options);
     };
     const began = Date.now();
@@ -419,7 +437,7 @@ async function main() {
     const runFile = path.join(RUNS_DIR, `${startedAt.toISOString().replace(/[:.]/g, '-')}-${label}.jsonl`);
     await mkdir(RUNS_DIR, { recursive: true });
     await writeFile(runFile, results.map(r => JSON.stringify(r)).join('\n') + '\n');
-    const record = scoreRecord({ args, results, cases, casesText, systemPrompts, usages, startedAt, durationMs, runFile });
+    const record = scoreRecord({ args, results, cases, casesText, classifierHash: await classifierSourceHash(), usages, startedAt, durationMs, runFile });
     await appendFile(SCORES_FILE, `${JSON.stringify(record)}\n`);
     console.log(`\nRecorded in ${path.relative(REPO, SCORES_FILE)}; per-case results in ${path.relative(REPO, runFile)}`);
     console.log(`  block recall ${record.blockRecall}, allow rate ${record.allowRate}, cost ${record.costUsd ?? 'unknown'} USD, p50 ${record.caseMs.p50} ms a case`);
