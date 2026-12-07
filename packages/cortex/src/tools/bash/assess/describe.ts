@@ -18,5 +18,9 @@ export function describeConcern(concern: Concern): string {
       return `It recursively deletes ${concern.path}, which is the project, a folder above it, or a top-level folder in the home directory.`;
     case 'elevated':
       return `It runs with elevated privileges (${concern.via}).`;
+    case 'sensitive-write':
+      return `It writes to ${concern.path}, a place where a file is run later without asking (${concern.by}).`;
+    case 'credential-access':
+      return `It names a credential store: ${concern.path}.`;
   }
 }

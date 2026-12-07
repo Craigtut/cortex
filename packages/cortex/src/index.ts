@@ -526,6 +526,9 @@ export { forcedToolChoiceFor } from './tool-choice.js';
 // Built-in sandbox backends and policy settings.
 export { createSandboxProvider, buildDefaultPolicy, matchesAnyDomainPattern, matchesDomainPattern, SEEDED_REGISTRY_DOMAINS, DEFAULT_CREDENTIAL_ENV_VARS, MxcSandboxProvider } from './sandbox/index.js';
 export type { SandboxConfig, SandboxOptions, SandboxState, CreateSandboxProviderOptions, DefaultPolicyOptions, MxcSandboxProviderOptions } from './sandbox/index.js';
+// Places where access needs approval in every sandbox state (persistence locations, credential stores).
+export { sensitiveLocations, matchPersistenceLocation, matchCredentialStore } from './sandbox/index.js';
+export type { SensitiveLocationOptions, SensitiveLocations } from './sandbox/index.js';
 export { getOllamaHost, detectOllama, getOllamaContextWindow } from './providers/ollama/discovery.js';
 export { getOllamaRuntimeInfo } from './providers/ollama/model.js';
 export type { OllamaModelConfig, OllamaMetrics } from './providers/ollama/runtime.js';

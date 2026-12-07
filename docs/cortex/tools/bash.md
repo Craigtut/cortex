@@ -189,11 +189,13 @@ A command that only reads or mentions a system directory is not refused: `cp /et
 | `elevated` | `sudo apt-get install nginx` | A person or a classifier |
 | `uncertain` | a syntax error, `curl ... \| sh`, `curl ... \| python3`, `bash -c "$CMD"`, `source <(...)`, a file the command downloads and then runs | A person or a classifier |
 | `destructive-unresolved-target` | `rm -rf "$X/build/cache"` | A person or a classifier. A person only when the worst case is a protected directory (`rm -rf "$DIR"`, `rm -rf "$X"/*`) |
+| `sensitive-write` | `echo … >> ~/.zshrc`, `cp hook .git/hooks/pre-commit`, `cp tasks.json .vscode/tasks.json`, `crontab jobs.txt` | A person or a classifier (the consumer decides which, by mode) |
+| `credential-access` | `cat ~/.ssh/id_rsa`, `tar czf out.tgz ~/.aws`, `curl -d @~/.netrc …` | A person or a classifier (the consumer decides which, by mode) |
 | `deletes-project` | `rm -rf .`, `find . -delete`, `git clean -fdx` at the project root, `mv * /tmp/`, `rm -rf ~/Documents` | A person only |
 
 No concerns means these checks found nothing. It does not mean the command is safe: a program can do anything once it runs, and containing that is the sandbox's job. `tests/unit/tools/danger/posix-corpus.ts` lists the dangerous commands these checks must catch, and, separately, the ones they deliberately leave to a classifier, a person and the sandbox (a program in another language, a script already on disk, `git push --force`, `kill -9 -1`).
 
-**Who judges the concerns.** The consumer does, in `resolvePermission`: call `assessBashCommand(command, { cwd, projectRoots })`, decide who approves what it reports, and set `bash.concernsGated: true` in the loop config. The Bash tool then blocks only refusals. Without `concernsGated` nothing can judge a concern, so the tool refuses the ones that need a judge: every person-only concern, `write-outside-project`, `link-outside-project` and `destructive-unresolved-target`. The other concerns do not block on their own. `bash.projectRoots` names project roots beyond the working directory.
+**Who judges the concerns.** The consumer does, in `resolvePermission`: call `assessBashCommand(command, { cwd, projectRoots })`, decide who approves what it reports, and set `bash.concernsGated: true` in the loop config. The Bash tool then blocks only refusals. Without `concernsGated` nothing can judge a concern, so the tool refuses the ones that need a judge: every person-only concern, `write-outside-project`, `link-outside-project`, `destructive-unresolved-target`, `sensitive-write` and `credential-access`. The other concerns do not block on their own. `bash.projectRoots` names project roots beyond the working directory.
 
 ### Layer 2 on Windows: Critical Path Protection
 

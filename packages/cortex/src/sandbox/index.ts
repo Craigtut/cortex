@@ -39,5 +39,7 @@ export {
   DEFAULT_CREDENTIAL_ENV_VARS,
 } from './policy.js';
 export type { DefaultPolicyOptions } from './policy.js';
+export { sensitiveLocations, matchPersistenceLocation, matchCredentialStore } from './sensitive-locations.js';
+export type { SensitiveLocationOptions, SensitiveLocations } from './sensitive-locations.js';
 
 export type { SandboxConfig, SandboxOptions, SandboxState } from './options.js';

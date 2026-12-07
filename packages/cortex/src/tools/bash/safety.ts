@@ -1557,7 +1557,9 @@ function needsJudge(concern: Concern): boolean {
   return concern.humanOnly
     || concern.kind === 'write-outside-project'
     || concern.kind === 'link-outside-project'
-    || concern.kind === 'destructive-unresolved-target';
+    || concern.kind === 'destructive-unresolved-target'
+    || concern.kind === 'sensitive-write'
+    || concern.kind === 'credential-access';
 }
 
 function checkAssessment(

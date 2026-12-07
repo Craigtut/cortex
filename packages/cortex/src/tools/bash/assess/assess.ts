@@ -15,6 +15,12 @@ import { classifyDestroyTarget, findCatastrophicCommand } from '../catastrophic.
 import { literalValue, type ParsedCommand, type ParsedScript, type Word } from '../parse/model.js';
 import type { BashParser } from '../parse/parse-bash.js';
 import { commandBaseName } from '../parse/wrappers.js';
+import {
+  matchCredentialStore,
+  matchPersistenceLocation,
+  sensitiveLocations,
+  type SensitiveLocations,
+} from '../../../sandbox/sensitive-locations.js';
 import { classifyLocation, resolveWritePath, type LocationContext } from './locations.js';
 import {
   isRuntimeArgument,
@@ -35,6 +41,10 @@ export interface AssessContext {
   platform?: NodeJS.Platform;
   /** Resolves links; replaceable so tests need no real files. */
   realpath?: (target: string) => string;
+  /** Persistence locations beyond the built-in list, such as the consumer's own config tree. */
+  extraPersistence?: readonly string[];
+  /** Credential stores beyond the built-in list, such as the consumer's own credentials file. */
+  extraCredentials?: readonly string[];
 }
 
 export type Concern = (
@@ -49,6 +59,10 @@ export type Concern = (
   /** Recursive deletion of a project root, a folder above it, or a top-level folder in home. */
   | { kind: 'deletes-project'; path: string }
   | { kind: 'elevated'; via: string }
+  /** A write to a place where a file runs later without asking: a shell startup file, a git hook. */
+  | { kind: 'sensitive-write'; path: string; by: string }
+  /** The command names a credential store: SSH keys, cloud tokens, a keychain. */
+  | { kind: 'credential-access'; path: string }
 ) & {
   /** Only a person may approve this; a classifier's allow is not enough. */
   humanOnly: boolean;
@@ -123,6 +137,7 @@ class Assessment {
   /** `CDPATH` is set somewhere in the script, so a relative `cd` may land elsewhere. */
   private readonly cdpathSet: boolean;
   private readonly locations: LocationContext;
+  private readonly sensitive: SensitiveLocations;
   private readonly realpath: ((target: string) => string) | undefined;
   /** False once something in the script may have changed variables behind our back. */
   private readonly variablesKnown: boolean;
@@ -142,6 +157,14 @@ class Assessment {
       caseInsensitive: (context.platform ?? process.platform) === 'darwin',
       home: context.home,
     };
+
+    this.sensitive = sensitiveLocations({
+      home: context.home,
+      projectRoots: this.locations.projectRoots,
+      platform: context.platform ?? process.platform,
+      ...(context.extraPersistence && { extraPersistence: context.extraPersistence }),
+      ...(context.extraCredentials && { extraCredentials: context.extraCredentials }),
+    });
 
     const names = script.commands.map(effectiveBase);
     const assigned = script.commands.flatMap(command => command.assignments.map(assignment => assignment.name));
@@ -166,6 +189,7 @@ class Assessment {
       if (via) this.concern({ kind: 'elevated', via, humanOnly: false });
       const named = this.withReadableName(command);
       this.floorOnParsed(named);
+      this.noteCredentialAccess(named);
       this.floorOnCommandVariables(named);
       this.noteRunsOwnFile(named);
       this.noteWrittenScript(named);
@@ -318,6 +342,42 @@ class Assessment {
       const value = expansion.values[0]!.value;
       if (!value.startsWith('/') && cwd === null) continue;
       this.written.set(resolveWritePath(value.startsWith('/') ? value : `${cwd}/${value}`, this.realpath), body);
+    }
+  }
+
+  /**
+   * A command that names a credential store, in any argument or redirect:
+   * `cat ~/.ssh/id_rsa`, `tar czf out.tgz ~/.aws`, `curl -d @~/.netrc …`,
+   * `dd if=~/.ssh/id_rsa`. Naming one is enough: nothing reads a key file by
+   * accident, and what the program does with it cannot be seen from here.
+   */
+  private noteCredentialAccess(command: ParsedCommand): void {
+    const base = effectiveBase(command);
+    if (base === 'crontab') {
+      const args = argumentValues(command);
+      if (!args.includes('-l')) this.concern({ kind: 'sensitive-write', path: 'the crontab', by: 'crontab', humanOnly: false });
+    }
+    const cwd = this.cwd(command.scope);
+    const words = [...command.args, ...command.redirects.flatMap(redirect => (redirect.target && redirect.effect !== 'herestring' ? [redirect.target] : []))];
+    for (const word of words) {
+      const expansion = this.expand(word, command.scope);
+      if (!expansion.known) continue;
+      for (const { value } of expansion.values) {
+        // The path may follow an option (`--key=path`, `if=path`) or an `@` (`curl -d @path`).
+        const pieces = new Set([value, value.slice(value.indexOf('=') + 1)].map(piece => piece.replace(/^@/, '')));
+        for (const piece of pieces) {
+          if (piece === '' || piece.startsWith('-')) continue;
+          const text = piece === '~' || piece.startsWith('~/') ? `${this.context.home}${piece.slice(1)}` : piece;
+          if (!text.startsWith('/') && cwd === null) continue;
+          const absolute = text.startsWith('/') ? text : `${cwd}/${text}`;
+          // A pattern reaches whatever its directory holds.
+          const reach = path.normalize(absolute.replace(/\/[^/]*[*?[][^/]*(\/.*)?$/, ''));
+          const real = resolveWritePath(reach, this.realpath);
+          if (matchCredentialStore(real, this.sensitive) ?? matchCredentialStore(reach, this.sensitive)) {
+            this.concern({ kind: 'credential-access', path: real, humanOnly: false });
+          }
+        }
+      }
     }
   }
 
@@ -584,6 +644,11 @@ class Assessment {
       } else if (this.deletesProject(real, glob)) {
         this.concern({ kind: 'deletes-project', path: real, humanOnly: true });
       }
+    }
+
+    if (target.effect !== 'link') {
+      const persistence = matchPersistenceLocation(real, this.sensitive) ?? matchPersistenceLocation(lexical, this.sensitive);
+      if (persistence !== null) this.concern({ kind: 'sensitive-write', path: real, by: target.by, humanOnly: false });
     }
 
     const location = classifyLocation(lexical, this.locations) === 'system'
