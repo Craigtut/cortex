@@ -169,6 +169,7 @@ Detailed documentation lives in `/docs/cortex/`. Use `/doc-explorer <topic>` to 
 - **Inspector**: `docs/inspector/` (attachable debugger: in-process probe, protocol, hub with web UI and MCP; product design, architecture, security, build plan), `docs/inspector/agents.md` (connecting coding agents over MCP)
 - **Open work**: `docs/open-work.md` (everything deferred, with triggers and links to its design doc)
 - **Evals**: `docs/evals/README.md` (benchmarking against other harnesses and A/B-testing Cortex changes with Harbor), `docs/cortex/session-stream.md` (the serializable agent record), `docs/cortex-code/exec-mode.md` (`cortex exec`, headless Cortex Code)
+- **Command safety**: `docs/cortex/command-safety-design.md` (the Bash assessment, the floor, modes), `docs/cortex/action-classifier.md` (a model's judgment of whether an action is what the person asked for)
 - **Tool Result Persistence**: `docs/cortex/tool-result-persistence.md` (proactive bookend + persist for oversized tool results)
 - **Skills**: `docs/cortex/skill-system.md` (progressive disclosure, SKILL.md format, registry)
 - **Providers**: `docs/cortex/provider-manager.md` (discovery, OAuth, model resolution)

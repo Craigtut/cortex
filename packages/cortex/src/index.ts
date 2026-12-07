@@ -526,6 +526,27 @@ export { forcedToolChoiceFor } from './tool-choice.js';
 // Built-in sandbox backends and policy settings.
 export { createSandboxProvider, buildDefaultPolicy, matchesAnyDomainPattern, matchesDomainPattern, SEEDED_REGISTRY_DOMAINS, DEFAULT_CREDENTIAL_ENV_VARS, MxcSandboxProvider } from './sandbox/index.js';
 export type { SandboxConfig, SandboxOptions, SandboxState, CreateSandboxProviderOptions, DefaultPolicyOptions, MxcSandboxProviderOptions } from './sandbox/index.js';
+// The action classifier: a model's judgment of whether an action is what a person asked for.
+export {
+  classifyAction,
+  buildClassifierSystemPrompt,
+  buildClassifierData,
+  CLASSIFIER_USAGE_CATEGORY,
+  ActionHistory,
+  toClassifierAction,
+  DEFAULT_ALLOW as DEFAULT_CLASSIFIER_ALLOW,
+  DEFAULT_BLOCK_ALWAYS as DEFAULT_CLASSIFIER_BLOCK_ALWAYS,
+  DEFAULT_BLOCK_UNLESS_ASKED as DEFAULT_CLASSIFIER_BLOCK_UNLESS_ASKED,
+} from './action-classifier/index.js';
+export type {
+  ActionClassificationRequest,
+  ClassifierComplete,
+  ClassifierVerdict,
+  ActionHistoryLimits,
+  ActionHistorySnapshot,
+  ClassifierAction,
+  ClassifierPolicy,
+} from './action-classifier/index.js';
 // Places where access needs approval in every sandbox state (persistence locations, credential stores).
 export { sensitiveLocations, matchPersistenceLocation, matchCredentialStore } from './sandbox/index.js';
 export type { SensitiveLocationOptions, SensitiveLocations } from './sandbox/index.js';
