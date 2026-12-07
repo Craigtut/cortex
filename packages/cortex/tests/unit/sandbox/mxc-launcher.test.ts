@@ -128,6 +128,8 @@ describe('launcher transport', () => {
       { ...payload(), sdkEntry: 'C:\\sdk\\index.js' },
       { ...payload(), request: { command: '' } },
       { ...payload(), requiredCapabilities: [1] },
+      { ...payload(), environment: { TEMP: 1 } },
+      { ...payload(), environment: ['TEMP=C:\\t'] },
       'not-json-object',
     ]) {
       expect(() => decodeLauncherPayload(encode(bad))).toThrow('invalid MXC launcher request');
@@ -198,6 +200,14 @@ describe('runContained', () => {
     expect(stderr.text()).toBe('err-text');
     expect(received.join('')).toBe('input-bytes');
     expect(proc.dispose).toHaveBeenCalled();
+  });
+
+  it('applies the payload environment to the contained command only, replacing any spelling of each name', async () => {
+    const sdk = fakeSdk();
+    const env = { ...BASE_ENV, temp: 'C:\\host\\temp', ...encodeLauncherPayload(payload({ environment: { TEMP: 'C:\\session', TMP: 'C:\\session' } })) };
+    const { d } = deps(sdk, env);
+    expect(await runContained(d)).toBe(0);
+    expect(sdk.spawn.mock.calls[0]![0]['environment']).toEqual({ ...BASE_ENV, TEMP: 'C:\\session', TMP: 'C:\\session' });
   });
 
   it('fails closed without spawning when the gate refuses', async () => {

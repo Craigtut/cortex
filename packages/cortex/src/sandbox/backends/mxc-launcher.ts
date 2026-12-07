@@ -38,6 +38,13 @@ export interface LauncherPayload {
   request: Record<string, unknown> & { command: string };
   /** Native capabilities the request depends on (e.g. filesystemDeniedPaths). */
   requiredCapabilities: string[];
+  /**
+   * Variables for the contained command only, replacing any spelling of the
+   * same name. The launcher's own environment, which the SDK also runs in,
+   * keeps the host's values: the session temp is writable by contained
+   * commands, so it must never be the temp directory of host-side code.
+   */
+  environment?: Record<string, string>;
 }
 
 // ---------------------------------------------------------------------------
@@ -105,7 +112,12 @@ export function decodeLauncherPayload(env: Record<string, string | undefined>): 
     typeof p.request.command !== 'string' ||
     p.request.command.length === 0 ||
     !Array.isArray(p.requiredCapabilities) ||
-    !p.requiredCapabilities.every((c) => typeof c === 'string')
+    !p.requiredCapabilities.every((c) => typeof c === 'string') ||
+    (p.environment !== undefined &&
+      (typeof p.environment !== 'object' ||
+        p.environment === null ||
+        Array.isArray(p.environment) ||
+        !Object.values(p.environment).every((v) => typeof v === 'string')))
   ) {
     throw new Error('invalid MXC launcher request');
   }
@@ -235,9 +247,16 @@ export interface ProbeReport {
 /** Variables MXC requires in an explicit environment. */
 const REQUIRED_ENV = ['SystemRoot', 'LOCALAPPDATA'];
 
-function explicitEnvironment(childEnv: Record<string, string>): Record<string, string> {
+function explicitEnvironment(childEnv: Record<string, string>, overrides: Record<string, string> = {}): Record<string, string> {
+  const merged = { ...childEnv };
+  for (const [name, value] of Object.entries(overrides)) {
+    for (const key of Object.keys(merged)) {
+      if (key.toUpperCase() === name.toUpperCase()) delete merged[key];
+    }
+    merged[name] = value;
+  }
   const environment: Record<string, string> = {};
-  for (const [key, value] of Object.entries(childEnv)) {
+  for (const [key, value] of Object.entries(merged)) {
     // Drive-cwd entries ("=C:") and empty names are not valid variable names.
     if (key.length === 0 || key.includes('=') || key.includes('\0')) continue;
     environment[key] = value;
@@ -290,7 +309,7 @@ export async function runContained(deps: LauncherDeps): Promise<number> {
     proc = await sdk.spawn({
       ...payload.request,
       workingDirectory: deps.cwd,
-      environment: explicitEnvironment(childEnv),
+      environment: explicitEnvironment(childEnv, payload.environment),
       inheritDefaultEnvironment: false,
     });
   } catch (error) {

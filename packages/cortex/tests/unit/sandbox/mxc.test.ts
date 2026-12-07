@@ -185,19 +185,28 @@ describe('MxcSandboxProvider.wrapSpawn / wrapExec', () => {
     expect(payload.request.command).toBe('"C:\\Program Files\\PowerShell\\7\\pwsh.exe" -NoProfile -Command "echo \\"hi\\""');
   });
 
-  it('scrubs credentials case-insensitively and points temp and proxy variables at the sandbox', async () => {
+  it('scrubs credentials case-insensitively and points proxy variables at the sandbox', async () => {
     const h = harness();
     const p = provider(h);
     await p.initialize(policy());
     const { childEnv } = decodeLauncherPayload((await p.wrapSpawn(spec)).env);
     const upper = Object.fromEntries(Object.entries(childEnv).map(([k, v]) => [k.toUpperCase(), v]));
     expect(upper['GITHUB_TOKEN']).toBeUndefined();
-    expect(upper['TEMP']).toBe(TMP);
-    expect(upper['TMP']).toBe(TMP);
     expect(upper['HTTP_PROXY']).toBe('http://127.0.0.1:4567');
     expect(upper['HTTPS_PROXY']).toBe('http://127.0.0.1:4567');
     const names = Object.keys(childEnv).map((k) => k.toUpperCase());
     expect(new Set(names).size).toBe(names.length);
+  });
+
+  it('names the session temp for the contained command only, never for the host-side launcher', async () => {
+    const h = harness();
+    const p = provider(h);
+    await p.initialize(policy());
+    const { payload, childEnv } = decodeLauncherPayload((await p.wrapSpawn(spec)).env);
+    expect(payload.environment).toEqual({ TEMP: TMP, TMP });
+    // The launcher process keeps the caller's temp, which no contained command can write.
+    expect(childEnv['temp']).toBe('C:\\Real\\Temp');
+    expect(Object.keys(childEnv).filter((k) => k.toUpperCase() === 'TEMP' || k.toUpperCase() === 'TMP')).toEqual(['temp']);
   });
 
   it('sets no proxy variables when egress is denied', async () => {

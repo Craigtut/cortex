@@ -289,12 +289,13 @@ export class MxcSandboxProvider implements SandboxProvider {
     });
   }
 
-  private payload(base: MxcRequestBase, command: string): LauncherPayload {
+  private payload(base: MxcRequestBase, command: string, environment: Record<string, string> = {}): LauncherPayload {
     return {
       version: LAUNCHER_PAYLOAD_VERSION,
       sdkEntry: this.sdk!.entry,
       request: { ...base.request, command },
       requiredCapabilities: base.requiredCapabilities,
+      ...(Object.keys(environment).length > 0 ? { environment } : {}),
     };
   }
 
@@ -307,20 +308,23 @@ export class MxcSandboxProvider implements SandboxProvider {
       childEnv,
       Object.keys(childEnv).filter((key) => key.toUpperCase().startsWith(LAUNCHER_ENV_PREFIX)),
     );
-    const tmp = policy.filesystem.sessionTmpDir;
-    if (tmp) {
-      setWindowsEnv(childEnv, 'TEMP', tmp);
-      setWindowsEnv(childEnv, 'TMP', tmp);
-    }
     if (this.proxy && base.usesProxy) {
       for (const [name, value] of Object.entries(proxyEnvironment(this.proxy.url))) {
         setWindowsEnv(childEnv, name, value);
       }
     }
+    // TEMP and TMP name the session temp for the contained command only. The
+    // launcher, and the SDK inside it, keep the host's temp: contained commands
+    // can write the session temp, so host-side code must never use it. Windows
+    // itself then points both at the container's own AppContainer temp
+    // (%LOCALAPPDATA%\Packages\<container>\AC\Temp), as observed on a real
+    // host; the session temp stays writable by its path.
+    const tmp = policy.filesystem.sessionTmpDir;
+    const containedEnv: Record<string, string> = tmp ? { TEMP: tmp, TMP: tmp } : {};
     return {
       file: this.deps.nodePath,
       args: [this.launcher!.path, '--run'],
-      env: { ...childEnv, ...encodeLauncherPayload(this.payload(base, windowsCommandLine(argv))) },
+      env: { ...childEnv, ...encodeLauncherPayload(this.payload(base, windowsCommandLine(argv), containedEnv)) },
     };
   }
 
