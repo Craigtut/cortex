@@ -229,9 +229,10 @@ Typing `/` in the input editor triggers a command picker overlay. The picker sho
 | Command | Description |
 |---------|-------------|
 | `/help` | Show available commands |
-| `/clear` | Clear transcript |
+| `/clear` | Clear the visible transcript without resetting agent context |
 | `/compact` | Trigger context compaction |
-| `/model` | Switch primary or utility model |
+| `/model` | Switch the primary model |
+| `/utility-model` | Switch the utility model or restore automatic selection |
 | `/cost` | Show token usage and cost summary |
 | `/context-window` | Adjust artificial context window limit (10% increments) |
 | `/resume` | Pick and resume a previous session |
@@ -395,7 +396,7 @@ The credential store is also pi-ai's `CredentialStore` (`read`, `list`, `modify`
 - Every other provider resolves through `providerManager.getAuth(provider)`: an API key straight from the file or the Keychain, or an OAuth token pi refreshes inside the store's `modify`. `modify` holds the credentials file's lock (stale after 30 seconds, waited for up to 30 seconds), and pi checks again under it whether the token still needs refreshing, so concurrent requests in one session and other `cortex` processes refresh a rotating token once. This replaced an in-process single-flight and a re-read-and-retry loop for refresh races between processes.
 - No stored credential is an error ("Run /login to connect"). Provider environment variables are never read: Cortex ignores them unless a consumer opts in.
 
-`cortex -p` uses the same resolver.
+Use `cortex complete` for a one-shot completion or [`cortex exec`](exec-mode.md) for a headless agent run. Both use the same auth resolver. `cortex -p` is not supported.
 
 **File locking**: credential and session files are protected with `proper-lockfile` to prevent corruption from concurrent Cortex Code instances. The library uses atomic `mkdir`-based locks with stale-lock detection and automatic cleanup on crash. Locks are acquired for writes only; reads do not lock. `credentials.json` is replaced whole (a temp file renamed over it), so a lock-free reader or a crash never sees half a file, and a file that does not parse is an error rather than an empty store. The dependency cost is minimal (~30KB, 3 transitive deps).
 
@@ -440,7 +441,7 @@ pi-ai supports 22 providers total. Cortex Code surfaces them through the setup f
 
 The schema uses named server entries with command, args, and env fields.
 
-**MCP lifecycle**: all configured MCP servers are started on session initialization. Cortex handles the full lifecycle internally: subprocess spawning (stdio transport), tool discovery, automatic reconnection (3 retries), and cleanup on shutdown. Cortex Code reads the MCP config files, iterates entries, and calls `cortexAgent.connectMcpServer(serverName, config)` for each.
+**MCP lifecycle**: global servers and servers from an already trusted project config connect at session initialization. A new or changed project MCP config prompts for approval before its servers connect. `cortex exec` cannot prompt and skips untrusted project servers. For approved connections, Cortex handles subprocess spawning (stdio transport), tool discovery, automatic reconnection (3 retries), and cleanup on shutdown.
 
 ### Session persistence
 
@@ -463,18 +464,14 @@ Interactive replay reads the durable transcript, including turns removed from mo
 
 Cortex has two model tiers:
 
-- **Primary model**: used for the main agentic loop and compaction summarization
-- **Utility model**: used for lightweight internal operations (WebFetch page summarization, safety classification)
+- **Primary model**: used for the main agentic loop
+- **Utility model**: used for observational memory's observer and reflector, and for operations such as WebFetch page summarization and safety classification
 
-The utility model auto-resolves to a sensible default per provider (e.g., Haiku for Anthropic, the newest GPT Luna for OpenAI, Gemini Flash Lite for Google). Most users never need to think about it.
-
-During setup, the user selects only a primary model. The utility model is set automatically. The `/model` command exposes both tiers for power users (see TUI design doc for the overlay layout).
+The utility model auto-resolves to a provider default (e.g., Haiku for Anthropic). During setup, the user selects only a primary model.
 
 ### Model Switching
 
-The `/model` command calls `cortexAgent.setModel()` for primary changes and `cortexAgent.setUtilityModel()` for utility changes. Both work mid-session without restart. Changing the primary model also re-resolves the utility model automatically (unless the user has manually overridden it). pi-ai's `transformMessages()` handles cross-provider message format compatibility automatically (strips provider-specific signatures, normalizes tool call IDs, downgrades encrypted thinking blocks to plain text on provider switch).
-
-**Note**: `setUtilityModel()` does not exist in Cortex yet. This is a small enhancement to add to Cortex to support independent utility model changes at runtime.
+`/model` calls `cortexAgent.setModel()` to switch the primary model within the current provider. `/utility-model` calls `cortexAgent.setUtilityModel()` to override the utility model for that provider, or `cortexAgent.resetUtilityModel()` when the user selects Auto. Both commands work mid-session. Changing the primary model re-resolves the utility model unless it has been manually overridden. pi-ai's `transformMessages()` handles cross-provider message format compatibility automatically (strips provider-specific signatures, normalizes tool call IDs, downgrades encrypted thinking blocks to plain text on provider switch).
 
 **Context window warning**: if the user selects a model whose context window is smaller than the current token usage, an inline confirmation prompt appears before switching:
 

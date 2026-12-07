@@ -89,7 +89,6 @@ Every feature must have unit test coverage. We use [Vitest](https://vitest.dev/)
 ```bash
 npm run test        # Watch mode
 npm run test:run    # Single run
-npm run test:coverage
 ```
 
 ### Pull Request Process

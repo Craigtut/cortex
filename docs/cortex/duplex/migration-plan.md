@@ -1,6 +1,6 @@
 # Migration Plan
 
-> **STATUS: IN PROGRESS.** Phases 0, 1, 2a, and 2b-i complete. 2b-ii and Phase 3 outstanding.
+> **STATUS: HISTORICAL PLAN.** Phases 0 through 2b-ii shipped and Phase 3 validation is complete. See [facade-api.md](facade-api.md) for the current API.
 
 Four phases, developed on the `duplex-restructure` branch (an exception to the usual commit-to-main rule, given the size of the overhaul). Each phase lands in small conventional commits, keeps the test suite green, and is independently valuable. File:line references are as of 2026-08 and will drift; they identify the sites, not eternal truths.
 

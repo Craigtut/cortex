@@ -345,21 +345,11 @@ Triggered when the user types `/` as the first character in the input editor. Re
 
 ## Model Selector (`/model`)
 
-Opens an overlay showing both model tiers:
+`/model` opens the primary model picker for the current provider. Use `/provider` to switch providers. Changing the primary model re-resolves the utility model unless it has been manually overridden.
 
-```
-  ┌─────────────────────────────────────────────────┐
-  │  Model Selection                                │
-  │                                                 │
-  │  ▸ Primary model    claude-sonnet-4-6           │
-  │    Utility model    claude-haiku-4-5 (auto)     │
-  │                                                 │
-  └─────────────────────────────────────────────────┘
-```
+The picker opens on the latest generation of each recognized model family. Choose **More models** for older generations. First-run setup and `/login` use the same view for hosted model catalogs. Local Ollama tags are listed as-is.
 
-**Primary model**: selecting this shows a model picker listing all available models across connected providers. Changing the primary model also re-resolves the utility model automatically.
-
-**Utility model**: selecting this shows models filtered to the same provider as the primary (utility must match the primary's provider). An "(auto)" option at the top restores the default resolution:
+`/utility-model` opens the utility model picker for the current provider. Choose Auto to restore automatic selection:
 
 ```
   ┌─────────────────────────────────────────────────┐
@@ -373,9 +363,7 @@ Opens an overlay showing both model tiers:
   └─────────────────────────────────────────────────┘
 ```
 
-The "(auto)" label in the top-level view indicates the utility model was auto-selected, not manually set. If the user has overridden it, just the model name shows without "(auto)". Changing the primary model resets a manual utility override back to auto.
-
-The footer updates immediately to reflect the new primary model.
+The footer updates immediately when the primary model changes.
 
 ## Context window selector
 
@@ -476,7 +464,7 @@ Not an error, but an informational inline notification when Cortex automatically
 
 ```
   ─── Context Compacted ──────────────────────────────────────────
-  Reduced from 148k to 62k tokens (microcompaction + summarization)
+  Reduced from 148k to 62k tokens
 ```
 
 Brief, muted text. Not interactive. The footer token count updates to reflect the new usage.
@@ -491,10 +479,10 @@ Cortex's budget guards can set token or cost limits. In practice, compaction sho
   Compaction has already run. Options:
 
   ▸ Increase context window (/context-window)
-    Start a new session (/clear)
+    Exit and start a new session
 ```
 
-This should be rare. The primary path is to increase the context window limit if it was artificially constrained, or start fresh. If the model's actual context window is full and compaction has exhausted all three layers, the only option is a new session.
+This should be rare. Increase the context window limit if it was artificially constrained. If compaction cannot free enough space, exit and start a new session. `/clear` clears only the visible transcript; it does not reset the agent's conversation.
 
 ### MCP Server Disconnected
 
@@ -593,7 +581,7 @@ When the user launches Cortex Code with no credentials configured, the setup flo
 └──────────────────────────────────────────────────────────────────┘
 ```
 
-Three tiers of connection, ordered by ease of use. If Ollama is detected running locally (checked via `GET http://localhost:11434/` with a 2-second timeout on startup), it gets a green checkmark badge and appears prominently.
+Three tiers of connection, ordered by ease of use. If setup detects Ollama via `GET /api/tags`, it gets a green checkmark badge and appears prominently.
 
 **Navigation**: Escape goes back one level at any point in the setup flow. From the provider selection screen, Escape returns to the tier selection. From the tier selection, Escape is a no-op (credentials are required to proceed).
 
@@ -676,11 +664,10 @@ If the user picks "Connect to Ollama" (only shown when detected):
     codellama:13b          13B params, Q4_0
 ```
 
-Ollama detection:
-1. On setup start, check `OLLAMA_HOST` env var, fall back to `http://localhost:11434`
-2. `GET /` with 2-second timeout to confirm Ollama is running
-3. `GET /api/tags` to list available models
-4. Connect via pi-ai's OpenAI-compatible API using base URL `http://localhost:11434/v1`
+Ollama detection and inference:
+1. On setup start, use `OLLAMA_HOST` or fall back to `http://localhost:11434`.
+2. Use `GET /api/tags` with a 2-second timeout to detect Ollama and list available models.
+3. Use Cortex's native Ollama provider, which sends inference requests to `POST /api/chat`.
 
 If Ollama is not detected but the user still picks it, show instructions:
 

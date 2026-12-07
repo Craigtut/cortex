@@ -24,10 +24,11 @@ const agent = await AgentLoop.create({
   model,
   workingDirectory: process.cwd(),
   initialBasePrompt: 'You are a helpful assistant.',
-  // Optional. If omitted, pi-ai falls back to provider environment variables.
+  // Supply credentials explicitly, or set ambientCredentials: true to opt into environment credentials.
   getApiKey: async (provider) => {
-    if (provider === 'anthropic' && process.env.ANTHROPIC_API_KEY) {
-      return process.env.ANTHROPIC_API_KEY;
+    const apiKey = process.env['ANTHROPIC_API_KEY'];
+    if (provider === 'anthropic' && apiKey) {
+      return apiKey;
     }
     throw new Error(`No API key configured for ${provider}`);
   },
@@ -45,7 +46,7 @@ await agent.destroy();
 
 Use `CortexAgent.create({ ...config, sandbox: true })` for managed workspace containment. Cortex selects the backend, applies default protections, shares it with its loops, and cleans up on `destroy()`. Omit the setting to opt out, or supply an object for writable roots, protected paths, domain rules, and status callbacks. Setup refuses unavailable enforcement by default.
 
-See the [sandbox consumer guide](../../docs/cortex/sandbox-consumer-guide.md) for settings and platform limits. No separate sandbox package is required.
+See the [sandbox consumer guide](https://github.com/Craigtut/cortex/tree/main/docs/cortex/sandbox-consumer-guide.md) for settings and platform limits. No separate sandbox package is required.
 
 ## Key Features
 
@@ -73,7 +74,7 @@ See the [sandbox consumer guide](../../docs/cortex/sandbox-consumer-guide.md) fo
 
 ## Documentation
 
-Start with the [consumer guide](../../docs/cortex/consumer-guide.md). The [docs](../../docs/cortex/) directory also contains architecture notes, API details, and tool references.
+Start with the [consumer guide](https://github.com/Craigtut/cortex/tree/main/docs/cortex/consumer-guide.md). The [docs](https://github.com/Craigtut/cortex/tree/main/docs/cortex/) directory also contains architecture notes, API details, and tool references.
 
 ## License
 

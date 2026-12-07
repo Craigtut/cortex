@@ -1,6 +1,6 @@
 # Exec mode (`cortex exec`)
 
-> **STATUS: BUILT (version 1), 2026-12-05.** Not yet run against a live provider or under Harbor.
+> **STATUS: BUILT (version 1), 2026-12-05.** Earlier builds ran against a live provider under Harbor in the [Terminal-Bench smoke and baseline runs](../evals/README.md#first-run-terminal-bench). Those results do not validate the current code.
 
 Run Cortex Code without the TUI: give it a task, let it work until it's done, get the answer and a machine-readable record, exit.
 
@@ -40,9 +40,9 @@ A model named with `--model` is used or the run fails with exit code 2. The inte
 | `--json` | Write the event stream to stdout as JSONL instead of the plain-mode output |
 | `-o, --output <file>` | Also write the final reply to a file |
 | `--model <id>`, `--provider <id>` | Override the configured model and provider |
-| `--effort <level>` | `off`, `minimal`, `low`, `medium`, `high`, `max` |
+| `--effort <level>` | `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` |
 | `--duplex`, `--no-duplex` | Agent mode, same as the interactive flags |
-| `--permission-mode <mode>` | `ask`, `auto` or `bypass`. Default: `auto` when the sandbox is fully enforcing, otherwise `ask`. Bypass prints a warning on stderr, and is refused as root outside a recognised container (exit code 2). See [Permissions](#permissions) |
+| `--permission-mode <mode>` | `ask`, `auto` or `bypass`. Without a flag, a configured `permissions.defaultMode` of `ask` takes precedence. Otherwise, the default is `auto` when the sandbox is fully enforcing and `ask` when it is not. Bypass prints a warning on stderr, and is refused as root outside a recognised container (exit code 2). See [Permissions](#permissions) |
 | `--sandbox <rung>` | `restricted`, `workspace`, `trusted` or `off`, for this run only. Not remembered for the workspace |
 | `--max-cost <usd>` | Stop the run when spend reaches this. Maps to `duplex.maxTotalCost` in duplex and a lifetime `budgetGuard.maxCost` in passthrough |
 | `--resume <session-id>` | Continue a saved session |

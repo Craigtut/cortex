@@ -13,33 +13,28 @@ Search file contents using regex. Built on ripgrep for performance.
 | `output_mode` | string | No | `files_with_matches` (default), `content`, or `count` |
 | `context` | number | No | Lines of context before/after each match. Only in `content` mode. |
 | `-i` | boolean | No | Case insensitive search. Default: false. Note: follows ripgrep's flag naming convention where `-i: true` means case INsensitive. |
-| `head_limit` | number | No | Limit number of results. Default: 0 (unlimited). |
+| `head_limit` | number | No | Limit number of results. Default: 250. Pass 0 for the maximum of 1,000. |
 | `offset` | number | No | Skip first N results before applying head_limit. Enables pagination. |
 | `multiline` | boolean | No | Enable multiline mode where `.` matches newlines. Default: false. |
 
 ## Returns
 
-**`content`** (sent to the LLM):
+**`content`** (sent to the LLM): one text block with newline-separated results.
 
-Depends on `output_mode`:
-- `files_with_matches` (default): Array of file paths containing matches. Most token-efficient.
-- `content`: Matching lines with optional context. Includes file path, line number, and match content.
-- `count`: Array of `{ file, count }` entries.
+- `files_with_matches` (default): File paths containing matches. Most token-efficient.
+- `content`: Matching lines with file paths, line numbers, and optional surrounding context.
+- `count`: One `file:count` line per file.
 
-All modes respect `offset` and `head_limit` for pagination.
+All modes respect `offset` and `head_limit` for pagination. When there are no results to display, the text is `No matches found.`
 
-**`details`** (sent to UI/logs only):
-- Total number of files with matches
-- Total match count across all files
-- Search duration in milliseconds
-- Whether results were truncated by head_limit
+**`details`** (for UI/logs): `totalFiles` and `totalMatches` (counts depend on the output mode), `durationMs`, `truncated`, and `usingFallback`.
 
 ## Implementation Notes
 
 ### Ripgrep Integration
-- **Bundled dependency**: Ripgrep must be bundled with the cortex package, not relied upon being on the user's PATH. Platform-specific binaries should be vendored (arm64-darwin, x64-darwin, x64-linux, arm64-linux, x64-win32, arm64-win32), or a native Node addon can be used for in-process execution.
+- Cortex uses the platform binary provided by `@vscode/ripgrep` rather than looking for `rg` on `PATH`.
 - Uses ripgrep regex syntax (similar to Rust regex). Literal braces need escaping as `\{` `\}`.
-- Falls back to a Node.js-based regex search if ripgrep is unavailable (degraded performance on large codebases).
+- If ripgrep is unavailable or fails, Grep can fall back to a slower Node.js regex search only when the sandbox is not enforcing filesystem containment.
 - Respects `.gitignore` by default.
 
 ### Token Economy
@@ -47,18 +42,14 @@ All modes respect `offset` and `head_limit` for pagination.
 - The `offset` + `head_limit` pattern enables pagination through large result sets without loading everything into context.
 - Grep itself does not truncate output. Oversized results are handled by the agent's [tool result persistence interceptor](../tool-result-persistence.md), which bookends and (when configured) persists the full content to disk so the model can Read specific sections.
 
-### Ripgrep Distribution
-The 6 platform-specific binaries (arm64-darwin, x64-darwin, x64-linux, arm64-linux, x64-win32, arm64-win32) are bundled as optional dependencies in the cortex npm package, one per platform. At install time, npm installs only the binary matching the current platform. At runtime, cortex resolves the binary path from the package's install location.
-
 ### Error Handling
 
 | Condition | Behavior |
 |-----------|----------|
-| Invalid regex pattern | Return error in `content`: "Invalid regex: {pattern}. {ripgrep error message}" |
-| Search path doesn't exist | Return error in `content`: "Path does not exist: {path}" |
-| Permission denied on files | Skip those files silently (partial results). Note count in `details`. |
-| Zero matches | Return empty array in `content`. Not an error. |
-| Ripgrep binary not found | Fall back to Node.js regex search. Log a warning in `details`. |
+| Invalid regex pattern or missing path | The Node.js fallback reports an invalid pattern or missing path in `content`. With filesystem containment, Grep uses only ripgrep and may return no matches. |
+| Permission denied on files | With filesystem containment, return only the matches ripgrep could read. |
+| Zero matches | Return `No matches found.` in `content`. Not an error. |
+| Ripgrep binary not found | Use the Node.js fallback unless filesystem containment is enforced, in which case Grep reports an error. |
 
 ### System Prompt Guidance
 The system prompt should instruct:

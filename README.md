@@ -2,7 +2,7 @@
 
 Production-grade agent framework with structured context management. By Animus Labs.
 
-Cortex treats the LLM context window as a managed surface, not a flat chat log. Named slots with stability-ordered layout maximize prompt cache hit rates. Observational memory is the default compaction strategy, with classic string trimming, summarization, and emergency truncation available when needed.
+Cortex treats the LLM context window as a managed surface, not a flat chat log. Named slots with stability-ordered layout maximize prompt cache hit rates. Observational memory compacts older messages while keeping a verbatim recent tail, backed by cache-aware tool result trimming and emergency truncation.
 
 Built on `@earendil-works/pi-agent-core` for the agentic loop and `@earendil-works/pi-ai` for model access.
 
@@ -36,10 +36,11 @@ const agent = await AgentLoop.create({
   model,
   workingDirectory: process.cwd(),
   initialBasePrompt: 'You are a helpful assistant.',
-  // Optional. If omitted, pi-ai falls back to provider environment variables.
+  // Supply credentials explicitly, or set ambientCredentials: true to opt into environment credentials.
   getApiKey: async (provider) => {
-    if (provider === 'anthropic' && process.env.ANTHROPIC_API_KEY) {
-      return process.env.ANTHROPIC_API_KEY;
+    const apiKey = process.env['ANTHROPIC_API_KEY'];
+    if (provider === 'anthropic' && apiKey) {
+      return apiKey;
     }
     throw new Error(`No API key configured for ${provider}`);
   },
@@ -56,7 +57,7 @@ await agent.destroy();
 ## Key Capabilities
 
 - **Context Slots**: Named, stability-ordered content blocks optimized for prompt cache hit rates. Ephemeral context provides per-loop injection without polluting persistent history.
-- **Compaction**: Observational memory by default, classic microcompaction and summarization available by config
+- **Compaction**: Observational memory with a verbatim recent tail, cache-aware tool result trimming, and a failsafe
 - **Built-in Tools**: Bash, TaskOutput, Read, Write, Edit, UndoEdit, Glob, Grep, WebFetch, SubAgent
 - **MCP Support**: Integrate external tool servers via the Model Context Protocol
 - **Skills**: Progressive disclosure system for dynamic capability loading

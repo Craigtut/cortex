@@ -1,6 +1,6 @@
 # MCP SDK v2 migration plan
 
-> **STATUS: IMPLEMENTED** (December 6, 2026) except live tool-list updates, which are designed and awaiting review. MCP skills and the OpenTelemetry switch are open work. See Build order.
+> **STATUS: IMPLEMENTED** (December 6, 2026), including [live tool-list updates](./mcp-live-tool-updates.md). The sections below retain the original migration plan; see [Build order](#build-order) for what shipped and what remains open.
 
 Cortex's MCP client is built on `@modelcontextprotocol/sdk` (declared `^1.27.1`, installed 1.29.0). That package is now the SDK's **v1.x maintenance line**. It implements the MCP spec up to 2025-11-25 and will not get the 2026-07-28 revision. The stable line is **v2**, published as separate packages; the client is `@modelcontextprotocol/client` (2.4.0 at review time). v1.x gets bug and security fixes for at least six months after v2's release on 2026-07-27, so until **late January 2027** at the earliest.
 
@@ -127,5 +127,5 @@ Each is a separate decision, not part of the migration. All fit the framework ru
 4. ~~HTTP authentication.~~ Done: `auth` on `McpHttpConfig` (bearer, client credentials, private-key JWT, OAuth provider), `McpAuthorizationRequiredError`, `finishAuth`.
 5. ~~Server instructions.~~ Done: the MCP Server Instructions system prompt section (per-server blocks, server-supplied framing, 4,096-character cap), `serverInstructions: false` opt-out, `getServerInstructions()`.
 6. ~~Elicitation.~~ Done: `setMcpElicitationHandler` on `AgentLoop`, `CortexAgent` and `McpClientManager`; form and URL modes; one handler for both eras; capability declared only with a handler; decline without one.
-7. Live tool-list updates: designed and decided in [mcp-live-tool-updates.md](./mcp-live-tool-updates.md) (apply immediately through pi, no model-specific workarounds), not yet built.
+7. ~~Live tool-list updates.~~ Done: tools refresh when the server reports a change and the loop applies the new catalog at the next safe boundary. See [mcp-live-tool-updates.md](./mcp-live-tool-updates.md).
 8. MCP skills and the OpenTelemetry switch stay open work (see `docs/open-work.md`).

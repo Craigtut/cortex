@@ -7,7 +7,7 @@ The whole system is the deliverable. The workstreams below are the order of cons
 | Package | Contents |
 |---|---|
 | `packages/cortex` | `src/inspector/` (probe, recorder, connection, disk sink, snapshots, protocol) and instrumentation at the points in architecture.md. New export `@animus-labs/cortex/inspector`. No new dependencies |
-| `packages/cortex-inspector` | Hub: CLI, server, store, analysis, MCP. Dependencies: `ws`, `@modelcontextprotocol/server` (MCP SDK v2), `zod`, `@animus-labs/cortex` (types only at runtime) |
+| `packages/cortex-inspector` | Hub CLI, server, store, analysis, and the separate stdio MCP subcommand. Dependencies: `ws`, `@modelcontextprotocol/server` (MCP SDK v2), `zod`, and `@animus-labs/cortex` for protocol and recording support at runtime. |
 | `packages/cortex-inspector/web` | React app, built by Vite into the hub's `dist/web` |
 
 ## Workstreams
@@ -60,9 +60,9 @@ Built so far: the shell, Story, Context, Memory, Cache (`analysis/cache-report.t
 
 ### F. Consumer integration
 
-- Cortex Code shows an "inspector attached" indicator in its status line.
-- Consumer docs: a short section in `docs/cortex/consumer-guide.md` on what the inspector is, the hard-off switch and the redact hook. (built: "The Inspector")
-- A root script to run the hub from source during development.
+- Open: show an "inspector attached" indicator in the Cortex Code status line.
+- Built: "The Inspector" in `docs/cortex/consumer-guide.md` explains the hard-off switch and the redact hook.
+- Built: `npm run inspector` builds the packages and starts the hub from the repository root.
 
 ## Milestones
 

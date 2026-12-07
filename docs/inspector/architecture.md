@@ -191,7 +191,7 @@ The directory is `0700`. Writes are buffered and append-only, flushed on an inte
 
 ## Hub
 
-`packages/cortex-inspector`, published with a `cortex-inspector` bin.
+`packages/cortex-inspector`, a private workspace package with a `cortex-inspector` bin.
 
 ### Commands
 
@@ -199,7 +199,7 @@ The directory is `0700`. Writes are buffered and append-only, flushed on an inte
 |---|---|
 | `cortex-inspector` | Start the hub (creates the key on first run), open the browser. If a hub is already running, open it with a fresh link instead |
 | `cortex-inspector open` | Print and open a fresh UI URL for a running hub (key-file proof, see security.md) |
-| `npm run inspector` (repo root) | Build the hub and web app, then start it. Arguments go after `--`, as in `npm run inspector -- --attach-all` |
+| `npm run inspector` (repo root) | Build Cortex, then the hub and web app, and start the hub. Arguments go after `--`, as in `npm run inspector -- --attach-all` |
 | `cortex-inspector mcp` | stdio MCP server. Talks to the running hub, or reads the store directly when none runs. Setup: [agents.md](agents.md) |
 | `cortex-inspector import <dir>` | Import a disk recording |
 | `cortex-inspector prune` | Apply retention now |
@@ -209,7 +209,7 @@ The directory is `0700`. Writes are buffered and append-only, flushed on an inte
 
 | Module | Owns |
 |---|---|
-| `server/` | `node:http` server, Host and Origin checks, static web assets, session cookies, the HTTP API, upgrades for `/app`, `/live` and `/mcp` |
+| `server/` | `node:http` server, Host and Origin checks, static web assets, session cookies, the HTTP API, and upgrades for `/app` and `/live` |
 | `apps/` | One `AppSession` per connected process: handshake, command sender, ingest of records and blobs, attach state |
 | `store/` | SQLite through `node:sqlite` (`DatabaseSync`), schema migrations, writers, query functions |
 | `analysis/` | Derived data computed at ingest: cache verdicts, memory lifecycle, call summaries, handoff links |

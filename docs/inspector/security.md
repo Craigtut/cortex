@@ -57,7 +57,7 @@ Consumers can also turn the probe off entirely with `inspector: { enabled: false
 ## MCP
 
 - **stdio** (`cortex-inspector mcp`, built): runs as a child of the agent tool, so it already has same-user trust. It calls the running hub with a bearer token derived from the key, `HMAC-SHA256(key, "cortex-inspector:mcp")`, or opens the store read-only when no hub runs.
-- The hub accepts that bearer only on `GET /api/*` requests that carry no `Origin` header, compared in constant time. A page can't send it: a cross-origin request with `Authorization` needs a CORS preflight the hub never grants, and any `Origin` disqualifies it anyway. It can't attach, detach or set the selection; those stay behind the browser session cookie. A hub started before the key changed refuses it until restarted.
+- The hub accepts that bearer only on `GET /api/*` requests that carry no `Origin` header, compared in constant time. A page can't send it: a cross-origin request with `Authorization` needs a CORS preflight the hub never grants, and any `Origin` disqualifies it anyway. It can't attach, detach or set the selection; those stay behind the browser session cookie. The hub reads the current key when validating the bearer, so rotation does not require a restart.
 - **HTTP** (`/mcp` on the hub, not built): would require the same bearer.
 
 ## Data handling
@@ -73,7 +73,7 @@ Attach and detach are reported to the consumer:
 - `CortexAgent.onInspectorStateChange(listener)`, called with `'attached'` or `'detached'`
 - a `logger.info` line
 
-That way an app can show an "inspector attached" indicator, and capture never runs silently. Cortex Code shows one in its status line.
+An app can use the callback to show an "inspector attached" indicator. Cortex Code does not currently show one in its status line.
 
 ## Residual risks
 

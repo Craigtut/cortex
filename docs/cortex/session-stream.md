@@ -1,6 +1,6 @@
 # Session stream
 
-> **STATUS: DESIGNED, NOT BUILT.** Design agreed on 2026-12-05. First consumer: `cortex exec` (see `docs/cortex-code/exec-mode.md`).
+> **STATUS: IMPLEMENTED.** Use `createSessionStream` from `@animus-labs/cortex`. Its first consumer is [`cortex exec`](../cortex-code/exec-mode.md).
 
 A stable, serializable record of what a `CortexAgent` said and did, delivered as a sequence of plain JSON objects. Any consumer can turn it on: a headless CLI writes it to stdout as JSONL, a server forwards it over a socket, an eval harness scores it.
 
@@ -175,6 +175,6 @@ Not in version 1. When it lands it will be a `reply.delta` event with user-facin
 - Sources are existing surfaces only: `subscribeLog` (and `getLogEvents` for replay), the merged event bridge (`tool_call_start`, `tool_call_end`, `memory` for memory errors, recoveries and gaps, `turn_end` for reasoning), `onObservation`, `onReflection`, and `waitForWorkSettled`. No new instrumentation points. In passthrough the bridge is the loop's own and its events carry no `loopPath`, so the stream fills in the work loop's path (with a child's task id appended for sub-agent events).
 - Three read accessors were added to the facade for it: `getUsageBreakdown()` (composite usage per loop), `mode`, and `getResidentLoops()` (each resident loop's path, role, model and thinking level).
 - `onObservation` and `onReflection` cannot be unsubscribed, so a stream registers them once on first subscribe and ignores them while it has no subscribers. Create one stream per agent and subscribe to it as often as needed, rather than creating a stream per reader.
-- A listener that throws is logged and skipped; it never reaches the agent.
+- A listener exception does not reach the agent or stop other listeners from receiving the event. Supply `logger` in the stream options to report it.
 - Schema version: additive changes (a new event type, a new optional field) keep `v`. Readers ignore unknown types and fields. A breaking change bumps `v`.
 - Tests drive a real `CortexAgent` over scripted loops in both modes and assert the stream's events, order, settlement and usage. A duplex test must show replies arriving before `settled` and `finalReply` being the talker's closing reply, not its acknowledgment.

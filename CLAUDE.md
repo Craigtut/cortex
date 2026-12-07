@@ -31,7 +31,7 @@ Production-grade agent infrastructure built on `pi-agent-core`. Cortex wraps `@e
 
 Three main exports:
 
-- **`CortexAgent`**: The composite agent consumers interact with, and the entry point most consumers want. Owns the session log, persistence, and settlement, and routes to one or more `AgentLoop` instances. Defaults to duplex: a fast talker loop fronting a persistent reasoner. `mode: 'passthrough'` is the single-loop opt-out and the parity baseline. See `docs/cortex/cortex-agent.md` for the consumer surface and `docs/cortex/duplex/` for the design.
+- **`CortexAgent`**: The composite agent consumers interact with, and the entry point most consumers want. Owns the session log, persistence, and settlement, and routes to one or more `AgentLoop` instances. Defaults to duplex (a fast talker loop fronting a persistent reasoner) unless the loops share a backend not known to serve requests concurrently. `mode: 'passthrough'` explicitly selects the single-loop parity baseline. See `docs/cortex/cortex-agent.md` for the consumer surface and `docs/cortex/duplex/` for the design.
 - **`AgentLoop`**: The loop primitive. The agentic loop, tools, context management, compaction, skills. Always-warm session, no cold/warm state machine. Role-neutral by design: the same class runs as talker, reasoner, and sub-agent.
 - **`ProviderManager`**: Provider discovery, OAuth flows, API key validation, model resolution. Wraps pi-ai's multi-provider ecosystem. Independent of the other two.
 
@@ -39,7 +39,7 @@ Three main exports:
 
 - **No persistence**: Cortex is in-memory only. It provides `getConversationHistory()`, `restoreConversationHistory()`, and `onLoopComplete` hooks. The consumer decides where and when to persist.
 - **No application logic**: No thoughts, emotions, personas, goal tracking, or decision handling. Those are consumer concerns.
-- **Callback-driven integration**: `getApiKey` callback for credentials, `beforeToolCall` hook for permissions, `transformContext` for ephemeral context injection, `onObservation`/`onReflection`/`onMemoryGap` for domain-specific coordination with memory.
+- **Callback-driven integration**: `getApiKey` callback for credentials, `resolvePermission` hook for permissions, `transformContext` for ephemeral context injection, `onObservation`/`onReflection`/`onMemoryGap` for domain-specific coordination with memory.
 - **Consumer-provided system prompt**: Cortex appends operational rules after the consumer's content. The consumer owns identity and domain instructions.
 
 ### Architecture Highlights
@@ -82,7 +82,6 @@ Every feature must have unit test coverage. Use Vitest for testing.
 ```bash
 npm run test        # Watch mode
 npm run test:run    # Single run
-npm run test:coverage
 ```
 
 ### Evals need explicit permission
@@ -158,7 +157,7 @@ refactor(cortex): extract provider registry into separate module
 
 ## Debugging with the inspector
 
-The Cortex Inspector (`packages/cortex-inspector`) records what a running Cortex process does: every LLM call's exact context, prompt-cache verdicts and causes, observational memory, tool calls. Its stdio MCP server (`cortex-inspector mcp`, registered for Claude Code in `.mcp.json`) gives agents the same data. When someone pastes a reference like `Cortex Inspector: call c44 in session …`, or asks about what they have selected in the inspector, use the `cortex-inspector` tools: start with `get_selection` or the tool named in the reference, then `get_call` and `diff_calls` to explain a call or a cache break. Setup for Claude Code, Codex and Cortex Code: `docs/inspector/agents.md`. Build first with `npm run build -w packages/cortex-inspector`; restart a hub started before the MCP server existed.
+The Cortex Inspector (`packages/cortex-inspector`) records what a running Cortex process does: every LLM call's exact context, prompt-cache verdicts and causes, observational memory, tool calls. Its stdio MCP server (`cortex-inspector mcp`, registered for Claude Code in `.mcp.json`) gives agents the same data. When someone pastes a reference like `Cortex Inspector: call c44 in session …`, or asks about what they have selected in the inspector, use the `cortex-inspector` tools: start with `get_selection` or the tool named in the reference, then `get_call` and `diff_calls` to explain a call or a cache break. Setup for Claude Code, Codex and Cortex Code: `docs/inspector/agents.md`. On a clean checkout, build both packages with `npm run build -w packages/cortex -w packages/cortex-inspector`.
 
 ## Documentation
 
@@ -171,7 +170,7 @@ Detailed documentation lives in `/docs/cortex/`. Use `/doc-explorer <topic>` to 
 - **Context**: `docs/cortex/context-manager.md` (slots, prefix caching, ephemeral context)
 - **Context accounting**: `docs/cortex/context-accounting.md` (how full a loop's context is: one account per loop, calibrated to provider measurements, published as `contextUsage`)
 - **Compaction**: `docs/cortex/observational-memory-architecture.md` (observational memory), `docs/cortex/compaction-strategy.md` (the layers: memory, microcompaction, failsafe)
-- **Duplex (planned)**: `docs/cortex/duplex/` (talker/reasoner restructure: design decisions, architecture, migration plan)
+- **Duplex**: `docs/cortex/duplex/` (talker/reasoner restructure: design decisions, architecture, migration plan)
 - **Inspector**: `docs/inspector/` (attachable debugger: in-process probe, protocol, hub with web UI and MCP; product design, architecture, security, build plan), `docs/inspector/agents.md` (connecting coding agents over MCP)
 - **Open work**: `docs/open-work.md` (everything deferred, with triggers and links to its design doc)
 - **Evals**: `docs/evals/README.md` (benchmarking against other harnesses and A/B-testing Cortex changes with Harbor), `docs/cortex/session-stream.md` (the serializable agent record), `docs/cortex-code/exec-mode.md` (`cortex exec`, headless Cortex Code)
@@ -199,4 +198,4 @@ Detailed documentation lives in `/docs/cortex/`. Use `/doc-explorer <topic>` to 
 
 ## Consumers
 
-Cortex is a general-purpose framework consumed by downstream applications. Consumers integrate via the documented hooks and callbacks (`getApiKey`, `beforeToolCall`, `transformContext`, compaction hooks) and provide their own system prompt, persistence, and domain logic. Consumer-specific integration documentation lives in each consumer's own repository, not here.
+Cortex is a general-purpose framework consumed by downstream applications. Consumers integrate via the documented hooks and callbacks (`getApiKey`, `resolvePermission`, `transformContext`, compaction hooks) and provide their own system prompt, persistence, and domain logic. Consumer-specific integration documentation lives in each consumer's own repository, not here.

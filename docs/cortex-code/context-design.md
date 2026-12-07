@@ -30,8 +30,8 @@ Several context concerns are handled by Cortex internally. Cortex Code does not 
 - **System prompt operational rules**: Cortex appends its own operational sections (response delivery, system rules, taking action, tool usage, executing with care, environment info) after the consumer's base prompt. The consumer only provides identity and domain-specific content.
 - **Tool schemas**: Cortex registers all tools (built-in, consumer-provided, MCP-discovered) and syncs them to pi-agent-core. Tool schemas appear in the API request automatically.
 - **Skill listing and injection**: Cortex surfaces skill names and descriptions through the `load_skill` tool's description. When a skill is loaded, its content is injected into the message array automatically as `<skill-instructions>` blocks. The consumer just calls `registerSkill()`.
-- **Permission handling**: Purely at the tool-call level via the `beforeToolCall` hook. The system prompt includes a generic line about the permission system. No per-tool permission state is injected into context.
-- **Compaction**: Cortex's three-layer compaction (microcompaction, summarization, emergency truncation) manages the conversation history region automatically. Slots are never touched by compaction.
+- **Permission handling**: Cortex Code supplies the `resolvePermission` hook for tool-call decisions. The system prompt includes a generic line about the permission system. No per-tool permission state is injected into context.
+- **Compaction**: Cortex uses observational memory to compact conversation history automatically. Classic compaction has been removed. Compaction does not modify slots.
 
 ## What Cortex Code Must Provide
 

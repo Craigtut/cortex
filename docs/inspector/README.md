@@ -16,8 +16,9 @@ Generic LLM tracers (Langfuse, Phoenix, OpenTelemetry GenAI) model calls and spa
 |---|---|---|
 | **Probe** | `packages/cortex/src/inspector/` | In-process instrumentation, attribution, the connection client, the disk recording sink. Dormant by default. No dependencies beyond `node:` modules. |
 | **Protocol** | `packages/cortex/src/inspector/protocol/`, exported as `@animus-labs/cortex/inspector` | The typed, versioned record format and the wire messages. The contract between probe and hub. |
-| **Hub** | `packages/cortex-inspector` | A local server: authenticates apps, ingests records, stores them in SQLite, runs analysis (cache verdicts, memory lifecycle), serves the HTTP API and live feed, and hosts the MCP server. |
+| **Hub** | `packages/cortex-inspector` | A local server: authenticates apps, ingests records, stores them in SQLite, runs analysis (cache verdicts, memory lifecycle), and serves the HTTP API and live feed. |
 | **Web app** | `packages/cortex-inspector/web` | React UI served by the hub on localhost. |
+| **MCP server** | `cortex-inspector mcp` | A separate stdio process launched by the coding agent. It reads the hub HTTP API or opens the store read-only when no hub is running. |
 
 ```
  Cortex app (any consumer)                         cortex-inspector (hub)
@@ -26,8 +27,10 @@ Generic LLM tracers (Langfuse, Phoenix, OpenTelemetry GenAI) model calls and spa
 │   │ (inert until attached)      │  HMAC auth   │ ingest ─▶ SQLite store       │
 │   ▼                             │ ◀─────────── │ analysis (cache, memory)     │
 │ probe ─ recorder ─ connection   │ enable,      │ HTTP API + live feed ─▶ web  │
-│        └─ disk sink (optional)  │ snapshot     │ MCP server (stdio, HTTP)     │
+│        └─ disk sink (optional)  │ snapshot     │                              │
 └─────────────────────────────────┘              └──────────────────────────────┘
+                                                   ▲ HTTP API (or store without hub)
+Coding agent ◀────── stdio ──────▶ cortex-inspector mcp
 ```
 
 ## Documents
@@ -47,8 +50,8 @@ Generic LLM tracers (Langfuse, Phoenix, OpenTelemetry GenAI) model calls and spa
 - **Target**: one OS process running Cortex, live or recorded.
 - **Agent**: one `CortexAgent` (or standalone `AgentLoop`) inside a target. Identified by `agentId`.
 - **Loop**: one `AgentLoop` inside an agent, identified by `loopPath`: `talker`, `reasoner`, `main` (passthrough), `reasoner/task-7` (sub-agent), `lookup/lk-2`.
-- **Call**: one LLM request and its response, from any path (agentic turn, observer, reflector, WebFetch summary, consumer one-shot).
-- **Purpose**: why a call happened: `turn`, `observer`, `reflector`, `webfetch`, `bash_classifier` (recorded only by older Cortex versions, whose Bash tool called a model), `utility`, `structured`, `direct`, `key_validation`.
+- **Call**: one LLM request and its response, from any path (agentic turn, observer, reflector, WebFetch summary, action safety check, consumer one-shot).
+- **Purpose**: why a call happened: `turn`, `observer`, `reflector`, `webfetch`, `action_classifier` (one call per Cortex Code classifier pass), `utility`, `structured`, `direct`, `key_validation`, or `other`. Older recordings can contain `bash_classifier`, the retired Bash-only model check; Inspector reads it as a separate historical purpose.
 - **Segment**: a contiguous part of a request's context with one origin: system head, tools, a slot, observations, history, stable injections (ephemeral context, loaded skills), volatile injections (background task state), headline block, current tick.
 - **Composition manifest**: the per-call record of segments, cache breakpoints and what compaction removed.
 - **Dormant / connected / attached / recording**: the probe's states (see architecture.md).

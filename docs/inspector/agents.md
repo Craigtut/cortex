@@ -11,15 +11,15 @@ The inspector ships an MCP server, so a coding agent can read the same data you 
 
 It checks for a hub again every few seconds, so starting the hub after the agent works without restarting anything.
 
-Restart a hub that was running before you pulled this change. An older hub can't verify the token, and the tools will tell you so.
+If you are upgrading from a hub that predates MCP bearer authentication, restart the hub after rebuilding. Current hubs pick up key rotation without a restart.
 
 ## Setup
 
-Build the inspector once: `npm run build -w packages/cortex-inspector`. Running `npm run inspector` builds it too.
+From a clean checkout with dependencies installed, run `npm run build -w packages/cortex -w packages/cortex-inspector`. The Inspector CLI imports Cortex's built code at runtime. `npm run inspector` builds both packages and starts the hub.
 
 ### Claude Code
 
-Nothing to do in this repository. The root [`.mcp.json`](../../.mcp.json) registers `cortex-inspector`, and Claude Code asks you to approve it the first time. Check it with `/mcp`.
+Once the packages are built, no manual registration is needed in this repository. The root [`.mcp.json`](../../.mcp.json) registers `cortex-inspector`, and Claude Code asks you to approve it the first time. Check it with `/mcp`.
 
 In another project, add it at user scope with an absolute path:
 

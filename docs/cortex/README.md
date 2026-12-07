@@ -2,7 +2,7 @@
 
 Start here if you are integrating `@animus-labs/cortex` into an application:
 
-- [Using Cortex](./consumer-guide.md): install, create an agent, configure providers, slots, persistence, permissions, MCP, tools, skills, compaction, and shutdown. `CortexAgent` is the entry point and duplex is its default mode.
+- [Using Cortex](./consumer-guide.md): install, create an agent, configure providers, slots, persistence, permissions, MCP, tools, skills, compaction, and shutdown. `CortexAgent` is the entry point. It defaults to duplex unless the loops share a backend not known to serve requests concurrently.
 - [Built-in Tools](./tools/README.md): tools registered automatically on the reasoner loop.
 - [Provider Manager](./provider-manager.md): provider discovery, OAuth, API key validation, custom endpoints, and model resolution.
 
@@ -13,7 +13,7 @@ Architecture and implementation references:
 - [Product Vision](./product-vision.md)
 - [Cortex Architecture](./cortex-architecture.md)
 - [CortexAgent Facade](./cortex-agent.md): the composite facade over AgentLoop, and the delegation table a migration reads
-- [Session Stream](./session-stream.md) (designed, not built): a stable, serializable record of what an agent said and did, for headless consumers and evals
+- [Session Stream](./session-stream.md): a stable, serializable record of what an agent said and did, for headless consumers and evals
 - [Context Manager](./context-manager.md)
 - [System Prompt](./system-prompt.md)
 - [Working Tags](./working-tags.md)

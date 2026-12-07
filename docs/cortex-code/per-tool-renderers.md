@@ -1,8 +1,8 @@
 # Per-Tool Renderers: Research and Implementation Plan
 
-> **STATUS: DESIGN/PLANNING** - This document is a design and planning reference, not a description of implemented behavior. It captures research findings and a proposed implementation plan for Cortex Code's per-tool renderer system.
+> **STATUS: REGISTRY SHIPPED.** The [renderer registry](../../packages/cortex-code/src/tui/renderers/registry.ts) selects a renderer by tool name and falls back to a generic renderer when none is registered. The research and proposals below are historical, not a description of the shipped UI.
 
-> **Current display:** tool calls are folded into work blocks (see [tui-design.md](tui-design.md#tool-calls)). The per-tool renderers described here draw the second and third levels of a block: a call's header line, and its output once expanded. A call's row shows only its header until the user expands it.
+> **Current display:** tool calls are folded into work blocks (see [tui-design.md](tui-design.md#tool-calls)). Each call shows a header until expanded, when its output is shown.
 
 This document covers how production coding agents render tool call results in their terminal UIs, distills best practices, and provides a detailed implementation plan for Cortex Code's per-tool renderer system.
 
