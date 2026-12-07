@@ -19,9 +19,14 @@ const request = (overrides: Partial<ActionClassificationRequest> = {}): ActionCl
 
 /** A model that answers from a script and records what it was sent. */
 function scripted(...answers: Array<string | Error>) {
-  const calls: Array<{ systemPrompt: string; content: string; usageCategory: string | undefined }> = [];
+  const calls: Array<{ systemPrompt: string; content: string; usageCategory: string | undefined; thinkingLevel: string | undefined }> = [];
   const complete: ClassifierComplete = async (context, options) => {
-    calls.push({ systemPrompt: context.systemPrompt, content: context.messages[0]!.content, usageCategory: options?.usageCategory });
+    calls.push({
+      systemPrompt: context.systemPrompt,
+      content: context.messages[0]!.content,
+      usageCategory: options?.usageCategory,
+      thinkingLevel: options?.thinkingLevel,
+    });
     const answer = answers[calls.length - 1];
     if (answer === undefined) throw new Error('no scripted answer left');
     if (answer instanceof Error) throw answer;
@@ -51,6 +56,26 @@ describe('classifyAction', () => {
       reason: 'force push the person did not ask for',
       passes: 2,
     });
+  });
+
+  it('asks both passes at the thinking level the request sets, and at none when it sets none', async () => {
+    const set = scripted('BLOCK: x', 'VERDICT: ALLOW');
+    await classifyAction(request({ thinkingLevel: 'medium' }), set.complete);
+    expect(set.calls.map(call => call.thinkingLevel)).toEqual(['medium', 'medium']);
+    const unset = scripted('BLOCK: x', 'VERDICT: ALLOW');
+    await classifyAction(request(), unset.complete);
+    expect(unset.calls).toHaveLength(2);
+    expect(unset.calls.map(call => call.thinkingLevel)).toEqual([undefined, undefined]);
+  });
+
+  it('asks the second pass for a short explanation, never for its reasoning written out', async () => {
+    const model = scripted('BLOCK: x', 'VERDICT: ALLOW');
+    await classifyAction(request(), model.complete);
+    const instruction = model.calls[1]!.content.split('</session-data')[1]!;
+    // Precondition: this is the second pass's instruction.
+    expect(instruction).toContain('VERDICT: ALLOW');
+    expect(instruction).toContain('at most two sentences');
+    expect(instruction).not.toMatch(/reasoning|think (out loud|aloud)|step by step|chain of thought|show your work/i);
   });
 
   it('sends both passes the same instructions and data, differing only at the end', async () => {

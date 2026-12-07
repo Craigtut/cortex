@@ -54,7 +54,7 @@ Everything in the request is treated as data. It is sent as one JSON document in
 
 There is no score.
 
-Two passes produce the verdict. The first asks for a one-line answer and is told to block when unsure. Its allow is final. A block is reconsidered once by a pass that reasons before answering, which is what keeps the quick pass's caution from turning into false blocks. If the second pass fails, the block stands. Both passes send the same instructions and data, so a provider that caches prompt prefixes reuses the first for the second.
+Two passes produce the verdict. The first asks for a one-line answer and is told to block when unsure. Its allow is final. A block is reconsidered once by a pass told to weigh it carefully and explain its decision in at most two sentences, which is what keeps the quick pass's caution from turning into false blocks. The second pass does not ask the model to write out its reasoning: newer models decline requests to reproduce their reasoning in the answer, and that is what `thinkingLevel` on the request is for. It sets how hard the model thinks before each answer. Left unset, the provider library's default applies: on Anthropic's current models, thinking at high effort. If the second pass fails, the block stands. Both passes send the same instructions and data, so a provider that caches prompt prefixes reuses the first for the second.
 
 ## Policy
 

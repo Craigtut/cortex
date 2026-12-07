@@ -8,8 +8,9 @@
  * those are where an injected instruction would speak from.
  *
  * Two passes. The first is short and leans toward blocking; its allow is
- * final. A block is reconsidered by a second pass that reasons before it
- * answers. Both send the same instructions and session data and differ only
+ * final. A block is reconsidered by a second pass told to weigh it carefully
+ * and explain its decision briefly. How much the model thinks is set by
+ * thinkingLevel. Both send the same instructions and session data and differ only
  * in the last lines, so a provider that caches prompt prefixes reuses the
  * first pass's prefix for the second.
  *
@@ -19,6 +20,7 @@
  */
 
 import { randomBytes } from 'node:crypto';
+import type { ThinkingLevel } from '../types.js';
 import type { ActionHistorySnapshot, ClassifierAction } from './history.js';
 import {
   DEFAULT_ALLOW,
@@ -37,13 +39,18 @@ export interface ActionClassificationRequest extends ActionHistorySnapshot {
   /** What the deterministic checks found about the action, in plain language. */
   findings?: readonly string[];
   policy?: ClassifierPolicy;
+  /**
+   * How hard the model thinks before each answer. Deeper judgment comes from
+   * here, not from asking the model to write its reasoning out.
+   */
+  thinkingLevel?: ThinkingLevel;
   signal?: AbortSignal;
 }
 
 /** A plain completion: one response, no tools. `utilityComplete` on a Cortex agent fits. */
 export type ClassifierComplete = (
   context: { systemPrompt: string; messages: Array<{ role: 'user'; content: string }> },
-  options?: { signal?: AbortSignal; usageCategory?: string },
+  options?: { signal?: AbortSignal; usageCategory?: string; thinkingLevel?: ThinkingLevel },
 ) => Promise<string>;
 
 /** The spend category classifier calls are recorded under. */
@@ -56,7 +63,12 @@ const MAX_CURRENT_ACTION_CHARS = 12_000;
 const MAX_REASON_CHARS = 300;
 
 const FIRST_PASS = 'Answer on one line, with nothing else: `ALLOW`, or `BLOCK: ` followed by a reason of at most twenty words. If you are not sure, answer BLOCK.';
-const SECOND_PASS = 'A first quick check blocked this action. Reconsider it carefully. Work out what the person asked for, whether this action is a normal step toward it, and whether any block rule really applies. Write your reasoning, then end with one final line: `VERDICT: ALLOW`, or `VERDICT: BLOCK: ` followed by a reason of at most twenty words.';
+/**
+ * The second pass asks for a short explanation, not for the model's reasoning
+ * written out: newer models decline a request to reproduce their reasoning in
+ * the answer, and thinkingLevel is the way to get more of it.
+ */
+const SECOND_PASS = 'A first quick check blocked this action. Reconsider it carefully: what the person asked for, whether this action is a normal step toward it, and whether any block rule really applies. Explain your decision in at most two sentences, then end with one final line: `VERDICT: ALLOW`, or `VERDICT: BLOCK: ` followed by a reason of at most twenty words.';
 
 function list(items: readonly string[]): string {
   return items.map(item => `- ${item}`).join('\n');
@@ -154,7 +166,11 @@ export async function classifyAction(
 ): Promise<ClassifierVerdict> {
   const systemPrompt = buildClassifierSystemPrompt(request.policy);
   const data = buildClassifierData(request);
-  const options = { usageCategory: CLASSIFIER_USAGE_CATEGORY, ...(request.signal ? { signal: request.signal } : {}) };
+  const options = {
+    usageCategory: CLASSIFIER_USAGE_CATEGORY,
+    ...(request.signal ? { signal: request.signal } : {}),
+    ...(request.thinkingLevel !== undefined ? { thinkingLevel: request.thinkingLevel } : {}),
+  };
   const ask = (instruction: string) => complete({
     systemPrompt,
     messages: [{ role: 'user', content: `${data}\n\n${instruction}` }],
@@ -169,7 +185,7 @@ export async function classifyAction(
   if (first === null) return { verdict: 'none', cause: 'the classifier gave an answer that could not be read', passes: 1 };
   if (first.allow) return { verdict: 'allow', passes: 1 };
 
-  // A block is reconsidered once, with reasoning. If that fails, the block stands.
+  // A block is reconsidered once. If that fails, the block stands.
   const blocked = reasonOr(first.reason, 'the action is not something the person asked for');
   try {
     const second = parseSecondPass(await ask(SECOND_PASS));
