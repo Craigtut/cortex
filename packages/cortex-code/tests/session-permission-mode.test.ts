@@ -91,4 +91,17 @@ describe('Session permission mode', () => {
     expect(submit).toHaveBeenCalledTimes(1);
     expect(app.transcript['addNotification']).toHaveBeenCalledWith('Unknown command', expect.stringContaining('/permissions bypass'));
   });
+
+  it('forgets what the classifier was told and the folders reads were allowed from on a fresh conversation', () => {
+    const { session, internals } = makeSession(cwd, { permissionMode: 'auto' });
+    const fresh = internals as unknown as {
+      judge: { reset: () => void };
+      permissions: { resetSessionGrants: () => void };
+    };
+    const judgeReset = vi.spyOn(fresh.judge, 'reset');
+    const grantsReset = vi.spyOn(fresh.permissions, 'resetSessionGrants');
+    session.resetClassifier();
+    expect(judgeReset).toHaveBeenCalledOnce();
+    expect(grantsReset).toHaveBeenCalledOnce();
+  });
 });

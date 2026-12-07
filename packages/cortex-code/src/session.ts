@@ -704,8 +704,11 @@ export class Session {
 
   /** Reset the terminal title on a fresh-start signal (e.g. /clear). */
   resetTitle(): void { this.titleManager?.reset(); }
-  /** A fresh conversation: the classifier forgets what was asked and done. */
-  resetClassifier(): void { this.judge.reset(); }
+  /** A fresh conversation: the classifier forgets what was asked and done, and the folders reads were allowed from. */
+  resetClassifier(): void {
+    this.judge.reset();
+    this.permissions.resetSessionGrants();
+  }
   getSandboxRung(): SandboxRung { return this.sandbox.getRung(); }
   getSandboxStatus(): SandboxStatus | undefined { return this.sandbox.getStatus(); }
   getSandboxPolicy(): SandboxPolicy | undefined { return this.sandbox.getPolicy(); }

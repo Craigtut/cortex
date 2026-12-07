@@ -3,7 +3,7 @@ import { clearCommand } from '../../src/commands/clear.js';
 import type { CommandSession } from '../../src/commands/index.js';
 
 describe('/clear', () => {
-  it('clears the transcript, the title and what the classifier remembers', async () => {
+  it('clears the transcript and the title, and keeps what the classifier remembers', async () => {
     const app = { clearTranscript: vi.fn() };
     const session = {
       getApp: () => app,
@@ -13,6 +13,7 @@ describe('/clear', () => {
     await clearCommand.handler(session as unknown as CommandSession, []);
     expect(app.clearTranscript).toHaveBeenCalledOnce();
     expect(session.resetTitle).toHaveBeenCalledOnce();
-    expect(session.resetClassifier).toHaveBeenCalledOnce();
+    // The agent still has the conversation, so the classifier keeps what the person asked.
+    expect(session.resetClassifier).not.toHaveBeenCalled();
   });
 });
