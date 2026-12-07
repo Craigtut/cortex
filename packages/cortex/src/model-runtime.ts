@@ -415,28 +415,29 @@ export function streamModelSimple(
 export function completeModel(
   model: CortexModel,
   context: Context,
-  options: ModelRequestOptions & { thinkingLevel?: ThinkingLevel | undefined } = {},
+  options: ModelRequestOptions & { effort?: ThinkingLevel | undefined } = {},
 ): Promise<AssistantMessage> {
-  const { thinkingLevel, ...request } = options;
+  const { effort, ...request } = options;
   const piModel = unwrapModel(model) as Model<Api>;
-  return thinkingLevel === undefined
+  return effort === undefined
     ? streamModel(piModel, context, request).result()
-    : completeAtThinkingLevel(piModel, context, request, thinkingLevel);
+    : completeAtEffort(piModel, context, request, effort);
 }
 
 /**
- * One completion at a chosen thinking level, through pi's reasoning-level
- * request. A level the model lacks becomes the strongest one it has below
- * it, or its weakest if there is none below: 'off' on a model that always
- * thinks runs at that model's lowest level, never at the library's default.
+ * One completion at a chosen effort (how hard the model thinks), through
+ * pi's reasoning-level request. An effort the model lacks becomes the
+ * strongest one it has below it, or its weakest if there is none below:
+ * 'off' on a model that always thinks runs at that model's lowest effort,
+ * never at the library's default.
  */
-export async function completeAtThinkingLevel(
+export async function completeAtEffort(
   model: Model<Api>,
   context: Context,
   options: ModelRequestOptions,
-  level: ThinkingLevel,
+  effort: ThinkingLevel,
 ): Promise<AssistantMessage> {
-  const effective = clampToSupported(level, (await modelThinkingCapabilities(model)).supportedLevels);
+  const effective = clampToSupported(effort, (await modelThinkingCapabilities(model)).supportedLevels);
   const request = { ...options, ...(effective === 'off' ? {} : { reasoning: effective }) } as SimpleModelRequestOptions;
   return streamModelSimple(model, context, request).result();
 }

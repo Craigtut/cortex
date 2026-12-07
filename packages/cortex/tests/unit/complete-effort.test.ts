@@ -1,5 +1,5 @@
 /**
- * A completion at a chosen thinking level. Each test captures the request
+ * A completion at a chosen effort (how hard the model thinks). Each test captures the request
  * body pi builds and stops it there with onPayload, so nothing reaches the
  * network.
  */
@@ -11,14 +11,14 @@ import type { ThinkingLevel } from '../../src/types.js';
 
 const context = { systemPrompt: 'Answer ALLOW or BLOCK.', messages: [{ role: 'user' as const, content: 'npm test', timestamp: 0 }] };
 
-async function payloadFor(modelId: string, thinkingLevel?: ThinkingLevel): Promise<Record<string, unknown>> {
+async function payloadFor(modelId: string, effort?: ThinkingLevel): Promise<Record<string, unknown>> {
   const raw = getBuiltinModel('anthropic', modelId);
   if (!raw) throw new Error(`pi's catalog has no ${modelId}`);
   const model = wrapModel(raw, raw.provider, raw.name, raw.contextWindow);
   let captured: Record<string, unknown> | undefined;
   await completeModel(model, context as never, {
     apiKey: 'sk-ant-test-not-a-key',
-    ...(thinkingLevel !== undefined ? { thinkingLevel } : {}),
+    ...(effort !== undefined ? { effort } : {}),
     onPayload: (payload: Record<string, unknown>) => {
       captured = payload;
       throw new Error('stop before sending');
@@ -36,7 +36,7 @@ function effortOf(payload: Record<string, unknown>): string | undefined {
   return (payload['output_config'] as { effort?: string } | undefined)?.effort;
 }
 
-describe('completeModel at a thinking level', () => {
+describe('completeModel at an effort', () => {
   it('precondition: unset, the library default thinks at high effort', async () => {
     for (const modelId of ['claude-opus-5-5', 'claude-haiku-5-5']) {
       const payload = await payloadFor(modelId);
@@ -68,7 +68,7 @@ describe('completeModel at a thinking level', () => {
     expect(effortOf(payload)).toBe('low');
   });
 
-  it('a level the model lacks becomes the nearest weaker one it has', async () => {
+  it('an effort the model lacks becomes the nearest weaker one it has', async () => {
     // pi lists no "minimal" for these models; the weakest they have is "low".
     const payload = await payloadFor('claude-opus-5-5', 'minimal');
     expect(effortOf(payload)).toBe('low');

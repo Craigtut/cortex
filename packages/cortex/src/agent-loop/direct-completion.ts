@@ -15,7 +15,7 @@ import type { ClientIdentity, Context, ModelAuth } from '@earendil-works/pi-ai';
 import { MemoryReplyError, ObserverTransportError } from '../compaction/observational/reply.js';
 import { toError } from '../error-classifier.js';
 import { completeObserver } from './observer-completion.js';
-import { completeAtThinkingLevel, streamModel } from '../model-runtime.js';
+import { completeAtEffort, streamModel } from '../model-runtime.js';
 import type { ModelRequestOptions } from '../model-runtime.js';
 import type { CortexModel } from '../model-wrapper.js';
 import { assistantText, assistantUsage, toolCallArguments } from '../pi-message.js';
@@ -60,11 +60,11 @@ export interface DirectCompletionOptions {
    */
   parentToolCallId?: string;
   /**
-   * How hard the model thinks before answering (see completeAtThinkingLevel).
-   * Unset leaves it to the provider library's default, which on Anthropic's
-   * current models is thinking at high effort.
+   * Effort: how hard the model thinks before answering (see
+   * completeAtEffort). Unset leaves it to the provider library's default,
+   * which on Anthropic's current models is high.
    */
-  thinkingLevel?: ThinkingLevel;
+  effort?: ThinkingLevel;
 }
 
 export interface DirectCompletionPorts {
@@ -236,8 +236,8 @@ export class DirectCompletions {
       try {
         if (spec.observer) {
           result = await completeObserver(piModel, providerContext, providerOptions, spec.observer.onProgress);
-        } else if (options?.thinkingLevel !== undefined) {
-          result = await completeAtThinkingLevel(piModel, providerContext, providerOptions, options.thinkingLevel);
+        } else if (options?.effort !== undefined) {
+          result = await completeAtEffort(piModel, providerContext, providerOptions, options.effort);
         } else {
           result = await streamModel(piModel, providerContext, providerOptions).result();
         }
