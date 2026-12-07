@@ -55,8 +55,8 @@ describe('cortex complete --usage-file', () => {
     }
   });
 
-  it('records the thinking level asked for', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'cortex-complete-thinking-'));
+  it('records the effort asked for', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'cortex-complete-effort-'));
     try {
       const usageFile = join(dir, 'usage.json');
       const server = ollamaServer();
@@ -67,16 +67,16 @@ describe('cortex complete --usage-file', () => {
       vi.spyOn(CredentialStore.prototype, 'getProvider').mockResolvedValue(null);
       vi.spyOn(CredentialStore.prototype, 'getDefaultUtilityModel').mockResolvedValue(null);
       const write = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
-      await runComplete(['--thinking', 'low', '--usage-file', usageFile, 'Judge this'], { version: 'test' });
+      await runComplete(['--effort', 'low', '--usage-file', usageFile, 'Judge this'], { version: 'test' });
       expect(write).toHaveBeenCalledWith('ALLOW\n');
       const record = JSON.parse(await readFile(usageFile, 'utf-8')) as Record<string, unknown>;
-      expect(record).toMatchObject({ provider: 'ollama', model: 'test', thinkingLevel: 'low' });
+      expect(record).toMatchObject({ provider: 'ollama', model: 'test', effort: 'low' });
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
   });
 
-  it('refuses a thinking level it does not know', async () => {
-    await expect(runComplete(['--thinking', 'extreme', 'Judge this'], { version: 'test' })).rejects.toThrow(/--thinking must be one of/);
+  it('refuses an effort it does not know', async () => {
+    await expect(runComplete(['--effort', 'extreme', 'Judge this'], { version: 'test' })).rejects.toThrow(/--effort must be one of/);
   });
 });

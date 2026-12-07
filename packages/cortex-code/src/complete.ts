@@ -30,7 +30,7 @@ interface CompleteArgs {
   pretty: boolean;
   /** Where to write what the call used: provider, model, tokens and cost. */
   usageFile: string | undefined;
-  thinkingLevel: ThinkingLevel | undefined;
+  effort: ThinkingLevel | undefined;
   help: boolean;
 }
 
@@ -41,8 +41,8 @@ export interface CompletionUsageRecord {
   model: string;
   /** The model the provider says answered, when it says. */
   responseModel?: string;
-  /** The thinking level asked for with --thinking. */
-  thinkingLevel?: ThinkingLevel;
+  /** The effort asked for with --effort. */
+  effort?: ThinkingLevel;
   usage: { input: number; output: number; cacheRead: number; cacheWrite: number; costUsd: number | null };
 }
 
@@ -90,15 +90,15 @@ export async function runComplete(argv: string[], options: { version: string }):
     systemPrompt,
     prompt,
     schema,
-    thinkingLevel: args.thinkingLevel,
+    effort: args.effort,
   });
 
   const output = schema !== null ? JSON.stringify(result, null, args.pretty ? 2 : 0) : String(result);
-  if (args.usageFile) await writeFile(args.usageFile, `${JSON.stringify(usageRecord(resolved, message, args.thinkingLevel))}\n`);
+  if (args.usageFile) await writeFile(args.usageFile, `${JSON.stringify(usageRecord(resolved, message, args.effort))}\n`);
   process.stdout.write(`${output}\n`);
 }
 
-function usageRecord(resolved: ResolvedCompletionModel, message: unknown, thinkingLevel: ThinkingLevel | undefined): CompletionUsageRecord {
+function usageRecord(resolved: ResolvedCompletionModel, message: unknown, effort: ThinkingLevel | undefined): CompletionUsageRecord {
   const msg = (message && typeof message === 'object' ? message : {}) as Record<string, unknown>;
   const usage = (msg['usage'] && typeof msg['usage'] === 'object' ? msg['usage'] : {}) as Record<string, unknown>;
   const count = (key: string): number => typeof usage[key] === 'number' ? usage[key] : 0;
@@ -107,7 +107,7 @@ function usageRecord(resolved: ResolvedCompletionModel, message: unknown, thinki
     provider: resolved.provider,
     model: resolved.modelId,
     ...(typeof msg['responseModel'] === 'string' ? { responseModel: msg['responseModel'] } : {}),
-    ...(thinkingLevel !== undefined ? { thinkingLevel } : {}),
+    ...(effort !== undefined ? { effort } : {}),
     usage: {
       input: count('input'),
       output: count('output'),
@@ -130,7 +130,7 @@ function parseCompleteArgs(argv: string[]): CompleteArgs {
     usePrimary: false,
     pretty: false,
     usageFile: undefined,
-    thinkingLevel: undefined,
+    effort: undefined,
     help: false,
   };
 
@@ -167,12 +167,12 @@ function parseCompleteArgs(argv: string[]): CompleteArgs {
       case '--usage-file':
         args.usageFile = requireValue(argv, ++i, '--usage-file');
         break;
-      case '--thinking': {
-        const level = requireValue(argv, ++i, '--thinking');
-        if (!(THINKING_LEVEL_ORDER as readonly string[]).includes(level)) {
-          throw new Error(`--thinking must be one of ${THINKING_LEVEL_ORDER.join(', ')}`);
+      case '--effort': {
+        const effort = requireValue(argv, ++i, '--effort');
+        if (!(THINKING_LEVEL_ORDER as readonly string[]).includes(effort)) {
+          throw new Error(`--effort must be one of ${THINKING_LEVEL_ORDER.join(', ')}`);
         }
-        args.thinkingLevel = level as ThinkingLevel;
+        args.effort = effort as ThinkingLevel;
         break;
       }
       case '--help':
@@ -273,7 +273,7 @@ async function completeWithModel(input: {
   systemPrompt: string;
   prompt: string;
   schema: unknown | null;
-  thinkingLevel: ThinkingLevel | undefined;
+  effort: ThinkingLevel | undefined;
 }): Promise<{ value: unknown; message: unknown }> {
   const toolName = 'structured_output';
   const context: Record<string, unknown> = {
@@ -282,7 +282,7 @@ async function completeWithModel(input: {
   };
   const completeOptions: Record<string, unknown> = {
     ...(input.auth ? { auth: input.auth } : {}),
-    ...(input.thinkingLevel !== undefined ? { thinkingLevel: input.thinkingLevel } : {}),
+    ...(input.effort !== undefined ? { effort: input.effort } : {}),
   };
   if (input.schema !== null) {
     const request = structuredCompletionRequest(input.model, input.schema, {
@@ -397,8 +397,8 @@ Options:
   --primary                Use the primary model instead of the utility model
   --pretty                 Pretty-print structured JSON
   --usage-file <path>      Write the provider, model, tokens and cost of the call as JSON
-  --thinking <level>       How hard the model thinks: off, minimal, low, medium, high, xhigh
-                           or max. A level the model lacks becomes the nearest it has.
+  --effort <level>         How hard the model thinks: off, minimal, low, medium, high, xhigh
+                           or max. An effort the model lacks becomes the nearest it has.
   --help                   Show this help
 `.trim());
 }
