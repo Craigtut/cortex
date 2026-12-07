@@ -329,7 +329,7 @@ See **`working-tags.md`** for the full design: tag rules, system prompt guidance
 
 ### Model Tiers
 
-Cortex uses two model tiers: a **primary model** for all consumer-facing work (agentic loop and direct completion helpers) and a **utility model** for internal operations the user never sees, such as WebFetch summarization, Bash safety classification, and observational memory observer/reflector calls.
+Cortex uses two model tiers: a **primary model** for all consumer-facing work (agentic loop and direct completion helpers) and a **utility model** for internal operations the user never sees, such as WebFetch summarization and observational memory observer/reflector calls.
 
 See **`model-tiers.md`** for the full design: tier definitions, provider default mapping, same-provider constraint, configuration API, and frontend implications.
 
@@ -406,7 +406,7 @@ Each loop has one context account (`ContextAccount`, owned by its compaction man
 
 Cortex keeps the token estimation heuristic inline to avoid another dependency.
 
-**Utility usage accounting.** Direct and utility completions (observer, reflector, WebFetch summarization, Bash safety classification, and consumer `directComplete` / `structuredComplete` / `utilityComplete` calls) are accounted per loop, not just stashed for `getLastDirectUsage()`. Each completion is recorded under a category tag: Cortex tags its internal calls (`observer`, `reflector`, `webfetch`, `bash_utility`); consumer calls default to their entry point (`direct`, `structured`, `utility`) or pass `usageCategory` explicitly. The spend rolls into `getSessionUsage()` (top-level totals plus a per-category `utility` breakdown, persisted and restored with the rest of session usage) and each completion emits a `utility_usage` event on the event bridge, carrying the typed usage and its category. Forwarded child events roll into the parent's totals exactly like child turn usage, so an aggregate consumer sees a subtree's whole spend.
+**Utility usage accounting.** Direct and utility completions (observer, reflector, WebFetch summarization, and consumer `directComplete` / `structuredComplete` / `utilityComplete` calls) are accounted per loop, not just stashed for `getLastDirectUsage()`. Each completion is recorded under a category tag: Cortex tags its internal calls (`observer`, `reflector`, `webfetch`); consumer calls default to their entry point (`direct`, `structured`, `utility`) or pass `usageCategory` explicitly. The spend rolls into `getSessionUsage()` (top-level totals plus a per-category `utility` breakdown, persisted and restored with the rest of session usage) and each completion emits a `utility_usage` event on the event bridge, carrying the typed usage and its category. Forwarded child events roll into the parent's totals exactly like child turn usage, so an aggregate consumer sees a subtree's whole spend.
 
 ## Lifecycle
 

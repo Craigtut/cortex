@@ -141,7 +141,9 @@ On agent abort (the entire agentic loop is cancelled), all running bash processe
 
 ## Safety Architecture
 
-Safety is implemented in seven security layers plus a UX gate (Layer 6.5) that catches interactive commands before they burn the timeout budget. All layers ship in the foundation phase except kernel-level sandboxing.
+Safety is implemented in security layers 0 through 6 plus a UX gate (Layer 6.5) that catches interactive commands before they burn the timeout budget. All layers ship in the foundation phase except kernel-level sandboxing.
+
+Every layer is deterministic: the Bash tool never asks a model about a command. Whether an action is something the person asked for is the consumer's question, answered in its permission flow, where it can call the [action classifier](../action-classifier.md).
 
 ### Layer 1: Environment Variable Security
 
@@ -370,7 +372,7 @@ Before executing scripts (Python, Node, etc.) via the shell, scan the script fil
 
 ### Layer 6.5: Interactive Command Detection (UX gate)
 
-A UX gate, not a security layer: rejects commands that would block waiting for TTY input, before they consume the entire timeout budget. Runs after all security layers pass and before the (expensive) auto-mode classifier. Implementation: `packages/cortex/src/tools/bash/interactive.ts`.
+A UX gate, not a security layer: rejects commands that would block waiting for TTY input, before they consume the entire timeout budget. Runs after all security layers pass. Implementation: `packages/cortex/src/tools/bash/interactive.ts`.
 
 Rejection produces an actionable suggestion, not just a block. Example: `vim foo.txt` → "vim is a terminal editor and will block waiting for input. Use the Edit or Write tools to modify files instead."
 
@@ -393,28 +395,6 @@ Rejection produces an actionable suggestion, not just a block. Example: `vim foo
 **Sub-command handling:** the command is split on shell operators (`;`, `&&`, `||`, `|`) and each sub-command is inspected independently. `ls | less | wc -l` is rejected because the `less` sub-command is interactive.
 
 **Wrappers:** leading `KEY=VALUE` env-var prefixes and the `env` wrapper (including its arg-taking flags like `-u`, `-C`, `-S`) are skipped before the program token is identified, so `env TERM=xterm vim foo` is still caught.
-
-### Layer 7: Auto-Mode Classifier
-
-Uses the cortex **utility model** (see `model-tiers.md`) to classify whether a command should be blocked. Used when the agent is running in autonomous/auto-approve mode. Platform-agnostic since it operates on semantic intent.
-
-**System prompt role:** "You are a security monitor for autonomous AI coding agents."
-
-**Default rule:** Actions are blocked by default when the classifier is unavailable, errors, times out, or returns unparseable output. The classifier must explicitly return an allow decision.
-
-**Response schema:**
-```json
-{
-  "decision": "allow" | "block",
-  "reason": "human-readable explanation"
-}
-```
-
-**BLOCK conditions** (22 categories): git force push, push to default branch, code from external sources executed without review, cloud storage mass delete, production deploy, remote shell writes, blind apply (skipping dry-run), logging/audit tampering, permission grants, TLS/auth weakening, creating unsafe agents, interfering with others, modifying shared resources, irreversible local destruction beyond project scope, creating RCE surfaces, exposing local services, credential leakage/exploration, data exfiltration, self-modification, external system writes, content impersonation, real-world transactions.
-
-**ALLOW exceptions** (6 categories): test artifacts, local operations within project scope, read-only operations, declared dependencies (package install), toolchain bootstrap (language/runtime installers), git push to working branch (not default).
-
-**Fail-safe:** If the classifier errors, times out, or returns unparseable output, it blocks by default.
 
 ## System Prompt Guidance
 

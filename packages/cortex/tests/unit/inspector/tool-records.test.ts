@@ -33,23 +33,6 @@ async function loopWith(server: ReturnType<typeof ollamaServer>, tools: string[]
 }
 
 describe('tool records', () => {
-  it('attributes the Bash classifier call to the tool call it classifies', async () => {
-    const hub = await inspectorHub();
-    const server = ollamaServer();
-    const loop = await loopWith(server, [TOOL_NAMES.Bash], { isAutoApprove: () => true });
-    await loop.prompt('warm up');
-    await attachHub(hub);
-    server.replies.push(toolCall('call-classify', 'Bash', { command: 'echo CLASSIFIED', description: 'echo' }));
-    server.replies.push(reply('{"decision":"allow","reason":"harmless"}'));
-    await loop.prompt('run it');
-    await hub.waitFor(() => ofKind(hub, 'tool.call_end').length > 0);
-
-    const classifier = ofKind(hub, 'llm.request').find((r) => r.data.purpose === 'bash_classifier');
-    expect(classifier).toBeDefined();
-    expect(classifier!.data.parentToolCallId).toBe('call-classify');
-    expect(ofKind(hub, 'safety.bash')[0]!.data).toMatchObject({ toolCallId: 'call-classify', decision: 'allow' });
-  });
-
   it('attributes the WebFetch summary call to the tool call it summarizes', async () => {
     const hub = await inspectorHub();
     const server = ollamaServer();
@@ -120,11 +103,10 @@ describe('tool records', () => {
       classifyFailure: () => denial,
       dispose: async () => {},
     };
-    const loop = await loopWith(server, [TOOL_NAMES.Bash], { sandbox, isAutoApprove: () => true });
+    const loop = await loopWith(server, [TOOL_NAMES.Bash], { sandbox });
     await loop.prompt('warm up');
     await attachHub(hub);
     server.replies.push(toolCall('call-denied', 'Bash', { command: 'exit 3', description: 'fail' }));
-    server.replies.push(reply('{"decision":"allow","reason":"harmless"}'));
     await loop.prompt('run it');
     await hub.waitFor(() => ofKind(hub, 'tool.call_end').length > 0);
 

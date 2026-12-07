@@ -135,7 +135,7 @@ The talker's headline is the `headline` segment of its `context.manifest`. A dis
 
 | Kind | Data |
 |---|---|
-| `safety.bash` | `toolCallId?, command, decision ('allow' \| 'block'), layer?, reason?`. `layer` names the blocking layer: `catastrophic`, `critical_path`, `write_path`, `obfuscation`, `script_preflight`, `interactive`, `classifier`. A classifier call is the `llm.request` with purpose `bash_classifier` between the tool's start and this record |
+| `safety.bash` | `toolCallId?, command, decision ('allow' \| 'block'), layer?, reason?`. `layer` names the blocking layer: `catastrophic`, `system_write`, `concern`, `critical_path`, `write_path`, `obfuscation`, `script_preflight`, `interactive` |
 | `safety.sandbox` | `toolCallId?, kind ('filesystem-read' \| 'filesystem-write' \| 'network' \| 'unknown'), detail, escalatable`. A sandboxed command's failure the backend attributed to the sandbox |
 | `permission.decision` | `toolCallId?, toolName, decision ('allow' \| 'deny'), decidedBy ('sandbox' \| 'hook' \| 'auto'), reason?, askId?, waitMs?`. `hook` is the consumer's `resolvePermission` (in duplex, the permission broker); `auto` covers exempt tools and aborted runs. No record without a gate (no resolver and no sandbox check) |
 | `permission.ask` | `askId, kind (the permission name), state ('opened' \| 'voiced' \| 'settled')`. How it was answered is the `permission.decision` with the same `askId`. Network asks the duplex broker raises outside the tool gate are not yet recorded |

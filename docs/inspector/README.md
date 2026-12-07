@@ -47,8 +47,8 @@ Generic LLM tracers (Langfuse, Phoenix, OpenTelemetry GenAI) model calls and spa
 - **Target**: one OS process running Cortex, live or recorded.
 - **Agent**: one `CortexAgent` (or standalone `AgentLoop`) inside a target. Identified by `agentId`.
 - **Loop**: one `AgentLoop` inside an agent, identified by `loopPath`: `talker`, `reasoner`, `main` (passthrough), `reasoner/task-7` (sub-agent), `lookup/lk-2`.
-- **Call**: one LLM request and its response, from any path (agentic turn, observer, reflector, WebFetch summary, Bash classifier, consumer one-shot).
-- **Purpose**: why a call happened: `turn`, `observer`, `reflector`, `webfetch`, `bash_classifier`, `utility`, `structured`, `direct`, `key_validation`.
+- **Call**: one LLM request and its response, from any path (agentic turn, observer, reflector, WebFetch summary, consumer one-shot).
+- **Purpose**: why a call happened: `turn`, `observer`, `reflector`, `webfetch`, `bash_classifier` (recorded only by older Cortex versions, whose Bash tool called a model), `utility`, `structured`, `direct`, `key_validation`.
 - **Segment**: a contiguous part of a request's context with one origin: system head, tools, a slot, observations, history, stable injections (ephemeral context, loaded skills), volatile injections (background task state), headline block, current tick.
 - **Composition manifest**: the per-call record of segments, cache breakpoints and what compaction removed.
 - **Dormant / connected / attached / recording**: the probe's states (see architecture.md).

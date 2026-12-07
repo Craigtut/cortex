@@ -49,14 +49,14 @@ export interface DirectCompletionOptions {
    * Category tag this completion's spend is recorded under in the loop's
    * session usage (see SessionUsage.utility) and on the emitted
    * utility_usage event. Cortex tags its internal calls ('observer',
-   * 'reflector', 'webfetch', 'bash_utility'); consumer
-   * calls default to 'direct', 'structured', or 'utility' by entry point.
+   * 'reflector', 'webfetch'); consumer calls default to 'direct',
+   * 'structured', or 'utility' by entry point.
    */
   usageCategory?: string;
   /**
    * The tool call this completion serves, for attribution only: the
-   * inspector records the request under it. Cortex's WebFetch summary and
-   * Bash classifier set it; a consumer tool making its own utility call may.
+   * inspector records the request under it. Cortex's WebFetch summary sets
+   * it; a consumer tool making its own utility call may.
    */
   parentToolCallId?: string;
 }

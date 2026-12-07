@@ -90,14 +90,14 @@ interface InspectScope {
   loopPath: string;
   runId?: string;
   purpose: CallPurpose;
-  /** A tool call this request was made on behalf of (Bash classifier, WebFetch summary). */
+  /** A tool call this request was made on behalf of (WebFetch summary). */
   parentToolCallId?: string;
 }
 ```
 
 - `pi-hooks.ts` `streamFn` builds it from its host loop with `purpose: 'turn'`.
 - `DirectCompletions` builds it from its loop and maps `usageCategory` to `purpose`. Observer and reflector calls already pass `purpose` through `completeOptions`.
-- Built-in tools that make utility calls (WebFetch, the Bash classifier) pass `parentToolCallId`. Their `utilityComplete` port gains an optional scope argument.
+- Built-in tools that make utility calls (WebFetch) pass `parentToolCallId`. Its `utilityComplete` port gains an optional scope argument.
 - `api-key-validation.ts` passes `{ purpose: 'key_validation' }` with no agent.
 - A call with no scope is recorded with `agentId: null` so it's still visible.
 

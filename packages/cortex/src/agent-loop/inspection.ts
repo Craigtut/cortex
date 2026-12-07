@@ -149,8 +149,6 @@ export function purposeForUsageCategory(category: string): CallPurpose {
       return 'reflector';
     case 'webfetch':
       return 'webfetch';
-    case 'bash_utility':
-      return 'bash_classifier';
     case 'direct':
     case 'structured':
     case 'utility':

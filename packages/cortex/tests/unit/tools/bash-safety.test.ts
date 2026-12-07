@@ -13,7 +13,6 @@ import {
   extractWritePaths,
   validateWritePaths,
   checkScriptPreflight,
-  checkAutoModeClassifier,
   runSafetyChecks,
   analyzeQuoteState,
   checkIfsInjection,
@@ -672,48 +671,6 @@ describe('Bash safety layers', () => {
   });
 
   // -----------------------------------------------------------------------
-  // Layer 7: Auto-Mode Classifier
-  // -----------------------------------------------------------------------
-  describe('Layer 7: checkAutoModeClassifier', () => {
-    // S3: fail-safe when auto-approve is active
-    it('allows when auto-approve is not active (default)', async () => {
-      const result = await checkAutoModeClassifier('rm -rf /', undefined);
-      expect(result.allowed).toBe(true);
-    });
-
-    it('allows when auto-approve is explicitly false', async () => {
-      const result = await checkAutoModeClassifier('rm -rf /', undefined, undefined, false);
-      expect(result.allowed).toBe(true);
-    });
-
-    it('blocks when auto-approve is active and no classifier', async () => {
-      const result = await checkAutoModeClassifier('ls -la', undefined, undefined, true);
-      expect(result.allowed).toBe(false);
-      expect(result.reason).toContain('classifier unavailable');
-    });
-
-    it('allows when the utility classifier returns allow', async () => {
-      const mockUtility = async () => '{"decision":"allow","reason":"read-only command"}';
-      const result = await checkAutoModeClassifier('ls -la', undefined, mockUtility, true);
-      expect(result.allowed).toBe(true);
-    });
-
-    it('blocks when the utility classifier returns block', async () => {
-      const mockUtility = async () => '{"decision":"block","reason":"destructive outside project"}';
-      const result = await checkAutoModeClassifier('rm -rf /tmp/outside', undefined, mockUtility, true);
-      expect(result.allowed).toBe(false);
-      expect(result.reason).toContain('destructive outside project');
-    });
-
-    it('blocks unparseable classifier output', async () => {
-      const mockUtility = async () => 'allow';
-      const result = await checkAutoModeClassifier('ls -la', undefined, mockUtility, true);
-      expect(result.allowed).toBe(false);
-      expect(result.reason).toContain('unparseable');
-    });
-  });
-
-  // -----------------------------------------------------------------------
   // runSafetyChecks (composite, S1 compound command integration)
   // -----------------------------------------------------------------------
   describe('runSafetyChecks: compound commands', () => {
@@ -885,19 +842,6 @@ describe('Bash safety layers', () => {
         'echo hello ; ls -la',
         '/tmp',
         '/tmp',
-      );
-      expect(result.allowed).toBe(true);
-    });
-
-    it('passes isAutoApprove through to Layer 7', async () => {
-      const result = await runSafetyChecks(
-        'echo hello',
-        '/tmp',
-        '/tmp',
-        {
-          isAutoApprove: true,
-          utilityComplete: async () => '{"decision":"allow","reason":"safe output"}',
-        },
       );
       expect(result.allowed).toBe(true);
     });

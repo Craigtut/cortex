@@ -19,7 +19,6 @@ The consumer chooses this model based on their quality/cost preferences.
 
 A cheap, fast model for internal operations. Used for:
 - WebFetch page summarization (the secondary LLM call)
-- Auto-mode safety classifier (bash command classification)
 - Observational memory's observer and reflector, which compress conversation history in the background (see `observational-memory-architecture.md`)
 
 The user never sees utility model output directly. It powers behind-the-scenes operations where speed and cost matter more than peak quality.

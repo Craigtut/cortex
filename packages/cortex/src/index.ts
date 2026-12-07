@@ -313,7 +313,6 @@ export {
   checkObfuscation,
   stripInvisibleChars,
   checkScriptPreflight,
-  checkAutoModeClassifier,
   runSafetyChecks,
   validateWritePaths,
   extractWritePaths,

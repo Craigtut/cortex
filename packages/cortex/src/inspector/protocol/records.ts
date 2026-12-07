@@ -395,7 +395,7 @@ export interface RecordDataMap {
     toolCallId?: string;
     command: string;
     decision: 'allow' | 'block';
-    /** The layer that blocked it ('catastrophic', 'critical_path', 'write_path', 'obfuscation', 'script_preflight', 'interactive', 'classifier'). */
+    /** The layer that blocked it (a `SafetyLayer`: 'catastrophic', 'system_write', 'concern', 'critical_path', 'write_path', 'obfuscation', 'script_preflight', 'interactive'). */
     layer?: string;
     reason?: string;
   };

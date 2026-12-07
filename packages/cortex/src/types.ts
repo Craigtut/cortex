@@ -115,9 +115,9 @@ export interface SessionUsage {
   };
   /**
    * Direct/utility completion spend broken down by category tag (e.g.
-   * 'observer', 'reflector', 'webfetch', 'bash_utility',
-   * or a consumer-supplied tag). Absent until the first tagged completion
-   * is recorded. Bucket contents are also included in the top-level totals.
+   * 'observer', 'reflector', 'webfetch', or a consumer-supplied tag).
+   * Absent until the first tagged completion is recorded. Bucket contents
+   * are also included in the top-level totals.
    */
   utility?: Record<string, UtilityUsageBucket>;
 }
@@ -498,8 +498,11 @@ export interface AgentLoopConfig {
   resolveNetworkAccess?: ResolveNetworkAccess;
 
   /**
-   * Whether the consumer is currently auto-approving tool calls.
-   * Used by built-in tool safety gates that need stricter checks in auto mode.
+   * Whether the consumer is currently auto-approving tool calls. Only a duplex
+   * CortexAgent reads it: when it returns true, an `ask` from
+   * `resolvePermission` or `resolveNetworkAccess` is allowed, with a lifecycle
+   * entry in the session log, instead of being voiced to the user. An AgentLoop
+   * on its own, and a passthrough CortexAgent, ignore it.
    */
   isAutoApprove?: () => boolean;
 

@@ -33,7 +33,6 @@ export interface BuiltinToolDeps {
     AgentLoopConfig,
     | 'readPathAllowlist'
     | 'sandbox'
-    | 'isAutoApprove'
     | 'resolvePermission'
     | 'bash'
     | 'resolveNetworkAccess'
@@ -97,8 +96,6 @@ export function createBuiltinTools(deps: BuiltinToolDeps, disabled: ReadonlySet<
   if (!disabled.has(TOOL_NAMES.Bash)) {
     tools.push(createBashTool({
       runtime,
-      utilityComplete: (context, call) => deps.utilityComplete(context as UtilityContext, 'bash_utility', call?.toolCallId),
-      isAutoApprove: () => config.isAutoApprove?.() ?? false,
       // So destroy()'s force-kill and the exit safety net cover background shells.
       onProcessSpawned: (pid) => {
         deps.processes.track(pid);

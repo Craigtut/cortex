@@ -132,13 +132,6 @@ export interface BashToolConfig {
    */
   onBackgroundTaskStarted?: ((taskId: string) => void) | undefined;
   /**
-   * Utility model completion function for Layer 7 safety classifier.
-   * `call.toolCallId` is the Bash call being classified (attribution only).
-   */
-  utilityComplete?: ((context: unknown, call?: { toolCallId?: string }) => Promise<unknown>) | undefined;
-  /** Whether the consumer is currently auto-approving tool calls. */
-  isAutoApprove?: boolean | (() => boolean) | undefined;
-  /**
    * Consumer-set environment variable overrides that bypass the security blocklist.
    * Merged ON TOP of the sanitized environment for shell subprocesses.
    * Used for macOS dock icon suppression vars (DYLD_INSERT_LIBRARIES, etc.).
@@ -219,15 +212,6 @@ function extractCwd(output: string): [string, string | null] {
 // Tool factory
 // ---------------------------------------------------------------------------
 
-/** The classifier's completion, bound to the tool call it classifies. */
-function classifierFor(
-  utilityComplete: BashToolConfig['utilityComplete'],
-  toolCallId: string | undefined,
-): ((context: unknown) => Promise<unknown>) | undefined {
-  if (!utilityComplete || !toolCallId) return utilityComplete;
-  return (context) => utilityComplete(context, { toolCallId });
-}
-
 export function createBashTool(config: BashToolConfig): {
   name: string;
   description: string;
@@ -252,17 +236,12 @@ export function createBashTool(config: BashToolConfig): {
       const background = params.background ?? false;
       const startTime = Date.now();
 
-      // Run safety checks (Layers 2-7)
+      // Run safety checks
       const safetyResult = await runSafetyChecks(
         params.command,
         cwdTracker.getDefaultDir(),
         cwdTracker.getCwd(),
         {
-          utilityComplete: classifierFor(config.utilityComplete, context?.toolCallId),
-          description: params.description,
-          isAutoApprove: typeof config.isAutoApprove === 'function'
-            ? config.isAutoApprove()
-            : config.isAutoApprove,
           concernsGated: config.concernsGated === true,
           projectRoots: typeof config.projectRoots === 'function' ? config.projectRoots() : config.projectRoots,
         },
