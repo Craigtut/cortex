@@ -224,7 +224,7 @@ A Cortex capability the consumer's mode calls, replacing `checkAutoModeClassifie
 1. **Done.** Parser module and tests. No behaviour change.
 1b. **PowerShell front end** (see Platforms), with fixtures generated on the Windows runner.
 2. **Done on macOS and Linux**, except the read-only proof. Assessment: floor on parsed targets, write-target extractors, concerns; mention rule removed; the obfuscation guards that only existed for want of a parser are skipped on a fully parsed command. Corpus tests. Cortex Code sets `bash.concernsGated` and its permission flow judges concerns: a person-only concern always prompts, once, and beats yolo, allow rules and the sandbox shortcut; the rest prompt with the concern shown. A loop that does not gate (a plain Cortex consumer, a sub-agent) has the tool refuse the concerns that need a judge.
-3. **Sensitive locations** owned by Cortex Code, applied in every sandbox state.
+3. **Done.** **Sensitive locations** owned by Cortex Code, applied in every sandbox state. Cortex owns the lists (`sensitiveLocations`) and reports `sensitive-write` and `credential-access` concerns for Bash; Cortex Code adds its config trees and credentials file and asks a person, once, for a Bash concern or a file tool reaching one, in every mode including yolo. A Bash write into a Cortex Code config tree is refused, like a file tool's. Bypass still asks a person: the classifier pass waits for step 5 (open question 1).
 4. **Cortex Code's permission rules** on the parser.
 5. **Classifier capability**, intent provenance, policy hook; remove layer 7.
 6. **Modes:** Ask, Auto, Bypass; flags, config, footer, Shift+Tab; exec defaults and exit statuses; counters; root check.

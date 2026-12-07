@@ -122,7 +122,7 @@ No one is present to answer a prompt, so:
 - Anything that would prompt is blocked, and the model is told why ("no one is available to approve this"), so it can work around it.
 - Network egress that would prompt is denied.
 - MCP elicitation (a server asking the user for a form or a URL) is not offered: exec registers no handler, so servers are told this client cannot elicit and use their own fallbacks, even under `--yolo`. A server that asks anyway is declined by Cortex and logged.
-- `--yolo` approves every ask. Evals always pass it and run inside a container, which is the real isolation boundary, together with `--sandbox off`.
+- `--yolo` approves every ask except the ones only a person may answer, which are blocked like any other unanswered ask: leaving the sandbox for a command, a recursive delete of the project or a folder above it, and access to a sensitive location (a write to a shell startup file, a git hook or config that runs commands; a read of keys, tokens or saved logins). These hold with the sandbox off too. Evals always pass `--yolo` and run inside a container, which is the real isolation boundary, together with `--sandbox off`, so a task that needs to edit `~/.bashrc` or install a git hook can't do it from an eval.
 
 Project trust gates (project MCP servers, hooks, skills) can't prompt either. A workspace that was already trusted interactively keeps its trust. An untrusted one runs without its project extensions. Exec never grants trust.
 

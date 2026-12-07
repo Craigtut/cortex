@@ -18,6 +18,7 @@ import type {
   SandboxStatus,
 } from '@animus-labs/cortex';
 import type { CortexCodeConfig } from '../config/config.js';
+import { credentialsFilePath } from '../config/credentials.js';
 import { SandboxSettingsStore } from '../config/sandbox-settings.js';
 import type { App } from '../tui/app.js';
 import type { TranscriptManager } from '../tui/transcript.js';
@@ -108,7 +109,7 @@ export class SessionSandbox {
       // Keep the CLI's availability choice explicit; the framework defaults to refusal.
       requireEnforcement: this.config.sandbox?.requireEnforcement ?? false,
       denyWrite: [cortexHome, path.join(this.cwd, '.cortex')],
-      denyRead: [path.join(cortexHome, 'credentials.json')],
+      denyRead: [credentialsFilePath()],
       ...(this.config.sandbox?.allowedDomains ? { allowedDomains: this.config.sandbox.allowedDomains } : {}),
       onStatusChange: (state) => this.applyState(state),
     };

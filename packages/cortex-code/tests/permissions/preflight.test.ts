@@ -421,10 +421,16 @@ describe('preflightPermission: sandbox policy projection onto in-process file to
   });
 
   it('never applies to Bash (the OS boundary is Bash\'s control)', async () => {
+    // The assessment found nothing to judge, so only the projection could stop
+    // it. (A real write to ~/.zshrc is a sensitive-write concern, which asks a
+    // person: see preflight-sensitive.test.ts.)
     const out = await preflightPermission(
       'Bash',
       { command: 'echo hi > /home/user/.zshrc' },
-      policyDeps({ sandboxBashEnforced: true }),
+      policyDeps({
+        sandboxBashEnforced: true,
+        assessBash: async () => ({ refusal: null, concerns: [], humanOnly: false }),
+      }),
     );
     expect(out.decision).toBe('allow');
   });
@@ -508,9 +514,12 @@ describe('preflightPermission: positive writableRoots write floor', () => {
   });
 
   it('is a no-op when the sandbox is off (no writableRoots): yolo still allows', async () => {
+    // An ordinary file outside the project. (A folder on PATH such as
+    // ~/.local/bin is a sensitive location, which asks a person in every
+    // sandbox state: see preflight-sensitive.test.ts.)
     const out = await preflightPermission(
       'Write',
-      { file_path: '/home/user/.local/bin/evil' },
+      { file_path: '/home/user/notes.txt' },
       deps({ yoloMode: true }),
     );
     expect(out.decision).toBe('allow');

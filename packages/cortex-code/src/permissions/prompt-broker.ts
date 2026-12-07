@@ -150,8 +150,8 @@ export class PermissionBroker {
         : {}),
     };
 
-    // Fast path: deterministic decision (catastrophic floor > yolo > deny rule
-    // > read-only-in-project > allow rule) before acquiring the prompt lock.
+    // Fast path: the deterministic decision (the ordered rungs in
+    // preflight.ts) before acquiring the prompt lock.
     const pre = await preflightPermission(toolName, toolArgs, preflightDeps);
     if (pre.decision === 'allow') return true;
     if (pre.decision === 'block') {

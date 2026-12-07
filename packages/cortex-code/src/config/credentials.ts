@@ -40,7 +40,12 @@ export interface CredentialFile {
   providers: Record<string, CredentialEntry>;
 }
 
-const CREDENTIALS_PATH = join(homedir(), '.cortex', 'credentials.json');
+/** Where Cortex Code stores provider credentials for the user whose home is `home`. */
+export function credentialsFilePath(home: string = homedir()): string {
+  return join(home, '.cortex', 'credentials.json');
+}
+
+const CREDENTIALS_PATH = credentialsFilePath();
 const KEYCHAIN_SERVICE = 'cortex-code';
 
 /**

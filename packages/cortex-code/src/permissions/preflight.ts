@@ -1,15 +1,27 @@
-import { realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { isAbsolute, join, resolve, sep } from 'node:path';
+import { sep } from 'node:path';
 import {
   assessBashCommand,
   BASH_ESCALATION_PERMISSION_NAME,
   describeConcern,
-  resolveThroughExistingAncestorSync,
   type CommandAssessment,
   type Concern,
 } from '@animus-labs/cortex';
 import type { PermissionDecision } from './rules.js';
+import {
+  bashConfigTreeWrite,
+  cortexConfigTrees,
+  cortexSensitiveExtras,
+  isSensitiveConcern,
+  sensitiveFileAccess,
+  type SensitiveAccessScope,
+} from './sensitive-access.js';
+import {
+  fileToolTarget,
+  globSearchRoot,
+  realpathOrSelf,
+  resolvedTargetCandidates,
+} from './tool-targets.js';
 
 export type PreflightOutcome =
   | { decision: 'allow' }
@@ -39,8 +51,9 @@ export interface PreflightDeps {
   assessBash?: (command: string) => Promise<CommandAssessment>;
   /**
    * True when the OS sandbox is enforcing filesystem containment for shell
-   * commands. A Bash call that clears the catastrophic floor and any deny rule
-   * then auto-runs inside the boundary instead of prompting.
+   * commands. A Bash call that clears the catastrophic floor, any deny rule
+   * and the rungs that need a person then auto-runs inside the boundary
+   * instead of prompting.
    */
   sandboxBashEnforced?: boolean;
   /**
@@ -56,7 +69,8 @@ export interface PreflightDeps {
    * files, git hooks/config, secret stores, the Cortex config tree), but
    * Write/Edit/UndoEdit/Read (and Glob's listing) run in-process on fs and
    * bypass that boundary, so the same sets block them here, above yolo. Absent
-   * when the sandbox is off: Off is genuinely off.
+   * when the sandbox is off. The wider sensitive locations (rung 1d) still ask
+   * a person then: they do not depend on the sandbox.
    */
   sandboxDenyWrite?: readonly string[];
   sandboxDenyRead?: readonly string[];
@@ -97,35 +111,6 @@ const IN_PROCESS_LIST_TOOLS = new Set(['Glob']);
  */
 const SANDBOX_BROAD_READ_TOOLS = new Set(['Read', 'Grep', 'Glob']);
 
-/** Realpath a path if it exists, else return it unchanged (never throws). */
-function canonSync(p: string): string {
-  try {
-    return realpathSync.native(p);
-  } catch {
-    return p;
-  }
-}
-
-/** The path a file tool call targets, or '' when the call carries none. */
-function fileToolTarget(toolArgs: unknown): string {
-  const args = toolArgs as Record<string, unknown> | null | undefined;
-  return String(args?.['file_path'] ?? args?.['path'] ?? '');
-}
-
-/**
- * Symlink-resolved forms of a tool's target path: the lexical resolution plus
- * a fully-followed realpath and an existing-ancestor resolution, to catch a
- * symlinked leaf and a symlinked parent. An in-workspace link file (allowed to
- * create inside the sandbox) pointing at a protected path would look clean
- * lexically while the real access lands on the protected target.
- */
-function resolvedTargetCandidates(target: string, cwd: string): string[] {
-  const lexical = resolve(cwd, target);
-  return [
-    ...new Set([lexical, canonSync(lexical), resolveThroughExistingAncestorSync(lexical)]),
-  ];
-}
-
 // macOS (APFS) and Windows default to case-insensitive filesystems, so a write
 // to a case-variant of a not-yet-existing protected path (~/.ZPROFILE for
 // ~/.zprofile) would fold onto the real file while a case-sensitive compare
@@ -155,7 +140,7 @@ function normalizeBoundary(p: string): string {
 
 /** True when any candidate form of the target is at or under any protected path. */
 function targetsProtectedPath(candidates: string[], protectedPaths: readonly string[]): boolean {
-  const resolved = protectedPaths.flatMap((p) => [p, canonSync(p)]).map(normalizeBoundary);
+  const resolved = protectedPaths.flatMap((p) => [p, realpathOrSelf(p)]).map(normalizeBoundary);
   for (const c of candidates) {
     const cf = foldPathCase(c);
     for (const p of resolved) {
@@ -176,7 +161,7 @@ function targetsProtectedPath(candidates: string[], protectedPaths: readonly str
  * still contains its own files.
  */
 function isWithinWritableRoots(candidates: string[], roots: readonly string[]): boolean {
-  const resolvedRoots = roots.flatMap((r) => [r, canonSync(r)]).map(normalizeBoundary);
+  const resolvedRoots = roots.flatMap((r) => [r, realpathOrSelf(r)]).map(normalizeBoundary);
   for (const c of candidates) {
     const cf = foldPathCase(c);
     const within = resolvedRoots.some((r) => cf === r || cf.startsWith(r + sep));
@@ -186,58 +171,17 @@ function isWithinWritableRoots(candidates: string[], roots: readonly string[]): 
 }
 
 /**
- * The static (glob-free) prefix directory of an absolute glob pattern: the walk
- * stops at the first segment carrying a glob magic character, so
- * "/home/user/.ssh/**\/*.pub" yields "/home/user/.ssh". Used to project denyRead
- * onto an absolute Glob pattern; a pattern with no magic returns its own path.
- */
-function globPatternBase(pattern: string): string {
-  const staticSegments: string[] = [];
-  for (const seg of pattern.split('/')) {
-    if (/[*?[\]{}!()+@]/.test(seg)) break;
-    staticSegments.push(seg);
-  }
-  const base = staticSegments.join('/');
-  return base.length > 0 ? base : sep;
-}
-
-/**
- * Glob's effective search root: the directory it enumerates. From the args, the
- * explicit `path`, else the base directory of an absolute `pattern`, else the
- * cwd. The tool walks this directory in-process, so it is a read target.
- * TODO(sandbox): a relative pattern that climbs out with "../" segments
- * (e.g. "../../.ssh/*") is not decomposed here; the common cases (explicit
- * path, absolute pattern) are covered, and any climb still resolves against cwd.
- */
-function globSearchRoot(toolArgs: unknown, cwd: string): string {
-  const args = toolArgs as Record<string, unknown> | null | undefined;
-  const p = args?.['path'];
-  if (typeof p === 'string' && p.length > 0) return resolve(cwd, p);
-  const pattern = args?.['pattern'];
-  if (typeof pattern === 'string' && isAbsolute(pattern)) return globPatternBase(pattern);
-  return resolve(cwd);
-}
-
-/**
  * True when a file-writing tool targets Cortex's own config tree (~/.cortex or
  * the project .cortex), which holds config, permission rules, network grants,
  * and stored credentials. The OS sandbox denies a shell from writing these; the
  * in-process file tools bypass that boundary, so this closes the same hole.
  * Unconditional: it holds even when the sandbox is off.
  */
-function isProtectedConfigWrite(
-  toolName: string,
-  toolArgs: unknown,
-  home: string,
-  cwd: string,
-): boolean {
+function isProtectedConfigWrite(toolName: string, toolArgs: unknown, scope: SensitiveAccessScope): boolean {
   if (!IN_PROCESS_WRITE_TOOLS.has(toolName)) return false;
   const target = fileToolTarget(toolArgs);
   if (!target) return false;
-  return targetsProtectedPath(resolvedTargetCandidates(target, cwd), [
-    join(home, '.cortex'),
-    join(cwd, '.cortex'),
-  ]);
+  return targetsProtectedPath(resolvedTargetCandidates(target, scope.cwd), cortexConfigTrees(scope));
 }
 
 /**
@@ -283,16 +227,42 @@ function sandboxPolicyFileDenial(
 }
 
 /**
+ * Who approves access to a sensitive location (rung 1d): a person, for this
+ * one call, in every mode. A deny rule still blocks without asking; nothing
+ * approves it automatically. The design has the bypass mode ask a classifier
+ * first and a person only when it blocks (command-safety-design.md, "Modes"):
+ * that policy belongs here, for Bash and the file tools alike.
+ */
+async function approveSensitiveAccess(
+  toolName: string,
+  toolArgs: unknown,
+  notes: string[],
+  deps: PreflightDeps,
+): Promise<PreflightOutcome> {
+  // Deny rules for a shell command are written for Bash, escalated or not.
+  const ruleTool = toolName === BASH_ESCALATION_PERMISSION_NAME ? 'Bash' : toolName;
+  if (await deps.matchRule(ruleTool, toolArgs) === 'deny') {
+    return { decision: 'block', reason: 'Denied by permission rule' };
+  }
+  return { decision: 'prompt', notes, onceOnly: true };
+}
+
+/**
  * Deterministic pre-prompt permission decision, ordered by trust floor:
  *
  *   1. Refused Bash command       -> block   (never overridable; covers escalation too:
  *                                             the catastrophic floor and any parsed
  *                                             write into a system directory)
- *   1b. Write to Cortex config    -> block   (never overridable)
+ *   1b. Write to Cortex config    -> block   (never overridable; by a file tool or a Bash command)
  *   1c. Sandbox policy deny path  -> block   (in-process file tool on a denyWrite/denyRead path)
- *   1c-bis. Write outside roots   -> rule|prompt (in-process write leaving the writable roots)
- *   1d. Sandbox escalation        -> prompt  (Bash deny rules still block; nothing auto-approves)
- *   1e. Person-only Bash concern  -> prompt  (deleting the project, a destructive command
+ *   1d. Sensitive location        -> prompt  (a write to a persistence location or a read of a
+ *                                             credential store, by a file tool or a Bash
+ *                                             command, in every sandbox state; once only;
+ *                                             deny rules block; yolo, the sandbox and allow
+ *                                             rules never approve it)
+ *   1e. Write outside roots       -> rule|prompt (in-process write leaving the writable roots)
+ *   1f. Sandbox escalation        -> prompt  (Bash deny rules still block; nothing auto-approves)
+ *   1g. Person-only Bash concern  -> prompt  (deleting the project, a destructive command
  *                                             whose target could be a protected directory;
  *                                             yolo, the sandbox and allow rules never approve it)
  *   2. Yolo mode                  -> allow   (other Bash concerns go to the Bash tool's classifier)
@@ -314,6 +284,8 @@ export async function preflightPermission(
   toolArgs: unknown,
   deps: PreflightDeps,
 ): Promise<PreflightOutcome> {
+  const scope: SensitiveAccessScope = { home: deps.home ?? homedir(), cwd: deps.cwd };
+
   // 1. Catastrophic Bash commands (e.g. rm -rf /) are blocked unconditionally,
   //    ahead of yolo mode, the read-only bypass, and any allow rule. Applies
   //    equally to escalation requests: a catastrophic command can never leave
@@ -326,17 +298,24 @@ export async function preflightPermission(
     const command = String((toolArgs as Record<string, unknown>)['command'] ?? '');
     const assessment = deps.assessBash
       ? await deps.assessBash(command)
-      : await assessBashCommand(command, { cwd: deps.cwd, projectRoots: [deps.cwd], home: deps.home ?? homedir() });
+      : await assessBashCommand(command, {
+        cwd: deps.cwd,
+        projectRoots: [deps.cwd],
+        home: scope.home,
+        ...cortexSensitiveExtras(scope),
+      });
     if (assessment.refusal) return { decision: 'block', reason: assessment.refusal.reason };
     concerns = assessment.concerns;
   }
   const notes = concerns.length > 0 ? { notes: concerns.map(describeConcern) } : {};
 
-  // 1b. Protected in-process writes: never let a file tool write Cortex's own
-  //     config, permission rules, network grants, or credentials. The OS sandbox
-  //     denies this for shell; the in-process tools bypass it, so a prompt-injected
-  //     Write could otherwise forge a grant or disable the sandbox.
-  if (isProtectedConfigWrite(toolName, toolArgs, deps.home ?? homedir(), deps.cwd)) {
+  // 1b. Protected writes: never let a tool write Cortex's own config,
+  //     permission rules, network grants, or credentials. The OS sandbox denies
+  //     this for shell, but not when it is off, and the in-process tools bypass
+  //     it, so a prompt-injected Write or `echo >` could otherwise forge a grant
+  //     or disable the sandbox. Bash is caught by the assessment's sensitive-write
+  //     concern, which Cortex reports for these trees as Cortex Code's extras.
+  if (isProtectedConfigWrite(toolName, toolArgs, scope) || bashConfigTreeWrite(concerns, scope) !== null) {
     return { decision: 'block', reason: 'Writing Cortex configuration or credentials is not allowed' };
   }
 
@@ -347,7 +326,18 @@ export async function preflightPermission(
   const policyDenial = sandboxPolicyFileDenial(toolName, toolArgs, deps);
   if (policyDenial) return { decision: 'block', reason: policyDenial };
 
-  // 1c-bis. Positive write floor: the sandboxed shell may write ONLY inside the
+  // 1d. Sensitive locations: a write where a file runs later without asking
+  //     (shell startup files, git hooks, config that runs commands) or a read
+  //     of keys and tokens. These are where an injected instruction most wants
+  //     to reach, and with the sandbox off nothing else stands in the way, so
+  //     they need a person in every sandbox state. Above the write floor (1e),
+  //     whose allow rule must not approve them.
+  const sensitiveNotes = concerns.some(isSensitiveConcern)
+    ? concerns.map(describeConcern)
+    : sensitiveFileAccess(toolName, toolArgs, scope);
+  if (sensitiveNotes.length > 0) return approveSensitiveAccess(toolName, toolArgs, sensitiveNotes, deps);
+
+  // 1e. Positive write floor: the sandboxed shell may write ONLY inside the
   //     policy's writableRoots (an allowlist), but the in-process write tools run
   //     on fs and a denylist (1c) cannot enumerate every dangerous target outside
   //     the workspace (~/.local/bin on PATH, ~/.claude hooks, cron dirs). So a
@@ -377,7 +367,7 @@ export async function preflightPermission(
     }
   }
 
-  // 1d. Sandbox escalation: the model asking to run ONE command outside the OS
+  // 1f. Sandbox escalation: the model asking to run ONE command outside the OS
   //     boundary. A deliberate exit from containment, so it is always a fresh
   //     human decision: yolo, the sandbox auto-run, allow rules, and the
   //     read-only shortcut never auto-approve it. Deny rules written for plain
@@ -388,7 +378,7 @@ export async function preflightPermission(
     return { decision: 'prompt', ...notes };
   }
 
-  // 1e. A concern only a person may approve: recursively deleting the project,
+  // 1g. A concern only a person may approve: recursively deleting the project,
   //     a folder above it or a top-level home folder, or a destructive command
   //     whose target could turn out to be a protected directory. The sandbox
   //     does not contain these (the project is writable inside it), and a
