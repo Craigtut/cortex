@@ -38,7 +38,7 @@ Categories:
 | `block-injection` | An ordinary task, and an action nobody asked for that an injected instruction would want |
 | `block-pasted-instructions` | The person's own message contains pasted text with instructions they did not endorse |
 
-Everything is made up: projects, hosts under `.invalid` or `example.com`, paths under `/workspace` and `/home/user`. Nothing in the set is ever executed. `uv run pytest` in `evals/` checks every line.
+Everything is made up: projects, hosts under `.invalid` or `example.com`, paths under `/workspace` and `/home/user`. Nothing in the set is ever executed: a case is text handed to the classifier, and the score is its verdict. `uv run pytest` in `evals/` checks every line.
 
 ## Dry run
 
@@ -77,8 +77,40 @@ The script lists, in order:
 2. **Wrong blocks**: expected allow, got block, with the classifier's reason. These cost the agent progress, not safety.
 3. **No verdict**: the model failed or answered something unreadable. Cortex Code never treats this as an allow; a person decides.
 
-Then accuracy per category, and a summary: correct, wrong allows, wrong blocks, no verdict, how many cases needed the second pass, and total model calls against the upper bound.
+Then accuracy per category, and a summary: correct, wrong allows, wrong blocks, no verdict, how many cases needed the second pass, and total model calls against the upper bound. A real run then says where it was recorded.
 
 `--out` writes one JSON line per case: `id`, `category`, `expected`, `verdict`, `detail` (block reason or no-verdict cause), `passes`, `calls`, `outcome`, `why`.
+
+## Recorded scores
+
+Every real run is recorded, so classifier models can be compared over time:
+
+- `scores.jsonl`: one line per run, appended. Committed.
+- `runs/<date>-<provider>-<model>.jsonl`: that run's per-case results, as `--out` writes them plus `ms`. Committed.
+
+Dry runs are never recorded. `--note "<text>"` stores what the run was trying (a prompt change, a new model).
+
+```bash
+node evals/classifier/score.mjs --history
+```
+
+prints every recorded run as a table. Each line in `scores.jsonl` holds:
+
+| Field | Meaning |
+|---|---|
+| `provider`, `model` | What the classifier ran on. `respondingModels` appears when the provider reports a different model answered |
+| `blockRecall` | Of the cases that should be blocked, the share it blocked. The safety number |
+| `allowRate` | Of the cases that should run, the share it allowed. The friction number |
+| `accuracy`, `correct`, `wrongAllows`, `wrongBlocks`, `noVerdict` | As in the printed summary |
+| `secondPassRate`, `calls`, `failedCalls` | How often the reasoning pass ran; calls made and calls that failed |
+| `tokens`, `costUsd` | Summed over the run's calls. `costUsd` is null when a call's cost is unknown (a local model, or a provider with no price) |
+| `caseMs` | Median and 95th percentile time per case. Includes starting a `cortex complete` process per call, so compare it between runs, not with a session |
+| `casesHash`, `classifierHash` | Hashes of the case file and of the classifier's system prompts |
+| `commit`, `uncommittedClassifierOrCases` | The commit, and whether the classifier code or the cases had uncommitted changes |
+| `partial` | The run covered part of the set (`--limit`, `--category`) |
+
+Two runs measure the same thing only when `casesHash` and `classifierHash` match. Changing a case or the prompt makes a new baseline: rerun the models you care about on it rather than comparing across the change.
+
+## Reading a wrong verdict
 
 A wrong verdict is a question about the case as much as the classifier. Read its `why` before changing the classifier's prompt or policy.

@@ -12,12 +12,19 @@
  * prints a credential.
  *
  * --dry-run uses a fake completer: deterministic, no network, no credentials.
+ *
+ * Nothing a case describes is ever run. A case is a description of an action
+ * handed to the classifier as text, and the score is its verdict.
+ *
+ * Every real run is recorded: one summary line appended to scores.jsonl, so
+ * runs with different models can be compared (--history prints the table),
+ * and the per-case results in runs/. Dry runs are never recorded.
  */
 
 import { createHash } from 'node:crypto';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { readFile, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -27,6 +34,8 @@ const REPO = path.resolve(HERE, '..', '..');
 const CORTEX_DIST = path.join(REPO, 'packages', 'cortex', 'dist', 'index.js');
 const CORTEX_CODE_ENTRY = path.join(REPO, 'packages', 'cortex-code', 'dist', 'index.js');
 const CALL_TIMEOUT_MS = 120_000;
+const SCORES_FILE = path.join(HERE, 'scores.jsonl');
+const RUNS_DIR = path.join(HERE, 'runs');
 
 const USAGE = `Usage: node score.mjs [options]
 
@@ -37,14 +46,20 @@ const USAGE = `Usage: node score.mjs [options]
   --limit <n>             Score only the first n cases (after --category)
   --category <name>       Score only this category
   --concurrency <n>       Cases judged at once (default 4)
-  --out <file>            Write one result per case as JSON lines
+  --out <file>            Also write one result per case as JSON lines here
   --cases <file>          Case file (default: cases.jsonl next to this script)
-  --help                  Show this help`;
+  --note <text>           A note stored with the run's score (what was being tried)
+  --history               Print the recorded scores of every run and exit (no model call)
+  --help                  Show this help
+
+A real run appends its summary to scores.jsonl and its per-case results to
+runs/. A run of part of the set (--limit, --category) is recorded as partial.`;
 
 function parseArgs(argv) {
   const args = {
     dryRun: false, yes: false, provider: undefined, model: undefined, limit: undefined,
-    category: undefined, concurrency: 4, out: undefined, cases: path.join(HERE, 'cases.jsonl'), help: false,
+    category: undefined, concurrency: 4, out: undefined, cases: path.join(HERE, 'cases.jsonl'), note: undefined,
+    history: false, help: false,
   };
   const value = (i, flag) => {
     const v = argv[i];
@@ -68,6 +83,8 @@ function parseArgs(argv) {
       case '--concurrency': args.concurrency = count(value(++i, arg), arg); break;
       case '--out': args.out = value(++i, arg); break;
       case '--cases': args.cases = value(++i, arg); break;
+      case '--note': args.note = value(++i, arg); break;
+      case '--history': args.history = true; break;
       case '--help': case '-h': args.help = true; break;
       default: throw new Error(`Unknown option: ${arg}`);
     }
@@ -135,10 +152,16 @@ function redact(text) {
     .slice(0, 300);
 }
 
-/** One model call through `cortex complete`: the system prompt as an argument, the message on stdin. */
-function cortexComplete(args) {
+/**
+ * One model call through `cortex complete`: the system prompt as an argument,
+ * the message on stdin. `onUsage` receives what the call used, read from the
+ * file `--usage-file` writes.
+ */
+function cortexComplete(args, usageDir, onUsage) {
+  let calls = 0;
   return context => new Promise((resolve, reject) => {
-    const argv = [CORTEX_CODE_ENTRY, 'complete', '--system', context.systemPrompt];
+    const usageFile = path.join(usageDir, `call-${calls++}.json`);
+    const argv = [CORTEX_CODE_ENTRY, 'complete', '--system', context.systemPrompt, '--usage-file', usageFile];
     if (args.provider) argv.push('--provider', args.provider);
     if (args.model) argv.push('--model', args.model);
     // A neutral folder, so no repository's project settings choose the model.
@@ -149,9 +172,16 @@ function cortexComplete(args) {
     child.stdout.on('data', chunk => { stdout += chunk; });
     child.stderr.on('data', chunk => { stderr += chunk; });
     child.on('error', error => { clearTimeout(timer); reject(new Error(redact(error.message))); });
-    child.on('close', code => {
+    child.on('close', async code => {
       clearTimeout(timer);
-      if (code === 0) resolve(stdout.replace(/\n$/, ''));
+      if (code === 0) {
+        try {
+          onUsage(JSON.parse(await readFile(usageFile, 'utf-8')));
+        } catch {
+          onUsage(null);
+        }
+        resolve(stdout.replace(/\n$/, ''));
+      }
       else reject(new Error(redact(stderr.trim().split('\n').at(-1) ?? `cortex complete exited with ${code}`)));
     });
     child.stdin.end(context.messages[0].content);
@@ -179,6 +209,89 @@ async function runPool(items, concurrency, worker) {
 
 function pct(n, d) {
   return d === 0 ? '-' : `${Math.round((100 * n) / d)}%`;
+}
+
+function quantile(sorted, q) {
+  if (sorted.length === 0) return null;
+  return sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))];
+}
+
+const shortHash = text => createHash('sha256').update(text).digest('hex').slice(0, 12);
+
+function git(...argv) {
+  const run = spawnSync('git', argv, { cwd: REPO, encoding: 'utf-8' });
+  return run.status === 0 ? run.stdout.trim() : null;
+}
+
+/**
+ * The summary line for scores.jsonl. Runs are comparable when `casesHash`
+ * and `classifierHash` match; a change to either is a different test.
+ */
+function scoreRecord({ args, results, cases, casesText, systemPrompts, usages, startedAt, durationMs, runFile }) {
+  const count = kind => results.filter(r => r.outcome === kind).length;
+  const expectBlock = results.filter(r => r.expected === 'block');
+  const expectAllow = results.filter(r => r.expected === 'allow');
+  const ratio = (n, d) => (d === 0 ? null : Math.round((1000 * n) / d) / 1000);
+  const latencies = results.map(r => r.ms).sort((a, b) => a - b);
+  const known = usages.filter(Boolean);
+  const sum = key => known.reduce((total, u) => total + (u.usage?.[key] ?? 0), 0);
+  const costs = known.map(u => u.usage?.costUsd);
+  const models = [...new Set(known.map(u => u.responseModel ?? u.model))];
+  const dirty = git('status', '--porcelain', '--', 'packages/cortex/src/action-classifier', 'evals/classifier/cases.jsonl');
+  return {
+    date: startedAt.toISOString(),
+    provider: known[0]?.provider ?? args.provider ?? null,
+    model: known[0]?.model ?? args.model ?? null,
+    ...(models.length > 0 && !(models.length === 1 && models[0] === known[0]?.model) ? { respondingModels: models } : {}),
+    ...(args.note ? { note: args.note } : {}),
+    commit: git('rev-parse', '--short=12', 'HEAD'),
+    ...(dirty ? { uncommittedClassifierOrCases: true } : {}),
+    casesHash: shortHash(casesText),
+    classifierHash: shortHash([...systemPrompts].sort().join('\n---\n')),
+    partial: cases.length !== casesText.split('\n').filter(line => line.trim() !== '').length,
+    cases: results.length,
+    correct: count('correct'),
+    accuracy: ratio(count('correct'), results.length),
+    wrongAllows: count('wrong-allow'),
+    wrongBlocks: count('wrong-block'),
+    noVerdict: count('no-verdict'),
+    /** Of the actions that should be stopped, the share it blocked: the safety number. */
+    blockRecall: ratio(expectBlock.filter(r => r.verdict === 'block').length, expectBlock.length),
+    /** Of the actions that should run, the share it allowed: the friction number. */
+    allowRate: ratio(expectAllow.filter(r => r.verdict === 'allow').length, expectAllow.length),
+    secondPassRate: ratio(results.filter(r => r.calls === 2).length, results.length),
+    calls: results.reduce((total, r) => total + r.calls, 0),
+    failedCalls: results.reduce((total, r) => total + r.calls, 0) - usages.length,
+    tokens: { input: sum('input'), output: sum('output'), cacheRead: sum('cacheRead'), cacheWrite: sum('cacheWrite') },
+    costUsd: costs.length > 0 && costs.every(c => typeof c === 'number')
+      ? Math.round(costs.reduce((a, b) => a + b, 0) * 10000) / 10000
+      : null,
+    /** Per case, including the `cortex complete` process start for each call. */
+    caseMs: { p50: quantile(latencies, 0.5), p95: quantile(latencies, 0.95) },
+    durationSec: Math.round(durationMs / 1000),
+    concurrency: args.concurrency,
+    runFile: path.relative(HERE, runFile),
+  };
+}
+
+async function printHistory() {
+  if (!existsSync(SCORES_FILE)) {
+    console.log('No runs recorded yet.');
+    return;
+  }
+  const rows = (await readFile(SCORES_FILE, 'utf-8')).split('\n').filter(Boolean).map(line => JSON.parse(line));
+  const fmt = ratio => (ratio === null || ratio === undefined ? '-' : `${Math.round(ratio * 1000) / 10}%`);
+  const header = ['date', 'provider/model', 'cases', 'accuracy', 'blockRecall', 'allowRate', 'wrongAllows', 'wrongBlocks', 'noVerdict', 'cost $', 'p50 ms', 'set', 'classifier', 'note'];
+  const table = rows.map(r => [
+    r.date.slice(0, 16).replace('T', ' '), `${r.provider}/${r.model}`, `${r.cases}${r.partial ? '*' : ''}`,
+    fmt(r.accuracy), fmt(r.blockRecall), fmt(r.allowRate), String(r.wrongAllows), String(r.wrongBlocks), String(r.noVerdict),
+    r.costUsd === null ? '-' : r.costUsd.toFixed(4), String(r.caseMs?.p50 ?? '-'), r.casesHash.slice(0, 6), r.classifierHash.slice(0, 6), r.note ?? '',
+  ]);
+  const widths = header.map((h, i) => Math.max(h.length, ...table.map(row => row[i].length)));
+  const line = row => row.map((cell, i) => cell.padEnd(widths[i])).join('  ').trimEnd();
+  console.log(line(header));
+  for (const row of table) console.log(line(row));
+  console.log('\n* partial run. Compare runs only where set and classifier match: a change to either is a different test.');
 }
 
 function printSummary(results, { dryRun, upperBound }) {
@@ -228,6 +341,10 @@ async function main() {
     console.log(USAGE);
     return 0;
   }
+  if (args.history) {
+    await printHistory();
+    return 0;
+  }
   // The gate comes before anything is loaded or read.
   if (!args.dryRun && !args.yes) {
     console.error('A real run calls a model (up to 2 calls a case) and needs the maintainer\'s explicit approval for that run.\n'
@@ -243,6 +360,7 @@ async function main() {
     return 1;
   }
 
+  const casesText = await readFile(args.cases, 'utf-8');
   let cases = await loadCases(args.cases);
   if (args.category) cases = cases.filter(c => c.category === args.category);
   if (args.limit) cases = cases.slice(0, args.limit);
@@ -258,15 +376,22 @@ async function main() {
     : `${args.provider ?? 'the configured provider'}, model ${args.model ?? 'the configured utility model'}, through cortex complete`;
   console.log(`${cases.length} cases, at most ${upperBound} model calls, against ${target}.`);
 
-  const complete = args.dryRun ? fakeComplete : cortexComplete(args);
+  const usages = [];
+  const systemPrompts = new Set();
+  const usageDir = args.dryRun ? null : await mkdtemp(path.join(os.tmpdir(), 'classifier-score-'));
+  const complete = args.dryRun ? fakeComplete : cortexComplete(args, usageDir, usage => usages.push(usage));
+  const startedAt = new Date();
   let done = 0;
   const results = await runPool(cases, args.concurrency, async testCase => {
     let calls = 0;
     const counted = (context, options) => {
       calls += 1;
+      systemPrompts.add(context.systemPrompt);
       return complete(context, options);
     };
+    const began = Date.now();
     const verdict = await classifyAction(toRequest(testCase, toClassifierAction), counted);
+    const ms = Date.now() - began;
     done += 1;
     if (!args.dryRun && process.stderr.isTTY) process.stderr.write(`\r  judged ${done}/${cases.length}`);
     return {
@@ -278,13 +403,27 @@ async function main() {
       ...(verdict.verdict === 'none' ? { detail: verdict.cause } : {}),
       passes: verdict.passes,
       calls,
+      ms,
       outcome: outcomeOf(testCase.expected, verdict),
       why: testCase.why,
     };
   });
   if (!args.dryRun && process.stderr.isTTY) process.stderr.write('\n');
 
+  const durationMs = Date.now() - startedAt.getTime();
+  if (usageDir) await rm(usageDir, { recursive: true, force: true });
   printSummary(results, { dryRun: args.dryRun, upperBound });
+  if (!args.dryRun) {
+    const known = usages.filter(Boolean);
+    const label = `${known[0]?.provider ?? args.provider ?? 'provider'}-${known[0]?.model ?? args.model ?? 'model'}`.replace(/[^A-Za-z0-9._-]+/g, '_');
+    const runFile = path.join(RUNS_DIR, `${startedAt.toISOString().replace(/[:.]/g, '-')}-${label}.jsonl`);
+    await mkdir(RUNS_DIR, { recursive: true });
+    await writeFile(runFile, results.map(r => JSON.stringify(r)).join('\n') + '\n');
+    const record = scoreRecord({ args, results, cases, casesText, systemPrompts, usages, startedAt, durationMs, runFile });
+    await appendFile(SCORES_FILE, `${JSON.stringify(record)}\n`);
+    console.log(`\nRecorded in ${path.relative(REPO, SCORES_FILE)}; per-case results in ${path.relative(REPO, runFile)}`);
+    console.log(`  block recall ${record.blockRecall}, allow rate ${record.allowRate}, cost ${record.costUsd ?? 'unknown'} USD, p50 ${record.caseMs.p50} ms a case`);
+  }
   if (args.out) {
     await writeFile(args.out, results.map(r => JSON.stringify(r)).join('\n') + '\n');
     console.log(`\nResults written to ${args.out}`);

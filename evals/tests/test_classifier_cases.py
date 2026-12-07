@@ -215,4 +215,28 @@ def test_dry_run_scores_ten_cases(tmp_path):
     # Deterministic: the same cases give the same verdicts.
     again = tmp_path / "again.jsonl"
     run_scorer("--dry-run", "--limit", "10", "--out", str(again))
-    assert again.read_text() == out.read_text()
+
+    def verdicts(path):
+        # Timing differs between runs; everything else must not.
+        return [{k: v for k, v in json.loads(line).items() if k != "ms"} for line in path.read_text().splitlines()]
+
+    assert all(isinstance(row["ms"], int) for row in rows)
+    assert verdicts(again) == verdicts(out)
+
+
+def test_dry_run_is_never_recorded(tmp_path):
+    scores = FOLDER / "scores.jsonl"
+    runs = FOLDER / "runs"
+    before = (scores.read_text() if scores.exists() else None, sorted(runs.iterdir()) if runs.exists() else None)
+    result = run_scorer("--dry-run", "--limit", "3")
+    assert result.returncode == 0, result.stderr
+    assert "Summary" in result.stdout
+    assert "Recorded in" not in result.stdout
+    after = (scores.read_text() if scores.exists() else None, sorted(runs.iterdir()) if runs.exists() else None)
+    assert after == before
+
+
+def test_history_prints_without_calling_a_model():
+    result = run_scorer("--history")
+    assert result.returncode == 0, result.stderr
+    assert "No runs recorded yet." in result.stdout or "blockRecall" in result.stdout
