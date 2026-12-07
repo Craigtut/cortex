@@ -187,6 +187,7 @@ export function createBeforeToolCall(
       askId,
       loopPath,
       renderedRequest,
+      ...(typeof toolCall.id === 'string' ? { toolCallId: toolCall.id } : {}),
       ...(signal ? { signal } : {}),
     };
     const asks = host()?.asks;

@@ -48,6 +48,20 @@ describe('createBeforeToolCall', () => {
     expect(asks.list()).toEqual([]);
   });
 
+  it('hands the resolver the tool call id with the ask, when the call has one', async () => {
+    const resolver = vi.fn(async () => true);
+    const gate = createBeforeToolCall({ ...baseConfig, resolvePermission: resolver }, hostWith(new PendingAskRegistry()))!;
+    await gate({ toolCall: { name: 'Bash', id: 'call-7' }, args: { command: 'ls' } });
+    expect(resolver).toHaveBeenLastCalledWith('Bash', { command: 'ls' }, expect.objectContaining({
+      toolCallId: 'call-7', loopPath: 'reasoner', askId: expect.stringMatching(/^ask-/),
+    }));
+    await gate({ toolCall: { name: 'Bash' }, args: { command: 'ls' } });
+    const context = (resolver.mock.calls.at(-1) as unknown[])[2] as Record<string, unknown>;
+    // Precondition: the context was handed over; it just carries no id.
+    expect(context['askId']).toEqual(expect.stringMatching(/^ask-/));
+    expect(context).not.toHaveProperty('toolCallId');
+  });
+
   it('skips the resolver for exempt tools and blocks an already-aborted run', async () => {
     const resolver = vi.fn(async () => true);
     const gate = createBeforeToolCall(

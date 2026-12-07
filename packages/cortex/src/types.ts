@@ -250,6 +250,12 @@ export interface ToolPermissionRequestContext {
    * so what the human hears is what the tool will actually do.
    */
   renderedRequest?: string;
+  /**
+   * The id of the tool call being asked about, the same id its
+   * `tool.call_start` and `tool.call_end` events carry, so a consumer can
+   * attach its decision to the call. Set when the model gave the call an id.
+   */
+  toolCallId?: string;
 }
 
 /**
