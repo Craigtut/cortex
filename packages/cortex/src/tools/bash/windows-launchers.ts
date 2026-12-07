@@ -19,8 +19,12 @@ export interface Launched {
 /** PowerShell takes `-`, `/`, an en dash, an em dash or a horizontal bar before a parameter name. */
 const PARAMETER = /^[-/\u2013\u2014\u2015]([A-Za-z]+)$/;
 
-/** PowerShell accepts any unambiguous prefix of a parameter name; these are the prefixes it resolves. */
-function powershellParameter(word: string): string | null {
+/**
+ * Which parameter of `powershell.exe` or `pwsh` a word is, or null when it is
+ * not a parameter. PowerShell accepts any unambiguous prefix of a parameter
+ * name; these are the prefixes it resolves.
+ */
+export function powershellParameter(word: string): string | null {
   const name = PARAMETER.exec(word)?.[1]?.toLowerCase();
   if (name === undefined) return null;
   const is = (full: string, shortest: string) => full.startsWith(name) && name.startsWith(shortest);

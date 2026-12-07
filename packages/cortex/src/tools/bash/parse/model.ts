@@ -3,7 +3,8 @@
  *
  * It describes syntax only: which commands a script would run, with what
  * words, redirects and nesting. It makes no claim about what a command does.
- * A front end per shell dialect produces it (`parseBash` for POSIX shells).
+ * A front end per shell dialect produces it: `parse-bash.ts` for POSIX shells,
+ * `parse-powershell.ts` for PowerShell and the cmd text it hands on.
  */
 
 /** One piece of a shell word, after quote removal. */
@@ -19,7 +20,13 @@ export type WordPart =
   /** `$(…)`, backticks, `<(…)`, `>(…)`. The commands inside are in the script's command list. */
   | { kind: 'substitution' }
   /** Any other expansion whose value is not modelled: `${X:-y}`, `$((…))`, `{a,b}`, `$'…'`. */
-  | { kind: 'opaque'; source: string };
+  | { kind: 'opaque'; source: string }
+  /**
+   * PowerShell only: the `,` between the items of an array argument
+   * (`Remove-Item a, b`). The word stands for several values, one per item;
+   * `listItems` splits it.
+   */
+  | { kind: 'separator' };
 
 export interface Word {
   /** The word as written. */
@@ -137,6 +144,32 @@ export interface ParsedScript {
   scopes: Scope[];
   /** Empty when the whole script is understood. */
   uncertain: Uncertainty[];
+}
+
+/** The items of a PowerShell array argument as words of their own; any other word is its own only item. */
+export function listItems(word: Word): Word[] {
+  if (!word.parts.some(part => part.kind === 'separator')) return [word];
+  const items: Word[] = [{ source: word.source, parts: [] }];
+  for (const part of word.parts) {
+    if (part.kind === 'separator') items.push({ source: word.source, parts: [] });
+    else items.at(-1)!.parts.push(part);
+  }
+  return items;
+}
+
+/**
+ * The word's text when nothing in it is expanded before the command sees it:
+ * literal text, with pattern characters as written. Else null.
+ */
+export function plainValue(word: Word | null): string | null {
+  if (!word) return null;
+  let value = '';
+  for (const part of word.parts) {
+    if (part.kind === 'literal') value += part.value;
+    else if (part.kind === 'glob') value += part.pattern;
+    else return null;
+  }
+  return value;
 }
 
 /** The word's value when every part is literal, else null. */
