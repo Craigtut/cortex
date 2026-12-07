@@ -1,6 +1,5 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterAll, afterEach } from 'vitest';
 import { readFile, rm, stat } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import {
   createDebouncedSaver,
@@ -11,6 +10,27 @@ import {
   saveSession,
 } from '../../src/persistence/sessions.js';
 import type { SessionMeta } from '../../src/persistence/sessions.js';
+
+const home = vi.hoisted(() => ({ path: '' }));
+vi.mock('node:os', async importOriginal => {
+  const actual = await importOriginal<typeof import('node:os')>();
+  const fs = await import('node:fs/promises');
+  const path = await import('node:path');
+  home.path = await fs.mkdtemp(path.join(actual.tmpdir(), 'cortex-sessions-'));
+  return { ...actual, homedir: () => home.path };
+});
+
+if (!home.path) throw new Error('Temporary session home was not initialized');
+const sessionsDir = join(home.path, '.cortex', 'sessions');
+
+afterEach(async () => {
+  vi.useRealTimers();
+  await rm(sessionsDir, { recursive: true, force: true });
+});
+
+afterAll(async () => {
+  await rm(home.path, { recursive: true, force: true });
+});
 
 describe('generateSessionId', () => {
   it('returns a UUID string', () => {
@@ -26,7 +46,7 @@ describe('generateSessionId', () => {
 
 describe('createDebouncedSaver', () => {
   const mockMeta: SessionMeta = {
-    id: 'test-session',
+    id: 'test',
     mode: 'build',
     provider: 'anthropic',
     model: 'claude-sonnet-4-6',
@@ -40,44 +60,30 @@ describe('createDebouncedSaver', () => {
     vi.useFakeTimers();
     const saver = createDebouncedSaver('test', 500);
 
-    // Call save 3 times rapidly
     saver.save([{ msg: 1 }], mockMeta);
     saver.save([{ msg: 2 }], mockMeta);
     saver.save([{ msg: 3 }], mockMeta);
 
-    // Only the last one should be pending
-    // (We can't easily test the actual file write without mocking fs,
-    // but we can test that flush works)
-    vi.useRealTimers();
+    expect(vi.getTimerCount()).toBe(1);
+    await saver.flush();
+    const history = JSON.parse(await readFile(join(sessionsDir, 'test', 'history.json'), 'utf-8'));
+    expect(history).toEqual([{ msg: 3 }]);
   });
 
   it('flush saves immediately', async () => {
+    vi.useFakeTimers();
     const saver = createDebouncedSaver('test', 500);
     saver.save([{ msg: 'test' }], mockMeta);
 
-    // flush should not throw even without a real filesystem
-    // (it will fail silently on the actual write)
-    // This is mainly a smoke test for the debounce logic
-    try {
-      await saver.flush();
-    } catch {
-      // Expected: no ~/.cortex/sessions directory in test env
-    }
+    await saver.flush();
+    const history = JSON.parse(await readFile(join(sessionsDir, 'test', 'history.json'), 'utf-8'));
+    expect(history).toEqual([{ msg: 'test' }]);
   });
 
   describe('atomic observational state save', () => {
-    const createdSessionDirs: string[] = [];
-
-    afterEach(async () => {
-      for (const dir of createdSessionDirs.splice(0)) {
-        await rm(dir, { recursive: true, force: true });
-      }
-    });
-
     it('writes observations.json alongside history.json in the same flush', async () => {
       const id = `__test__-${generateSessionId()}`;
-      const dir = join(homedir(), '.cortex', 'sessions', id);
-      createdSessionDirs.push(dir);
+      const dir = join(sessionsDir, id);
 
       const saver = createDebouncedSaver(id, 500);
       const omState = { observations: 'remembered', bufferWatermark: 3, bufferedChunks: [] };
@@ -92,8 +98,7 @@ describe('createDebouncedSaver', () => {
 
     it('does not write observations.json when no omState is provided', async () => {
       const id = `__test__-${generateSessionId()}`;
-      const dir = join(homedir(), '.cortex', 'sessions', id);
-      createdSessionDirs.push(dir);
+      const dir = join(sessionsDir, id);
 
       const saver = createDebouncedSaver(id, 500);
       saver.save([{ msg: 1 }], { ...mockMeta, id });
@@ -106,19 +111,10 @@ describe('createDebouncedSaver', () => {
 });
 
 describe('createToolResultPersistor', () => {
-  const createdSessionDirs: string[] = [];
-
-  afterEach(async () => {
-    for (const dir of createdSessionDirs.splice(0)) {
-      await rm(dir, { recursive: true, force: true });
-    }
-  });
-
   function uniqueSession(): { id: string; dir: string; toolResultsDir: string } {
     const id = `__test__-${generateSessionId()}`;
-    const dir = join(homedir(), '.cortex', 'sessions', id);
+    const dir = join(sessionsDir, id);
     const toolResultsDir = join(dir, 'tool-results');
-    createdSessionDirs.push(dir);
     return { id, dir, toolResultsDir };
   }
 
