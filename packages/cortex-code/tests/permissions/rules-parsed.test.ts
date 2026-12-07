@@ -147,3 +147,33 @@ describe('Bash rules where the parser has no list', () => {
     expect(await match('git status && git push origin main')).toBe('deny');
   });
 });
+
+describe('Bash deny rules and the case a program is typed in', () => {
+  const managerOn = (platform: NodeJS.Platform) =>
+    new PermissionRuleManager(projectDir, { configDir: path.join(tmpDir, 'config'), platform });
+
+  it.each(['darwin', 'win32'] as const)('%s: a deny rule matches whatever case the command is typed in', async (platform) => {
+    const rules = managerOn(platform);
+    await rules.addRule('session', 'deny', 'Bash', 'rm *');
+    await rules.addRule('session', 'allow', 'Bash', '');
+    // Precondition: the exact case is denied and an unrelated command is not.
+    expect(await rules.matchRule('Bash', { command: 'rm notes.txt' })).toBe('deny');
+    expect(await rules.matchRule('Bash', { command: 'ls' })).toBe('allow');
+    expect(await rules.matchRule('Bash', { command: 'RM notes.txt' })).toBe('deny');
+    expect(await rules.matchRule('Bash', { command: 'Rm notes.txt' })).toBe('deny');
+  });
+
+  it('linux: names are case-sensitive there, so a different case is a different program', async () => {
+    const rules = managerOn('linux');
+    await rules.addRule('session', 'deny', 'Bash', 'rm *');
+    expect(await rules.matchRule('Bash', { command: 'rm notes.txt' })).toBe('deny');
+    expect(await rules.matchRule('Bash', { command: 'RM notes.txt' })).toBeNull();
+  });
+
+  it('an allow rule stays exact everywhere', async () => {
+    const rules = managerOn('darwin');
+    await rules.addRule('session', 'allow', 'Bash', 'npm test');
+    expect(await rules.matchRule('Bash', { command: 'npm test' })).toBe('allow');
+    expect(await rules.matchRule('Bash', { command: 'NPM TEST' })).toBeNull();
+  });
+});

@@ -36,6 +36,8 @@ interface PermissionRuleManagerOptions {
   configDir?: string;
   /** The commands in a Bash script, or null where none can be listed. Defaults to Cortex's parser. */
   listCommands?: (command: string) => Promise<ShellCommandListing | null>;
+  /** Defaults to the current platform. Decides whether deny rules ignore case. */
+  platform?: NodeJS.Platform;
 }
 
 /**
@@ -211,10 +213,18 @@ export class PermissionRuleManager {
   private userSettingsPath: string;
   private readonly cwd: string;
   private readonly listCommands: (command: string) => Promise<ShellCommandListing | null>;
+  /**
+   * Windows and macOS find a program whatever case its name is typed in
+   * (`RM`, `remove-item`), so a deny rule there must match in any case. Allow
+   * rules stay exact: matching more widely is only safe for a deny.
+   */
+  private readonly denyIgnoresCase: boolean;
 
   constructor(cwd: string, options: PermissionRuleManagerOptions = {}) {
     this.cwd = cwd;
     this.listCommands = options.listCommands ?? (command => listShellCommands(command));
+    const platform = options.platform ?? process.platform;
+    this.denyIgnoresCase = platform === 'win32' || platform === 'darwin';
     const configDir = options.configDir ?? join(homedir(), '.cortex');
     this.workspaceSettingsPath = workspaceSettingsPath(cwd, configDir);
     this.userSettingsPath = join(configDir, 'settings.json');
@@ -419,7 +429,8 @@ export class PermissionRuleManager {
     for (const rules of [this.sessionRules, this.projectRules, this.userRules]) {
       for (const rule of rules) {
         if (rule.toolName === 'Bash' && rule.decision === 'deny'
-            && denyCandidates.some((c) => matchBashPattern(rule.pattern, c))) {
+            && denyCandidates.some((c) => matchBashPattern(rule.pattern, c)
+              || (this.denyIgnoresCase && matchBashPattern(rule.pattern.toLowerCase(), c.toLowerCase())))) {
           return 'deny';
         }
       }
