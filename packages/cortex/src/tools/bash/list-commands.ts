@@ -6,6 +6,7 @@
 
 import { literalValue, type ParsedCommand, type ParsedScript, type Redirect, type Word } from './parse/model.js';
 import { loadBashParser } from './parse/parse-bash.js';
+import { loadPowerShellParser } from './parse/parse-powershell.js';
 
 export interface ListedCommand {
   /** The command as written, with the assignments in front of it and without its redirects. */
@@ -17,7 +18,7 @@ export interface ListedCommand {
   /**
    * The files its output is redirected into, as written: its own redirects
    * and those of every group it sits in (`{ …; } > out`, `done >> log`).
-   * `/dev/null` is left out.
+   * Discarded output (`/dev/null`; on Windows also `$null` and `NUL`) is left out.
    */
   writes: string[];
 }
@@ -40,30 +41,36 @@ export interface ListShellCommandsOptions {
 }
 
 /**
- * List the commands in a script the Bash tool would run.
+ * List the commands in a script the Bash tool would run: read as bash on
+ * macOS and Linux, as PowerShell on Windows (where the Bash tool runs
+ * PowerShell, and the cmd text it hands on is read too).
  *
- * Null where the script's dialect is not read here (Windows, where the Bash
- * tool runs PowerShell), and when the parser cannot be loaded: the caller has
- * no list to match against, which is different from an empty one.
+ * Null when the parser cannot be loaded: the caller has no list to match
+ * against, which is different from an empty one.
  */
 export async function listShellCommands(
   command: string,
   options: ListShellCommandsOptions = {},
 ): Promise<ShellCommandListing | null> {
-  if ((options.platform ?? process.platform) === 'win32') return null;
-  let script;
+  const windows = (options.platform ?? process.platform) === 'win32';
+  let script: ParsedScript;
   try {
-    script = (await loadBashParser()).parse(command);
+    script = windows ? (await loadPowerShellParser()).parse(command) : (await loadBashParser()).parse(command);
   } catch {
     return null;
   }
+  const discards = windows ? WINDOWS_DISCARDS : POSIX_DISCARDS;
   return {
-    commands: script.commands.map(command => listed(command, script)),
+    commands: script.commands.map(command => listed(command, script, discards)),
     complete: script.uncertain.length === 0,
   };
 }
 
-function listed(command: ParsedCommand, script: ParsedScript): ListedCommand {
+const POSIX_DISCARDS = new Set(['/dev/null']);
+/** Compared lower-cased: Windows names are not case-sensitive. */
+const WINDOWS_DISCARDS = new Set(['/dev/null', '$null', 'nul']);
+
+function listed(command: ParsedCommand, script: ParsedScript, discards: ReadonlySet<string>): ListedCommand {
   const redirects: Redirect[] = [...command.redirects];
   for (let scope = script.scopes[command.scope]; scope; scope = scope.parent === null ? undefined : script.scopes[scope.parent]) {
     redirects.push(...scope.redirects);
@@ -73,9 +80,14 @@ function listed(command: ParsedCommand, script: ParsedScript): ListedCommand {
     words: asWritten(command.name ? [command.name, ...command.args] : []),
     wraps: command.wrapped ? asWritten([command.wrapped.name, ...command.wrapped.args]) : null,
     writes: redirects
-      .filter(redirect => redirect.effect === 'write' && redirect.target !== null && literalValue(redirect.target) !== '/dev/null')
+      .filter(redirect => redirect.effect === 'write' && redirect.target !== null && !discards.has(discardName(redirect.target)))
       .map(redirect => redirect.target!.source),
   };
+}
+
+/** A redirect target as compared with the discard names: its literal value, else as written, lower-cased. */
+function discardName(target: Word): string {
+  return (literalValue(target) ?? target.source).toLowerCase();
 }
 
 function asWritten(words: Word[]): string {

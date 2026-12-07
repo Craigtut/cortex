@@ -69,7 +69,36 @@ describe('listShellCommands', () => {
     expect((await list('timeout $T ls')).complete).toBe(false);
   });
 
-  it('has no list where the dialect is not read', async () => {
-    expect(await listShellCommands('git status', { platform: 'win32' })).toBeNull();
+});
+
+describe('listShellCommands on Windows', () => {
+  async function listWindows(command: string): Promise<ShellCommandListing> {
+    const listing = await listShellCommands(command, { platform: 'win32' });
+    if (listing === null) throw new Error('expected a listing');
+    return listing;
+  }
+  const windowsWords = async (command: string) => (await listWindows(command)).commands.map(each => each.words);
+
+  it('reads the script as PowerShell', async () => {
+    expect(await windowsWords('git status; npm test | Out-File log.txt')).toEqual(['git status', 'npm test', 'Out-File log.txt']);
+    // Precondition for the line above meaning anything: bash reads `|` the same, but not this.
+    expect(await windowsWords('Remove-Item -Recurse -Force build')).toEqual(['Remove-Item -Recurse -Force build']);
+  });
+
+  it('lists the commands in text handed to cmd or another PowerShell', async () => {
+    expect(await windowsWords('cmd /c "rd /s /q build"')).toContain('rd /s /q build');
+    expect(await windowsWords("powershell -Command 'Remove-Item notes.txt'")).toContain('Remove-Item notes.txt');
+  });
+
+  it('reports files written by redirects, and not discarded output', async () => {
+    const writes = async (command: string) => (await listWindows(command)).commands.map(each => each.writes);
+    expect(await writes('npm test > out.txt')).toEqual([['out.txt']]);
+    expect(await writes('npm test > $null')).toEqual([[]]);
+    expect(await writes('npm test 2> NUL')).toEqual([[]]);
+  });
+
+  it('is not complete for syntax it does not model', async () => {
+    expect((await listWindows('git status')).complete).toBe(true);
+    expect((await listWindows('Get-ChildItem | ForEach-Object { Remove-Item $_ }')).complete).toBe(false);
   });
 });
