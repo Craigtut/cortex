@@ -26,6 +26,7 @@ export interface AgentConfigInput {
   mode: Mode;
   config: CortexCodeConfig;
   persistResult: NonNullable<CortexAgentConfig['persistResult']>;
+  disableTools?: CortexAgentConfig['disableTools'];
   sandbox: SandboxOptions | undefined;
   /**
    * A cost ceiling for this run, in USD, across every loop, sub-agent and
@@ -62,6 +63,7 @@ export function buildAgentConfig(input: AgentConfigInput): CortexAgentConfig {
     workingDirectory: input.cwd,
     initialBasePrompt: input.mode.systemPrompt,
     slots: input.mode.contextSlots,
+    ...(input.disableTools ? { disableTools: input.disableTools } : {}),
     resolvePermission: input.resolvePermission,
     resolveNetworkAccess: input.resolveNetworkAccess,
     // The permission flow assesses each Bash command and decides who approves

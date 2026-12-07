@@ -21,6 +21,7 @@ describe('parseExecArgs', () => {
       permissionMode: undefined,
       duplex: undefined,
       sandbox: undefined,
+      noWebFetch: false,
       maxCostUsd: undefined,
       includeReasoning: false,
     });
@@ -29,7 +30,7 @@ describe('parseExecArgs', () => {
   it('reads every flag', () => {
     expect(args([
       '--json', '-o', 'out.txt', '--model', 'm', '--provider', 'p', '--effort', 'high',
-      '--duplex', '--permission-mode', 'auto', '--sandbox', 'off', '--max-cost', '2.5', '--resume', 'abc',
+      '--duplex', '--permission-mode', 'auto', '--sandbox', 'off', '--no-web-fetch', '--max-cost', '2.5', '--resume', 'abc',
       '-C', '/work', '--include-reasoning', 'go',
     ])).toEqual({
       prompt: 'go',
@@ -41,6 +42,7 @@ describe('parseExecArgs', () => {
       duplex: true,
       permissionMode: 'auto',
       sandbox: 'off',
+      noWebFetch: true,
       maxCostUsd: 2.5,
       resume: 'abc',
       continueLast: false,

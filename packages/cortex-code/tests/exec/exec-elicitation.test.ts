@@ -57,7 +57,7 @@ describe('cortex exec: elicitation', () => {
     return {
       args: {
         prompt: undefined, json: true, output: undefined, model: undefined, provider: undefined, effort: undefined,
-        duplex: undefined, permissionMode: undefined, sandbox: 'off', maxCostUsd: undefined, resume: undefined, continueLast: false,
+        duplex: undefined, permissionMode: undefined, sandbox: 'off', noWebFetch: false, maxCostUsd: undefined, resume: undefined, continueLast: false,
         cd: undefined, includeReasoning: false, ...args,
       },
       cwd,

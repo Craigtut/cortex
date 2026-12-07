@@ -147,6 +147,7 @@ export function buildChildLoopConfig(
   if (config.envOverrides) childCortexConfig.envOverrides = config.envOverrides;
   if (config.bash) childCortexConfig.bash = config.bash;
   if (config.webFetch) childCortexConfig.webFetch = config.webFetch;
+  if (config.disableTools) childCortexConfig.disableTools = [...config.disableTools];
   // Shared, not cloned: the underlying SandboxManager is a process-global singleton.
   if (config.sandbox) childCortexConfig.sandbox = config.sandbox;
   // A read-restricted parent must not spawn read-unrestricted children.

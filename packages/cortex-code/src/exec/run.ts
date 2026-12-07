@@ -13,6 +13,7 @@
 import { writeFile } from 'node:fs/promises';
 import {
   createSessionStream,
+  TOOL_NAMES,
   type CortexAgent,
   type SettledEvent,
 } from '@animus-labs/cortex';
@@ -208,6 +209,7 @@ class ExecRun {
         mode: this.mode,
         config: launch.config,
         persistResult: services.files.persistResult,
+        disableTools: launch.args.noWebFetch ? [TOOL_NAMES.WebFetch] : undefined,
         maxCostUsd: launch.args.maxCostUsd,
         initialUtilityModelId: launch.utilityModelId,
         sandbox: services.sandbox,

@@ -1,3 +1,4 @@
+import asyncio
 import json
 from pathlib import Path
 
@@ -107,13 +108,24 @@ def test_read_events_skips_a_torn_last_line(tmp_path: Path):
     assert read_events(tmp_path / "missing.jsonl") == []
 
 
-def test_agent_refuses_options_it_cannot_honor(tmp_path: Path):
+@pytest.mark.parametrize("resume", [False, True])
+def test_forwards_explicit_web_search_opt_out(tmp_path: Path, resume: bool):
     agent = CortexCode(logs_dir=tmp_path, model_name="anthropic/claude-opus-5-5", disable_web_search=True)
-    with pytest.raises(ValueError, match="web tools"):
-        agent._validate()
-    ok = CortexCode(logs_dir=tmp_path, model_name="anthropic/claude-opus-5-5", duplex=True)
-    ok._validate()
-    assert ok.name() == "animus-cortex-code"
+    agent._validate()
+    assert agent.name() == "animus-cortex-code"
+    assert "--no-web-fetch" in exec_flags(agent.options, "anthropic", "m", resume=resume)
+
+
+def test_harbor_network_policy_can_default_web_search_off(tmp_path: Path):
+    agent = CortexCode(logs_dir=tmp_path, model_name="anthropic/claude-opus-5-5")
+    asyncio.run(agent.set_web_tools_disabled(True, None))
+    assert "--no-web-fetch" in exec_flags(agent.options, "anthropic", "m", resume=False)
+    asyncio.run(agent.set_web_tools_disabled(False, None))
+    assert "--no-web-fetch" not in exec_flags(agent.options, "anthropic", "m", resume=True)
+
+    explicit = CortexCode(logs_dir=tmp_path, model_name="anthropic/claude-opus-5-5", disable_web_search=False)
+    asyncio.run(explicit.set_web_tools_disabled(True, None))
+    assert "--no-web-fetch" not in exec_flags(explicit.options, "anthropic", "m", resume=False)
 
 
 def test_populate_reads_the_synced_stream(tmp_path: Path):
@@ -143,8 +155,6 @@ def test_the_provider_key_wins_over_the_fallback(tmp_path: Path, monkeypatch):
 
 
 def test_install_needs_the_bundle_and_refuses_an_npm_version(tmp_path: Path):
-    import asyncio
-
     agent = CortexCode(logs_dir=tmp_path, model_name="anthropic/claude-opus-5-5", package_dir=str(tmp_path))
     with pytest.raises(FileNotFoundError, match="pack.sh"):
         agent._bundle()

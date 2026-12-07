@@ -148,6 +148,8 @@ def exec_flags(options: CortexCodeOptions, provider: str, model: str, *, resume:
         flags += ["--max-cost", str(options.max_cost_usd)]
     if options.include_reasoning:
         flags.append("--include-reasoning")
+    if options.disable_web_search:
+        flags.append("--no-web-fetch")
     if resume:
         # The latest session in this directory: the previous step's.
         flags.append("--continue")
@@ -227,7 +229,7 @@ def apply_completed(context: AgentContext, events: list[dict[str, Any]]) -> None
 class CortexCode(BaseInstalledAgent):
     """Cortex Code in the task container, one ``cortex exec`` per instruction."""
 
-    capabilities = AgentCapabilities(resume=True)
+    capabilities = AgentCapabilities(resume=True, native_web_tools=True)
     options_model = CortexCodeOptions
     # What install() put in the container (pack.sh's build.json, or the npm
     # version). None when the install was skipped.
@@ -245,8 +247,6 @@ class CortexCode(BaseInstalledAgent):
 
     def _validate(self) -> None:
         options = self._options
-        if options.disable_web_search:
-            raise ValueError(f"{AGENT_NAME} can't disable web tools yet: Cortex Code has no switch for it")
         if options.base_url is not None:
             raise ValueError(f"{AGENT_NAME} doesn't support base_url")
         if options.reasoning_effort is not None:

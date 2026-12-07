@@ -509,7 +509,7 @@ export interface AgentLoopConfig {
   /**
    * Disable specific built-in tools by name.
    * Built-in tools (Read, Write, Edit, Glob, Grep, Bash, WebFetch, TaskOutput)
-   * are registered automatically. Use this to exclude tools the agent should not have.
+   * are registered automatically. Exclusions are inherited by spawned sub-agents.
    * SubAgent and load_skill are controlled separately via enableSubAgentTool/enableLoadSkillTool.
    */
   disableTools?: string[];

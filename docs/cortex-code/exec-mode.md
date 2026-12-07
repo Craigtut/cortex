@@ -44,6 +44,7 @@ A model named with `--model` is used or the run fails with exit code 2. The inte
 | `--duplex`, `--no-duplex` | Agent mode, same as the interactive flags |
 | `--permission-mode <mode>` | `ask`, `auto` or `bypass`. Without a flag, a configured `permissions.defaultMode` of `ask` takes precedence. Otherwise, the default is `auto` when the sandbox is fully enforcing and `ask` when it is not. Bypass prints a warning on stderr, and is refused as root outside a recognised container (exit code 2). See [Permissions](#permissions) |
 | `--sandbox <rung>` | `restricted`, `workspace`, `trusted` or `off`, for this run only. Not remembered for the workspace |
+| `--no-web-fetch` | Omit the built-in WebFetch tool for this run, including sub-agents. Does not change shell or MCP network access |
 | `--max-cost <usd>` | Stop the run when spend reaches this. Maps to `duplex.maxTotalCost` in duplex and a lifetime `budgetGuard.maxCost` in passthrough |
 | `--resume <session-id>` | Continue a saved session |
 | `--continue` | Continue the most recent session for this directory |

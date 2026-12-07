@@ -52,7 +52,7 @@ Harbor runs CLI agents as installed agents: a Python subclass of `BaseInstalledA
 
 Credentials: Cortex Code never reads provider keys from the environment, and the adapter keeps that path. The key is read on the host only, by the adapter, from `CORTEX_EVAL_<PROVIDER>_API_KEY` (`CORTEX_EVAL_ANTHROPIC_API_KEY`, `CORTEX_EVAL_OPENAI_API_KEY`), falling back to `CORTEX_EVAL_API_KEY`, and written into the container's credential store, where Cortex Code reads it as it does for a user. The variables are ours alone, so a key exported for another tool is never picked up. Use API keys: concurrent trials refreshing one OAuth login would rotate its refresh token out from under each other and the host. Subscription runs would need the host to own the refresh and hand each container an access token only (see [open work](../open-work.md)).
 
-Options (`--ak`): `duplex`, `effort`, `max_cost_usd`, `include_reasoning`, `inspector` (default on), `package_dir`, `version`. Harbor's `disable_web_search` is refused, since Cortex Code has no switch for it yet.
+Options (`--ak`): `duplex`, `effort`, `max_cost_usd`, `include_reasoning`, `inspector` (default on), `package_dir`, `version`. Harbor's `disable_web_search=true` passes `--no-web-fetch` on every step. Harbor also defaults this option on for rollouts with restricted network policy unless explicitly set. This disables the built-in WebFetch tool, not network access through the shell or MCP; Harbor's rollout network policy is separate.
 
 For multi-step tasks Harbor calls `resume()`, and the adapter adds `--continue` (the latest session in the task's directory, which is the previous step's), so memory carries across steps as it does for a user. Not yet exercised on a real multi-step task.
 

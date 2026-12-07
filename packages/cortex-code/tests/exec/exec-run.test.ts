@@ -89,6 +89,7 @@ function execArgs(overrides: Partial<ExecArgs> = {}): ExecArgs {
     permissionMode: undefined,
     // No sandbox runtime in unit tests; the rung override is what turns it off.
     sandbox: 'off',
+    noWebFetch: false,
     maxCostUsd: undefined,
     resume: undefined,
     continueLast: false,
@@ -343,6 +344,18 @@ describe('cortex exec: permission modes', () => {
 });
 
 describe('cortex exec: the agent it builds', () => {
+  it.each([false, true])('offers WebFetch unless opted out (duplex=%s)', async (duplex) => {
+    for (const noWebFetch of [false, true]) {
+      const pis = scriptLoops({ main: [{ text: 'ok' }], talker: [{ text: 'ok' }] });
+      const { code, stderr } = await run(launchFor('hello', { duplex, noWebFetch }));
+      expect(code, stderr.text()).toBe(0);
+      const tools = pis.get(duplex ? 'reasoner' : 'main')!.state.tools as { name: string }[];
+      const names = tools.map((tool) => tool.name);
+      expect(names.includes('WebFetch')).toBe(!noWebFetch);
+      expect(names).toContain('Bash');
+    }
+  });
+
   it('hands CortexAgent.create the config the interactive session builds', async () => {
     scriptLoops({ main: [{ text: 'ok' }] });
     const configs: CortexAgentConfig[] = [];

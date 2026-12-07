@@ -172,10 +172,11 @@ describe('AgentLoop tool config threading', () => {
     expect(text).not.toContain('auto-yielded');
   });
 
-  it('inherits bash and webFetch tuning in the child agent config', async () => {
+  it('inherits built-in tool exclusions and tuning in the child agent config', async () => {
     agent = createTestAgentLoop(makeTmpDir(), {
       bash: { autoYieldThreshold: 250, shellPath: '/bin/sh' },
       webFetch: { maxPerLoop: 3 },
+      disableTools: ['WebFetch'],
     });
 
     // Capture the config createChildAgent hands to the child factory.
@@ -199,6 +200,7 @@ describe('AgentLoop tool config threading', () => {
     expect(captured).not.toBeNull();
     expect(captured!.bash).toEqual({ autoYieldThreshold: 250, shellPath: '/bin/sh' });
     expect(captured!.webFetch).toEqual({ maxPerLoop: 3 });
+    expect(captured!.disableTools).toEqual(['WebFetch']);
   });
 });
 

@@ -36,6 +36,7 @@ export interface AgentSetupDeps {
   mode: Mode;
   config: CortexCodeConfig;
   persistResult: NonNullable<CortexAgentConfig['persistResult']>;
+  disableTools?: CortexAgentConfig['disableTools'];
   /** A cost ceiling for this run, in USD. Unset: uncapped (see buildAgentConfig). */
   maxCostUsd?: number | undefined;
   /** Applied after creation when set (`--utility-model`). */
@@ -84,6 +85,7 @@ export function agentConfigFor(deps: Omit<AgentSetupDeps, 'onCreated' | 'models'
     mode: deps.mode,
     config: deps.config,
     persistResult: deps.persistResult,
+    disableTools: deps.disableTools,
     sandbox: deps.sandbox.getAgentOptions(),
     maxCostUsd: deps.maxCostUsd,
     resolvePermission: (toolName, toolArgs, context) =>

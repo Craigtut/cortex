@@ -22,6 +22,7 @@ export interface ExecArgs {
   permissionMode: PermissionMode | undefined;
   /** The rung for this run only, never remembered. */
   sandbox: SandboxRung | undefined;
+  noWebFetch: boolean;
   maxCostUsd: number | undefined;
   resume: string | undefined;
   continueLast: boolean;
@@ -49,6 +50,7 @@ export function parseExecArgs(argv: readonly string[]): ExecArgsResult {
     duplex: undefined,
     permissionMode: undefined,
     sandbox: undefined,
+    noWebFetch: false,
     maxCostUsd: undefined,
     resume: undefined,
     continueLast: false,
@@ -136,6 +138,9 @@ export function parseExecArgs(argv: readonly string[]): ExecArgsResult {
         args.sandbox = v as SandboxRung;
         break;
       }
+      case '--no-web-fetch':
+        args.noWebFetch = true;
+        break;
       case '--max-cost': {
         const v = value();
         if (v === null) return missing();
@@ -209,6 +214,7 @@ Options:
                             Bypass: run everything without asking, except what always
                             needs a person
   --sandbox <rung>          ${SANDBOX_RUNGS.join(', ')} (this run only)
+  --no-web-fetch            Disable the built-in WebFetch tool (not network access)
   --max-cost <usd>          Stop the run when spend reaches this
   --resume <session-id>     Continue a saved session
   --continue                Continue the most recent session for this directory
