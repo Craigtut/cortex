@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 
 import {
   ProviderManager,
@@ -25,7 +25,19 @@ interface CompleteArgs {
   systemFile: string | undefined;
   usePrimary: boolean;
   pretty: boolean;
+  /** Where to write what the call used: provider, model, tokens and cost. */
+  usageFile: string | undefined;
   help: boolean;
+}
+
+/** What `--usage-file` records for one call. */
+export interface CompletionUsageRecord {
+  provider: string;
+  /** The model asked for. */
+  model: string;
+  /** The model the provider says answered, when it says. */
+  responseModel?: string;
+  usage: { input: number; output: number; cacheRead: number; cacheWrite: number; costUsd: number | null };
 }
 
 interface ResolvedCompletionModel {
@@ -66,7 +78,7 @@ export async function runComplete(argv: string[], options: { version: string }):
   // interactive session may be refreshing the same token).
   const auth = await new AuthResolver(credentialStore, providerManager).getAuth(resolved.model.provider);
 
-  const result = await completeWithModel({
+  const { value: result, message } = await completeWithModel({
     model: resolved.model,
     auth,
     systemPrompt,
@@ -75,7 +87,27 @@ export async function runComplete(argv: string[], options: { version: string }):
   });
 
   const output = schema !== null ? JSON.stringify(result, null, args.pretty ? 2 : 0) : String(result);
+  if (args.usageFile) await writeFile(args.usageFile, `${JSON.stringify(usageRecord(resolved, message))}\n`);
   process.stdout.write(`${output}\n`);
+}
+
+function usageRecord(resolved: ResolvedCompletionModel, message: unknown): CompletionUsageRecord {
+  const msg = (message && typeof message === 'object' ? message : {}) as Record<string, unknown>;
+  const usage = (msg['usage'] && typeof msg['usage'] === 'object' ? msg['usage'] : {}) as Record<string, unknown>;
+  const count = (key: string): number => typeof usage[key] === 'number' ? usage[key] : 0;
+  const cost = usage['cost'] && typeof usage['cost'] === 'object' ? (usage['cost'] as Record<string, unknown>)['total'] : undefined;
+  return {
+    provider: resolved.provider,
+    model: resolved.modelId,
+    ...(typeof msg['responseModel'] === 'string' ? { responseModel: msg['responseModel'] } : {}),
+    usage: {
+      input: count('input'),
+      output: count('output'),
+      cacheRead: count('cacheRead'),
+      cacheWrite: count('cacheWrite'),
+      costUsd: typeof cost === 'number' ? cost : null,
+    },
+  };
 }
 
 function parseCompleteArgs(argv: string[]): CompleteArgs {
@@ -89,6 +121,7 @@ function parseCompleteArgs(argv: string[]): CompleteArgs {
     systemFile: undefined,
     usePrimary: false,
     pretty: false,
+    usageFile: undefined,
     help: false,
   };
 
@@ -121,6 +154,9 @@ function parseCompleteArgs(argv: string[]): CompleteArgs {
         break;
       case '--pretty':
         args.pretty = true;
+        break;
+      case '--usage-file':
+        args.usageFile = requireValue(argv, ++i, '--usage-file');
         break;
       case '--help':
       case '-h':
@@ -217,7 +253,7 @@ async function completeWithModel(input: {
   systemPrompt: string;
   prompt: string;
   schema: unknown | null;
-}): Promise<unknown> {
+}): Promise<{ value: unknown; message: unknown }> {
   const toolName = 'structured_output';
   const context: Record<string, unknown> = {
     systemPrompt: input.systemPrompt,
@@ -238,18 +274,21 @@ async function completeWithModel(input: {
     completeOptions,
   );
   checkForSilentError(result);
+  return { value: completionValue(result, input.model, input.schema, toolName), message: result };
+}
 
-  if (input.schema !== null) {
-    if (input.model.capabilities?.structuredOutput === 'json-schema') return parseSchemaCompletion(result, input.schema);
+function completionValue(result: unknown, model: CortexModel, schema: unknown | null, toolName: string): unknown {
+  if (schema !== null) {
+    if (model.capabilities?.structuredOutput === 'json-schema') return parseSchemaCompletion(result as Parameters<typeof parseSchemaCompletion>[0], schema);
     const toolArgs = extractToolCallArgs(result, toolName);
-    if (toolArgs) return parseStructuredOutput(toolArgs, input.schema);
+    if (toolArgs) return parseStructuredOutput(toolArgs, schema);
     let value: unknown;
     try {
       value = JSON.parse(extractText(result));
     } catch {
       throw new Error('Model did not return structured output.');
     }
-    return parseStructuredOutput(value, input.schema);
+    return parseStructuredOutput(value, schema);
   }
 
   return extractText(result);
@@ -333,6 +372,7 @@ Options:
   --prompt-file <path>     Read the user prompt from a file
   --primary                Use the primary model instead of the utility model
   --pretty                 Pretty-print structured JSON
+  --usage-file <path>      Write the provider, model, tokens and cost of the call as JSON
   --help                   Show this help
 `.trim());
 }
