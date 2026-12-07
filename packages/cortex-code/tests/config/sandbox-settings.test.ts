@@ -64,7 +64,7 @@ describe('SandboxSettingsStore', () => {
   it('ignores an invalid persisted rung value', async () => {
     const settingsPath = tmpSettingsPath();
     fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
-    fs.writeFileSync(settingsPath, JSON.stringify({ sandbox: { rung: 'yolo' } }));
+    fs.writeFileSync(settingsPath, JSON.stringify({ sandbox: { rung: 'wide-open' } }));
 
     const store = new SandboxSettingsStore(settingsPath);
     await store.load();

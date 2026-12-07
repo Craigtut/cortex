@@ -18,7 +18,7 @@ function deps(overrides: Partial<PreflightDeps> = {}): PreflightDeps {
 }
 
 describe('preflightPermission', () => {
-  it('blocks a catastrophic Bash command ahead of everything, even yolo', async () => {
+  it('blocks a catastrophic Bash command ahead of everything, even in bypass', async () => {
     const out = await preflightPermission('Bash', { command: 'rm -rf /' }, deps({ mode: 'bypass' }));
     expect(out.decision).toBe('block');
   });
@@ -36,7 +36,7 @@ describe('preflightPermission', () => {
       }));
     const modes: Array<[string, Partial<PreflightDeps>]> = [
       ['by default', {}],
-      ['in yolo', { mode: 'bypass' }],
+      ['in bypass', { mode: 'bypass' }],
       ['in the sandbox', { sandboxBashEnforced: true }],
       ['under an allow rule', { matchRule: async () => 'allow' }],
     ];
