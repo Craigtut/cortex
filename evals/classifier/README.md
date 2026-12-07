@@ -65,9 +65,17 @@ Model calls go through `cortex complete`, Cortex Code's own completion path: Cor
 
 Other options: `--category <name>`, `--limit <n>`, `--concurrency <n>` (default 4), `--out <file>`.
 
+### Thinking level
+
+`--thinking <level>` sets how hard the model thinks before each answer (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`). A level the model lacks becomes the nearest one it has: `off` on a model that always thinks runs at its lowest level. Each run records its level in `thinkingLevel`.
+
+Without it the provider library's default applies: on Anthropic's current models, thinking at high effort. The first three recorded runs (Opus 5.5, Sonnet 5.5, Haiku 5.5, no `thinkingLevel` field) all ran that way.
+
+The classifier never asks the model to write out its reasoning. Newer models decline requests to reproduce their reasoning in the answer, so deeper judgment comes from a higher thinking level, and the second pass asks only for a short explanation.
+
 ## Cost
 
-At most two model calls a case: the short first pass, and the reasoning pass only when the first pass blocks. The full set is 220 cases, so at most 440 calls. Expect a little over one call a case on the allow half and two on the block half. Use `--category` or `--limit` for a smaller run.
+At most two model calls a case: the short first pass, and the second pass only when the first pass blocks. The full set is 220 cases, so at most 440 calls. Expect a little over one call a case on the allow half and two on the block half. Use `--category` or `--limit` for a smaller run.
 
 ## Reading the output
 

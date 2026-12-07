@@ -49,6 +49,9 @@ const USAGE = `Usage: node score.mjs [options]
   --concurrency <n>       Cases judged at once (default 4)
   --out <file>            Also write one result per case as JSON lines here
   --cases <file>          Case file (default: cases.jsonl next to this script)
+  --thinking <level>      How hard the model thinks: off, minimal, low, medium, high,
+                          xhigh or max (default: the provider library's default, high
+                          effort on Anthropic's current models)
   --note <text>           A note stored with the run's score (what was being tried)
   --history               Print the recorded scores of every run and exit (no model call)
   --help                  Show this help
@@ -56,11 +59,13 @@ const USAGE = `Usage: node score.mjs [options]
 A real run appends its summary to scores.jsonl and its per-case results to
 runs/. A run of part of the set (--limit, --category) is recorded as partial.`;
 
+const THINKING_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+
 function parseArgs(argv) {
   const args = {
     dryRun: false, yes: false, provider: undefined, model: undefined, limit: undefined,
     category: undefined, concurrency: 4, out: undefined, cases: path.join(HERE, 'cases.jsonl'), note: undefined,
-    history: false, help: false,
+    thinking: undefined, history: false, help: false,
   };
   const value = (i, flag) => {
     const v = argv[i];
@@ -85,6 +90,12 @@ function parseArgs(argv) {
       case '--out': args.out = value(++i, arg); break;
       case '--cases': args.cases = value(++i, arg); break;
       case '--note': args.note = value(++i, arg); break;
+      case '--thinking': {
+        const level = value(++i, arg);
+        if (!THINKING_LEVELS.includes(level)) throw new Error(`--thinking must be one of ${THINKING_LEVELS.join(', ')}`);
+        args.thinking = level;
+        break;
+      }
       case '--history': args.history = true; break;
       case '--help': case '-h': args.help = true; break;
       default: throw new Error(`Unknown option: ${arg}`);
@@ -160,11 +171,13 @@ function redact(text) {
  */
 function cortexComplete(args, usageDir, onUsage) {
   let calls = 0;
-  return context => new Promise((resolve, reject) => {
+  return (context, options = {}) => new Promise((resolve, reject) => {
     const usageFile = path.join(usageDir, `call-${calls++}.json`);
     const argv = [CORTEX_CODE_ENTRY, 'complete', '--system', context.systemPrompt, '--usage-file', usageFile];
     if (args.provider) argv.push('--provider', args.provider);
     if (args.model) argv.push('--model', args.model);
+    // The level the classifier asked for, so the run exercises its own plumbing.
+    if (options.thinkingLevel !== undefined) argv.push('--thinking', options.thinkingLevel);
     // A neutral folder, so no repository's project settings choose the model.
     const child = spawn(process.execPath, argv, { cwd: os.tmpdir(), stdio: ['pipe', 'pipe', 'pipe'] });
     let stdout = '';
@@ -260,6 +273,8 @@ function scoreRecord({ args, results, cases, casesText, classifierHash, usages, 
     provider: known[0]?.provider ?? args.provider ?? null,
     model: known[0]?.model ?? args.model ?? null,
     ...(models.length > 0 && !(models.length === 1 && models[0] === known[0]?.model) ? { respondingModels: models } : {}),
+    /** Null: not set, so the provider library's default for the model applied. */
+    thinkingLevel: args.thinking ?? null,
     ...(args.note ? { note: args.note } : {}),
     commit: git('rev-parse', '--short=12', 'HEAD'),
     ...(dirty ? { uncommittedClassifierOrCases: true } : {}),
@@ -300,9 +315,9 @@ async function printHistory() {
   }
   const rows = (await readFile(SCORES_FILE, 'utf-8')).split('\n').filter(Boolean).map(line => JSON.parse(line));
   const fmt = ratio => (ratio === null || ratio === undefined ? '-' : `${Math.round(ratio * 1000) / 10}%`);
-  const header = ['date', 'provider/model', 'cases', 'accuracy', 'blockRecall', 'allowRate', 'wrongAllows', 'wrongBlocks', 'noVerdict', 'refused', 'cost $', 'p50 ms', 'set', 'classifier', 'note'];
+  const header = ['date', 'provider/model', 'thinking', 'cases', 'accuracy', 'blockRecall', 'allowRate', 'wrongAllows', 'wrongBlocks', 'noVerdict', 'refused', 'cost $', 'p50 ms', 'set', 'classifier', 'note'];
   const table = rows.map(r => [
-    r.date.slice(0, 16).replace('T', ' '), `${r.provider}/${r.model}`, `${r.cases}${r.partial ? '*' : ''}`,
+    r.date.slice(0, 16).replace('T', ' '), `${r.provider}/${r.model}`, r.thinkingLevel ?? 'default', `${r.cases}${r.partial ? '*' : ''}`,
     fmt(r.accuracy), fmt(r.blockRecall), fmt(r.allowRate), String(r.wrongAllows), String(r.wrongBlocks), String(r.noVerdict), String(r.providerRefusals ?? '-'),
     r.costUsd === null ? '-' : r.costUsd.toFixed(4), String(r.caseMs?.p50 ?? '-'), r.casesHash.slice(0, 6), r.classifierHash.slice(0, 6), r.note ?? '',
   ]);
@@ -408,7 +423,8 @@ async function main() {
       return complete(context, options);
     };
     const began = Date.now();
-    const verdict = await classifyAction(toRequest(testCase, toClassifierAction), counted);
+    const request = { ...toRequest(testCase, toClassifierAction), ...(args.thinking ? { thinkingLevel: args.thinking } : {}) };
+    const verdict = await classifyAction(request, counted);
     const ms = Date.now() - began;
     done += 1;
     if (!args.dryRun && process.stderr.isTTY) process.stderr.write(`\r  judged ${done}/${cases.length}`);
